@@ -1,0 +1,805 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import '@fontsource-variable/inter';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: 'Inter Variable', sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-credit-bonus: var(--credit-bonus);
+  --color-credit-partial: var(--credit-partial);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: light;
+  --radius: 0.125rem;
+  --background: oklch(0.972 0.002 75);
+  --foreground: oklch(0.25 0.004 75);
+  --card: oklch(0.99 0.001 75);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  /* Main actions: the accent. Green unless another is chosen. */
+  --primary: oklch(0.5 0.13 152);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.945 0.003 75);
+  --secondary-foreground: oklch(0.33 0.005 75);
+  --muted: oklch(0.952 0.003 75);
+  --muted-foreground: oklch(0.515 0.006 75);
+  --accent: oklch(0.928 0.004 75);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.55 0.147 24.2);
+  /* Fixed meanings, whatever the accent: cannot be undone; worth a second look; done. */
+  --danger: oklch(0.53 0.19 26);
+  --danger-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.82 0.15 80);
+  --warning-foreground: oklch(0.22 0.02 75);
+  --success: oklch(0.5 0.13 152);
+  /* Credit colors, used by the Modern style: full, partial, none, bonus. */
+  --credit-full: oklch(0.52 0.14 150);
+  --credit-full-foreground: oklch(0.985 0 0);
+  --credit-partial: oklch(0.64 0.15 62);
+  --credit-partial-foreground: oklch(0.2 0.03 65);
+  --credit-none: oklch(0.55 0.19 26);
+  --credit-none-foreground: oklch(0.985 0 0);
+  --credit-bonus: oklch(0.52 0.16 262);
+  --credit-bonus-foreground: oklch(0.985 0 0);
+  --border: oklch(0.895 0.005 75);
+  --input: oklch(0.64 0.006 75);
+  --ring: oklch(0.515 0.006 75);
+  --chart-1: oklch(0.5 0.04 170.7);
+  --chart-2: oklch(0.562 0.039 244.6);
+  --chart-3: oklch(0.58 0.042 307.7);
+  --chart-4: oklch(0.586 0.072 81.4);
+  --chart-5: oklch(0.563 0.006 75);
+  --sidebar: oklch(0.948 0.003 75);
+  --sidebar-foreground: oklch(0.43 0.006 75);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.91 0.005 75);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.205 0.002 75);
+  --foreground: oklch(0.925 0.003 75);
+  --card: oklch(0.235 0.003 75);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.265 0.003 75);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.75 0.15 152);
+  --primary-foreground: oklch(0.2 0.03 152);
+  --secondary: oklch(0.285 0.003 75);
+  --secondary-foreground: oklch(0.9 0.003 75);
+  --muted: oklch(0.26 0.003 75);
+  --muted-foreground: oklch(0.715 0.006 75);
+  --accent: oklch(0.31 0.004 75);
+  --accent-foreground: oklch(0.945 0.003 75);
+  --destructive: oklch(0.713 0.11 23.6);
+  --danger: oklch(0.53 0.17 26);
+  --danger-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.8 0.14 80);
+  --warning-foreground: oklch(0.22 0.02 75);
+  --success: oklch(0.75 0.15 152);
+  --credit-full: oklch(0.76 0.16 150);
+  --credit-full-foreground: oklch(0.2 0.03 150);
+  --credit-partial: oklch(0.8 0.14 75);
+  --credit-partial-foreground: oklch(0.2 0.03 75);
+  --credit-none: oklch(0.71 0.16 24);
+  --credit-none-foreground: oklch(0.2 0.03 24);
+  --credit-bonus: oklch(0.74 0.13 255);
+  --credit-bonus-foreground: oklch(0.2 0.03 255);
+  --border: oklch(0.33 0.004 75);
+  --input: oklch(0.55 0.006 75);
+  --ring: oklch(0.74 0.006 75);
+  --chart-1: oklch(0.783 0.034 155.2);
+  --chart-2: oklch(0.774 0.039 249.6);
+  --chart-3: oklch(0.752 0.049 305.8);
+  --chart-4: oklch(0.752 0.067 85.2);
+  --chart-5: oklch(0.723 0.006 75);
+  --sidebar: oklch(0.19 0.002 75);
+  --sidebar-foreground: oklch(0.78 0.005 75);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.28 0.004 75);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+/* Accent color (Appearance → Accent): only the main-action color changes. */
+html[data-accent='blue'] {
+  --primary: oklch(0.5 0.16 256);
+  --primary-foreground: oklch(0.985 0 0);
+}
+html.dark[data-accent='blue'] {
+  --primary: oklch(0.74 0.12 250);
+  --primary-foreground: oklch(0.2 0.03 250);
+}
+html[data-accent='purple'] {
+  --primary: oklch(0.5 0.18 300);
+  --primary-foreground: oklch(0.985 0 0);
+}
+html.dark[data-accent='purple'] {
+  --primary: oklch(0.76 0.12 300);
+  --primary-foreground: oklch(0.2 0.03 300);
+}
+/* Gray: the plain look. */
+html[data-accent='gray'] {
+  --primary: oklch(0.3 0.004 75);
+  --primary-foreground: oklch(0.98 0.002 75);
+}
+html.dark[data-accent='gray'] {
+  --primary: oklch(0.88 0.004 75);
+  --primary-foreground: oklch(0.24 0.003 75);
+}
+
+/* High contrast (Appearance → High contrast): darker text and borders, stronger focus. */
+html[data-contrast='high'] {
+  --foreground: oklch(0.15 0 0);
+  --secondary-foreground: oklch(0.2 0 0);
+  --muted-foreground: oklch(0.35 0.004 75);
+  --sidebar-foreground: oklch(0.2 0 0);
+  --border: oklch(0.55 0.006 75);
+  --input: oklch(0.4 0.006 75);
+  --ring: oklch(0.25 0 0);
+  --destructive: oklch(0.45 0.17 26);
+}
+html.dark[data-contrast='high'] {
+  --foreground: oklch(0.98 0 0);
+  --secondary-foreground: oklch(0.96 0 0);
+  --muted-foreground: oklch(0.85 0.004 75);
+  --sidebar-foreground: oklch(0.95 0 0);
+  --border: oklch(0.6 0.006 75);
+  --input: oklch(0.75 0.006 75);
+  --ring: oklch(0.95 0 0);
+  --destructive: oklch(0.8 0.1 24);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+    scrollbar-gutter: stable;
+  }
+  :where(
+    button,
+    a[href],
+    select,
+    summary,
+    input[type='button'],
+    input[type='submit'],
+    input[type='reset'],
+    input[type='checkbox'],
+    input[type='radio'],
+    [role='button'],
+    [role='tab'],
+    [role='menuitem'],
+    [role='menuitemcheckbox'],
+    [role='menuitemradio'],
+    [role='option'],
+    [role='checkbox'],
+    [role='radio'],
+    [role='switch']
+  ):not(:disabled, [aria-disabled='true'], [data-disabled]) {
+    cursor: pointer;
+  }
+  :where(:disabled, [aria-disabled='true'], [data-disabled]) {
+    cursor: default;
+  }
+  :is(button, a, select, summary):focus-visible {
+    outline: 2px solid var(--foreground);
+    outline-offset: 3px;
+  }
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto;
+    animation-duration: 0.01ms;
+    animation-delay: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+    transition-delay: 0s;
+  }
+
+  * {
+    scrollbar-color: color-mix(
+        in oklch,
+        var(--muted-foreground) 70%,
+        transparent
+      )
+      transparent;
+
+    scrollbar-width: thin;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    min-height: 2rem;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    background-color: color-mix(
+      in oklch,
+      var(--muted-foreground) 70%,
+      transparent
+    );
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Modern interface style. Everything below applies only
+   under html[data-style='modern']; Classic (the default) is untouched.
+   Unlayered on purpose: it overrides the component utilities.
+   ------------------------------------------------------------------ */
+html[data-style='modern'] {
+  --radius: 0.625rem;
+  --sidebar-accent: color-mix(in oklab, var(--primary) 16%, var(--sidebar));
+  --chart-1: oklch(0.56 0.15 255);
+  --chart-2: oklch(0.6 0.15 165);
+  --chart-3: oklch(0.58 0.19 300);
+  --chart-4: oklch(0.72 0.16 70);
+  --chart-5: oklch(0.6 0.2 22);
+}
+html.dark[data-style='modern'] {
+  --chart-1: oklch(0.74 0.13 255);
+  --chart-2: oklch(0.78 0.13 165);
+  --chart-3: oklch(0.76 0.14 300);
+  --chart-4: oklch(0.82 0.14 75);
+  --chart-5: oklch(0.72 0.16 22);
+}
+
+/* Shapes and depth. `.gc-button` comes from buttonVariants, so a link or a
+   dialog trigger drawn as a button (which carry another data-slot) match too. */
+html[data-style='modern']
+  :is(
+    .gc-button,
+    [data-slot='input'],
+    [data-slot='textarea'],
+    [data-slot='select-trigger'],
+    [data-slot='combobox-trigger'],
+    [data-slot='input-group'],
+    [data-slot='tabs-list'],
+    [data-slot='tabs-trigger'],
+    [data-slot='alert'],
+    [data-slot='kbd'],
+    [data-slot='sidebar-menu-button'],
+    [data-slot='dropdown-menu-item'],
+    [data-slot='dropdown-menu-radio-item'],
+    [data-slot='dropdown-menu-checkbox-item'],
+    [data-slot='select-item'],
+    [data-slot='combobox-item']
+  ) {
+  border-radius: var(--radius-md);
+}
+html[data-style='modern']
+  :is(
+    [data-slot='dropdown-menu-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='tooltip-content'],
+    [data-slot='empty'],
+    [data-slot='table-container']
+  ) {
+  border-radius: var(--radius-xl);
+}
+html[data-style='modern']
+  :is(
+    [data-slot='dropdown-menu-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content'],
+    [data-slot='alert-dialog-content']
+  ) {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 12px 32px -12px rgb(0 0 0 / 0.3);
+}
+html[data-style='modern'] .gc-button:is(.bg-primary, .bg-danger, .bg-warning) {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 4px 12px -6px color-mix(in oklch, var(--primary) 70%, transparent);
+}
+html[data-style='modern'] .gc-button.bg-danger {
+  box-shadow: 0 4px 12px -6px
+    color-mix(in oklch, var(--danger) 70%, transparent);
+}
+html[data-style='modern'] .gc-button.bg-warning {
+  box-shadow: 0 4px 12px -6px
+    color-mix(in oklch, var(--warning) 80%, transparent);
+}
+
+/* The three parts of the Grade page's split layout. */
+html[data-style='modern'] .grade-pane {
+  border-radius: var(--radius-xl);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+/* Sidebar: the current page gets an accent bar and a tinted background. */
+html[data-style='modern'] [data-slot='sidebar-menu-button'] {
+  position: relative;
+}
+html[data-style='modern'] [data-slot='sidebar-menu-button'][data-active] {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: 600;
+}
+html[data-style='modern']
+  [data-slot='sidebar-menu-button'][data-active]::before {
+  content: '';
+  position: absolute;
+  inset-block: 0.375rem;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+html[data-style='modern'] [data-slot='sidebar-menu-button'][data-active] svg {
+  color: var(--primary);
+}
+
+/* Rubric items by credit (grade panel). Color is never the only cue: each
+   item also shows an icon (check, half, cross, star). */
+.credit-icon {
+  display: none;
+}
+html[data-style='modern'] .credit-icon {
+  display: inline-block;
+}
+html[data-style='modern'] [data-credit='full'] {
+  --credit: var(--credit-full);
+  --credit-on: var(--credit-full-foreground);
+}
+html[data-style='modern'] [data-credit='partial'] {
+  --credit: var(--credit-partial);
+  --credit-on: var(--credit-partial-foreground);
+}
+html[data-style='modern'] [data-credit='none'] {
+  --credit: var(--credit-none);
+  --credit-on: var(--credit-none-foreground);
+}
+html[data-style='modern'] [data-credit='bonus'] {
+  --credit: var(--credit-bonus);
+  --credit-on: var(--credit-bonus-foreground);
+}
+/* The same colors on the rubric items of the Answers & rubric table. */
+html[data-style='modern'] .answers-rubric-item {
+  border-inline-start: 3px solid var(--credit);
+}
+html[data-style='modern'] .credit-item {
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in oklab, var(--credit) 45%, var(--border));
+  border-inline-start: 5px solid var(--credit);
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+html[data-style='modern'] .credit-item:hover {
+  background: color-mix(in oklab, var(--credit) 7%, var(--card));
+  border-color: color-mix(in oklab, var(--credit) 70%, var(--border));
+}
+html[data-style='modern'] .credit-item:has(> button:focus-visible) {
+  outline: 2px solid var(--credit);
+  outline-offset: 2px;
+}
+html[data-style='modern'] .credit-item[data-selected] {
+  background: color-mix(in oklab, var(--credit) 16%, var(--card));
+  border-color: var(--credit);
+  box-shadow:
+    0 0 0 1px var(--credit),
+    0 8px 20px -12px var(--credit);
+}
+html[data-style='modern'] .credit-item[data-selected][data-draft] {
+  border-style: dashed;
+  box-shadow: none;
+}
+html[data-style='modern'] .credit-item > .gc-button {
+  background: transparent;
+  border-radius: 0;
+}
+html[data-style='modern'] .credit-badge {
+  border-radius: var(--radius-sm);
+  border-color: var(--credit);
+  background: var(--card);
+}
+html[data-style='modern'] .credit-item[data-selected] .credit-badge {
+  background: var(--credit);
+  color: var(--credit-on);
+}
+html[data-style='modern'] .credit-points {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 999px;
+  background: var(--credit);
+  color: var(--credit-on);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Score box, its meter and save status. */
+html[data-style='modern'] .score-box[data-credit] {
+  border-color: var(--credit);
+  box-shadow: 0 0 0 1px var(--credit);
+}
+.score-meter {
+  display: none;
+}
+html[data-style='modern'] .score-meter {
+  display: block;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--foreground) 8%, transparent);
+}
+html[data-style='modern'] .score-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--credit, var(--muted-foreground));
+}
+
+/* Colored dots beside scores in lists. */
+html[data-style='modern'] .credit-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--credit);
+}
+
+/* Motion, only when the computer does not ask for reduced motion. */
+@keyframes gc-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.012);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes gc-badge-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes gc-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes gc-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-style='modern']
+    :is(
+      .gc-button,
+      [data-slot='sidebar-menu-button'],
+      [data-slot='input'],
+      [data-slot='textarea'],
+      [data-slot='select-trigger'],
+      .credit-item,
+      .credit-badge,
+      .credit-points,
+      .score-box,
+      .gc-tile
+    ) {
+    transition-property:
+      color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+  html[data-style='modern']
+    .gc-button:is(.bg-primary, .bg-danger, .bg-warning):not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+  html[data-style='modern'] .gc-button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  html[data-style='modern']
+    [data-slot='sidebar-menu-button']:not([data-active]):hover {
+    transform: translateX(2px);
+  }
+  html[data-style='modern'] .credit-item[data-selected] {
+    animation: gc-pop 240ms ease-out;
+  }
+  html[data-style='modern'] .credit-item[data-selected] .credit-badge {
+    animation: gc-badge-pop 280ms cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+  html[data-style='modern'] .score-meter > span,
+  html[data-style='modern'] .gc-meter-fill {
+    transition:
+      width 320ms cubic-bezier(0.2, 0, 0, 1),
+      background-color 200ms ease;
+  }
+  html[data-style='modern'] .gc-appear {
+    animation: gc-fade-up 260ms ease-out both;
+  }
+  html[data-style='modern'] .gc-tile:hover {
+    transform: translateY(-2px);
+  }
+}
+
+/* Statistics tiles. */
+html[data-style='modern'] .gc-tile {
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--tile, var(--chart-1));
+  background: var(--card);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.05),
+    0 8px 24px -16px rgb(0 0 0 / 0.25);
+}
+
+/* Scans page: buttons tinted by what they do, and each
+   submission a card whose title area stands apart from its pages and
+   lights up while the pointer is over it or keyboard focus is inside it
+   (a mouse click alone does not keep it lit). */
+html[data-style='modern'] [data-tone='blue'] {
+  --tone: var(--chart-1);
+}
+html[data-style='modern'] [data-tone='green'] {
+  --tone: var(--chart-2);
+}
+html[data-style='modern'] [data-tone='violet'] {
+  --tone: var(--chart-3);
+}
+html[data-style='modern'] [data-tone='amber'] {
+  --tone: var(--chart-4);
+}
+html[data-style='modern'] .gc-button[data-tone] {
+  /* Text is mixed toward the foreground so even amber stays readable. */
+  color: color-mix(in oklab, var(--tone) 70%, var(--foreground));
+  border-color: color-mix(in oklab, var(--tone) 40%, var(--border));
+  background: color-mix(in oklab, var(--tone) 9%, var(--card));
+}
+html[data-style='modern'] .gc-button[data-tone]:not(:disabled):hover,
+html[data-style='modern'] .gc-button[data-tone][aria-expanded='true'] {
+  border-color: color-mix(in oklab, var(--tone) 65%, var(--border));
+  background: color-mix(in oklab, var(--tone) 17%, var(--card));
+}
+html[data-style='modern'] .gc-button[data-tone]:disabled {
+  color: var(--muted-foreground);
+  border-color: var(--border);
+  background: transparent;
+}
+
+html[data-style='modern'] .gc-organizer-toolbar {
+  top: 0.5rem;
+  margin-inline: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--card) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.05),
+    0 8px 20px -16px rgb(0 0 0 / 0.3);
+}
+
+html[data-style='modern'] .gc-submissions {
+  display: grid;
+  gap: 0.75rem;
+  border: 0;
+  background: transparent;
+}
+html[data-style='modern'] .gc-submissions > .gc-submission {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+html[data-style='modern'] .gc-submission-head {
+  margin: -0.5rem;
+  padding: 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--foreground) 4%, var(--card));
+}
+html[data-style='modern'] .gc-submission-head h3 {
+  font-weight: 600;
+}
+html[data-style='modern'] .gc-submission:is(:hover, :has(:focus-visible)) {
+  border-color: color-mix(in oklab, var(--primary) 35%, var(--border));
+  box-shadow: 0 8px 20px -14px rgb(0 0 0 / 0.28);
+}
+html[data-style='modern']
+  .gc-submission:is(:hover, :has(:focus-visible))
+  .gc-submission-head {
+  border-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-style='modern'] :is(.gc-submission, .gc-submission-head) {
+    transition-property: background-color, border-color, box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Each uploaded scan on the Scans page: a card whose header
+   tints on hover and, while open, stands apart from its contents. */
+html[data-style='modern'] .gc-scan {
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+html[data-style='modern'] .gc-scan-head {
+  position: relative;
+}
+html[data-style='modern'] .gc-scan-head:hover {
+  background: color-mix(in oklab, var(--primary) 6%, var(--card));
+}
+html[data-style='modern'] .gc-scan[data-open] {
+  border-color: color-mix(in oklab, var(--primary) 30%, var(--border));
+  box-shadow: 0 8px 24px -18px rgb(0 0 0 / 0.3);
+}
+html[data-style='modern'] .gc-scan[data-open] > .gc-scan-head {
+  background: color-mix(in oklab, var(--primary) 9%, var(--card));
+}
+html[data-style='modern'] .gc-scan[data-open] > .gc-scan-head::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-style='modern'] :is(.gc-scan, .gc-scan-head) {
+    transition-property: background-color, border-color, box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Edit questions & layout: rubric items colored by credit like
+   the Grade page, each question a card, each section title with a color cue
+   (one color per kind). Buttons there use data-tone (Scans page, above). */
+html[data-style='modern'] .rubric-level {
+  border-inline-start: 4px solid var(--credit);
+  background: color-mix(in oklab, var(--credit) 7%, var(--background));
+}
+html[data-style='modern'] .rubric-level li {
+  background: transparent;
+}
+html[data-style='modern'] .gc-qcard {
+  border-radius: var(--radius-xl);
+  border-inline-start: 4px solid var(--primary);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.05),
+    0 8px 24px -18px rgb(0 0 0 / 0.3);
+}
+html[data-style='modern'] .gc-qcard[data-error] {
+  border-color: var(--destructive);
+}
+html[data-style='modern'] .gc-qcard-head {
+  border-start-start-radius: calc(var(--radius-xl) - 1px);
+  border-start-end-radius: calc(var(--radius-xl) - 1px);
+}
+html[data-style='modern'] .gc-qcard:is(:hover, :focus-within) > .gc-qcard-head {
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+}
+html[data-style='modern'] .gc-section-title[data-kind='answer'] {
+  --kind: var(--chart-2);
+}
+html[data-style='modern'] .gc-section-title[data-kind='rubric'] {
+  --kind: var(--chart-4);
+}
+html[data-style='modern'] .gc-section-title[data-kind='code'],
+html[data-style='modern'] .gc-pictures {
+  --kind: var(--chart-3);
+}
+html[data-style='modern'] .gc-qcard legend[data-kind='space'] {
+  --kind: var(--chart-1);
+}
+html[data-style='modern'] .gc-section-title::before,
+html[data-style='modern'] .gc-qcard legend[data-kind='space']::before {
+  content: '';
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-inline-end: 0.5rem;
+  border-radius: 9999px;
+  background: var(--kind);
+}
+html[data-style='modern'] .gc-pictures {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--kind);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-style='modern'] :is(.gc-qcard, .gc-qcard-head, .rubric-level) {
+    transition-property: background-color, border-color, box-shadow;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}

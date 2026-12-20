@@ -1,0 +1,28 @@
+[package]
+name = "gradercraft-server"
+description = "GraderCraft's local HTTP server: the API the web and desktop apps use, and the built web app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gradercraft-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+tokio.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

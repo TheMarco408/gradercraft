@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>GraderCraft</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#2FAE73"/>
+      <stop offset="1" stop-color="#0E4F36"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F1F6F3"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="paperShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#06281B" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+  <!-- macOS icon grid: an 824 px tile centred on a 1024 px canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)" filter="url(#tileShadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sheen)"/>
+  <!-- the stack: two papers fanned out behind the top one -->
+  <rect x="290" y="212" width="430" height="600" rx="38" fill="#A9CDBA" filter="url(#paperShadow)" transform="rotate(11 505 780)"/>
+  <rect x="290" y="212" width="430" height="600" rx="38" fill="#D3E6DB" filter="url(#paperShadow)" transform="rotate(4.5 505 780)"/>
+  <g transform="rotate(-3 505 780)">
+    <rect x="290" y="212" width="430" height="600" rx="38" fill="url(#paper)" filter="url(#paperShadow)"/>
+    <!-- written answers, each with its mark beside it -->
+    <g stroke="#B9CBC1" stroke-width="26" stroke-linecap="round" fill="none">
+      <path d="M 440 308 H 656"/>
+      <path d="M 440 402 H 620"/>
+      <path d="M 440 496 H 640"/>
+    </g>
+    <g stroke="#178A57" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 338 310 L 360 332 L 400 284"/>
+      <path d="M 338 404 L 360 426 L 400 378"/>
+      <path d="M 338 498 L 360 520 L 400 472"/>
+    </g>
+    <!-- the grade, drawn as lines so that it needs no font -->
+    <g stroke="#D93A3A" stroke-width="38" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 388 752 L 456 582 L 524 752"/>
+      <path d="M 414 696 H 498"/>
+      <path d="M 608 612 V 704 M 562 658 H 654"/>
+    </g>
+  </g>
+</svg>

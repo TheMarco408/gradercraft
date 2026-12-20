@@ -1,0 +1,531 @@
+//! Scale-invariant features (Lowe's SIFT; its patent expired in 2020),
+//! written to behave as OpenCV's `SIFT_create(nfeatures, contrastThreshold)`:
+//! the same scale space, extrema, orientations and descriptors, so the page
+//! matching thresholds chosen with it keep their meaning.
+
+use crate::Gray;
+use std::f32::consts::PI;
+
+const LAYERS: usize = 3;
+const SIGMA: f32 = 1.6;
+const INITIAL_SIGMA: f32 = 0.5;
+const BORDER: usize = 5;
+const EDGE_THRESHOLD: f32 = 10.0;
+const BINS: usize = 36;
+const CELLS: usize = 4;
+const ANGLES: usize = 8;
+pub const DESCRIPTOR: usize = CELLS * CELLS * ANGLES;
+
+#[derive(Debug, Clone)]
+struct Plane {
+    width: usize,
+    height: usize,
+    data: Vec<f32>,
+}
+
+impl Plane {
+    #[inline]
+    fn at(&self, x: usize, y: usize) -> f32 {
+        self.data[y * self.width + x]
+    }
+}
+
+/// One feature: where it is in the image, in pixels, and its descriptor.
+#[derive(Debug, Clone)]
+pub struct Feature {
+    pub x: f32,
+    pub y: f32,
+    pub descriptor: [u8; DESCRIPTOR],
+}
+
+struct KeyPoint {
+    x: f32,
+    y: f32,
+    /// Scale, relative to its octave.
+    scale: f32,
+    angle: f32,
+    response: f32,
+    octave: usize,
+    layer: usize,
+}
+
+fn kernel(sigma: f32) -> Vec<f32> {
+    // OpenCV's size for float images: 8 sigma + 1, odd.
+    let size = ((sigma * 8.0 + 1.0).round() as usize) | 1;
+    let centre = (size / 2) as f32;
+    let mut values: Vec<f32> = (0..size)
+        .map(|i| (-(i as f32 - centre).powi(2) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let sum: f32 = values.iter().sum();
+    values.iter_mut().for_each(|v| *v /= sum);
+    values
+}
+
+/// Mirror an index back into `0..size` without repeating the edge pixel.
+fn mirror(index: isize, size: usize) -> usize {
+    if size == 1 {
+        return 0;
+    }
+    let period = 2 * (size as isize - 1);
+    let folded = index.rem_euclid(period);
+    folded.min(period - folded) as usize
+}
+
+fn blur(image: &Plane, sigma: f32) -> Plane {
+    let kernel = kernel(sigma);
+    let radius = kernel.len() / 2;
+    let (width, height) = (image.width, image.height);
+    let mut across = vec![0f32; width * height];
+    let mut padded = vec![0f32; width + 2 * radius];
+    for y in 0..height {
+        let row = &image.data[y * width..(y + 1) * width];
+        for (i, value) in padded.iter_mut().enumerate() {
+            *value = row[mirror(i as isize - radius as isize, width)];
+        }
+        let out = &mut across[y * width..(y + 1) * width];
+        for (k, &weight) in kernel.iter().enumerate() {
+            for (value, &source) in out.iter_mut().zip(&padded[k..k + width]) {
+                *value += weight * source;
+            }
+        }
+    }
+    let mut data = vec![0f32; width * height];
+    for y in 0..height {
+        let out = &mut data[y * width..(y + 1) * width];
+        for (k, &weight) in kernel.iter().enumerate() {
+            let from = mirror(y as isize + k as isize - radius as isize, height);
+            let source = &across[from * width..(from + 1) * width];
+            for (value, &pixel) in out.iter_mut().zip(source) {
+                *value += weight * pixel;
+            }
+        }
+    }
+    Plane {
+        width,
+        height,
+        data,
+    }
+}
+
+/// Twice the size, interpolated, at pixel centres `(x / 2, y / 2)`.
+fn double(image: &Gray) -> Plane {
+    let (width, height) = (image.width * 2, image.height * 2);
+    let mut data = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let y0 = y / 2;
+        let y1 = if y % 2 == 1 {
+            (y0 + 1).min(image.height - 1)
+        } else {
+            y0
+        };
+        for x in 0..width {
+            let x0 = x / 2;
+            let x1 = if x % 2 == 1 {
+                (x0 + 1).min(image.width - 1)
+            } else {
+                x0
+            };
+            let sum = f32::from(image.at(x0, y0))
+                + f32::from(image.at(x1, y0))
+                + f32::from(image.at(x0, y1))
+                + f32::from(image.at(x1, y1));
+            data.push(sum / 4.0);
+        }
+    }
+    Plane {
+        width,
+        height,
+        data,
+    }
+}
+
+fn halve(image: &Plane) -> Plane {
+    let (width, height) = (image.width / 2, image.height / 2);
+    let mut data = Vec::with_capacity(width * height);
+    for y in 0..height {
+        data.extend((0..width).map(|x| image.at(x * 2, y * 2)));
+    }
+    Plane {
+        width,
+        height,
+        data,
+    }
+}
+
+fn subtract(a: &Plane, b: &Plane) -> Plane {
+    Plane {
+        width: a.width,
+        height: a.height,
+        data: a.data.iter().zip(&b.data).map(|(a, b)| a - b).collect(),
+    }
+}
+
+/// One size of the image: blurred in steps, and the differences between them.
+struct Octave {
+    blurred: Vec<Plane>,
+    differences: Vec<Plane>,
+}
+
+fn pyramid(image: &Gray) -> Vec<Octave> {
+    let base = blur(
+        &double(image),
+        (SIGMA * SIGMA - (2.0 * INITIAL_SIGMA).powi(2))
+            .max(0.01)
+            .sqrt(),
+    );
+    let smallest = base.width.min(base.height) as f32;
+    let octaves = ((smallest.log2() - 2.0).round() as isize + 1).max(1) as usize;
+    let step = 2f32.powf(1.0 / LAYERS as f32);
+    let sigmas: Vec<f32> = (1..LAYERS + 3)
+        .map(|i| {
+            let previous = step.powi(i as i32 - 1) * SIGMA;
+            ((previous * step).powi(2) - previous * previous).sqrt()
+        })
+        .collect();
+    let mut found = Vec::new();
+    let mut next = Some(base);
+    for _ in 0..octaves {
+        let Some(first) = next.take() else { break };
+        if first.width < 2 * BORDER + 2 || first.height < 2 * BORDER + 2 {
+            break;
+        }
+        let mut blurred = vec![first];
+        for &sigma in &sigmas {
+            let last = &blurred[blurred.len() - 1];
+            let more = blur(last, sigma);
+            blurred.push(more);
+        }
+        let differences = blurred
+            .windows(2)
+            .map(|pair| subtract(&pair[1], &pair[0]))
+            .collect();
+        next = Some(halve(&blurred[LAYERS]));
+        found.push(Octave {
+            blurred,
+            differences,
+        });
+    }
+    found
+}
+
+/// Whether the pixel is the largest (or smallest) of its 27 neighbours in
+/// space and scale.
+fn is_extremum(layers: [&Plane; 3], x: usize, y: usize) -> bool {
+    let value = layers[1].at(x, y);
+    let check = |better: fn(f32, f32) -> bool| {
+        layers.iter().all(|layer| {
+            (y - 1..=y + 1).all(|row| {
+                let start = row * layer.width + x - 1;
+                layer.data[start..start + 3]
+                    .iter()
+                    .all(|&other| better(value, other))
+            })
+        })
+    };
+    if value > 0.0 {
+        check(|a, b| a >= b)
+    } else {
+        check(|a, b| a <= b)
+    }
+}
+
+fn solve3(mut m: [[f32; 4]; 3]) -> Option<[f32; 3]> {
+    for i in 0..3 {
+        let pivot = (i..3).max_by(|&a, &b| m[a][i].abs().total_cmp(&m[b][i].abs()))?;
+        if m[pivot][i].abs() < 1e-12 {
+            return None;
+        }
+        m.swap(i, pivot);
+        for row in i + 1..3 {
+            let factor = m[row][i] / m[i][i];
+            let pivot_row = m[i];
+            for (value, &above) in m[row].iter_mut().zip(&pivot_row).skip(i) {
+                *value -= factor * above;
+            }
+        }
+    }
+    let mut x = [0f32; 3];
+    for i in (0..3).rev() {
+        let rest: f32 = (i + 1..3).map(|j| m[i][j] * x[j]).sum();
+        x[i] = (m[i][3] - rest) / m[i][i];
+    }
+    Some(x)
+}
+
+/// Move an extremum to where the fitted parabola peaks, and drop weak and
+/// edge-like ones.
+fn refine(
+    octave: &Octave,
+    octave_index: usize,
+    mut layer: usize,
+    mut x: usize,
+    mut y: usize,
+    contrast: f32,
+) -> Option<KeyPoint> {
+    const SCALE: f32 = 1.0 / 255.0;
+    let mut settled = None;
+    for _ in 0..5 {
+        let [before, here, after] = [
+            &octave.differences[layer - 1],
+            &octave.differences[layer],
+            &octave.differences[layer + 1],
+        ];
+        let half = SCALE * 0.5;
+        let quarter = SCALE * 0.25;
+        let centre = here.at(x, y);
+        let dx = (here.at(x + 1, y) - here.at(x - 1, y)) * half;
+        let dy = (here.at(x, y + 1) - here.at(x, y - 1)) * half;
+        let ds = (after.at(x, y) - before.at(x, y)) * half;
+        let dxx = (here.at(x + 1, y) + here.at(x - 1, y) - 2.0 * centre) * SCALE;
+        let dyy = (here.at(x, y + 1) + here.at(x, y - 1) - 2.0 * centre) * SCALE;
+        let dss = (after.at(x, y) + before.at(x, y) - 2.0 * centre) * SCALE;
+        let dxy = (here.at(x + 1, y + 1) - here.at(x - 1, y + 1) - here.at(x + 1, y - 1)
+            + here.at(x - 1, y - 1))
+            * quarter;
+        let dxs = (after.at(x + 1, y) - after.at(x - 1, y) - before.at(x + 1, y)
+            + before.at(x - 1, y))
+            * quarter;
+        let dys = (after.at(x, y + 1) - after.at(x, y - 1) - before.at(x, y + 1)
+            + before.at(x, y - 1))
+            * quarter;
+        let solved = solve3([
+            [dxx, dxy, dxs, -dx],
+            [dxy, dyy, dys, -dy],
+            [dxs, dys, dss, -ds],
+        ])
+        .unwrap_or([0.0; 3]);
+        if solved.iter().all(|v| v.abs() < 0.5) {
+            let response =
+                centre * SCALE + 0.5 * (dx * solved[0] + dy * solved[1] + ds * solved[2]);
+            settled = Some((solved, response, dxx, dyy, dxy));
+            break;
+        }
+        if solved.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
+            return None;
+        }
+        let moved_x = x as isize + solved[0].round() as isize;
+        let moved_y = y as isize + solved[1].round() as isize;
+        let moved_layer = layer as isize + solved[2].round() as isize;
+        if moved_layer < 1
+            || moved_layer > LAYERS as isize
+            || moved_x < BORDER as isize
+            || moved_x >= (here.width - BORDER) as isize
+            || moved_y < BORDER as isize
+            || moved_y >= (here.height - BORDER) as isize
+        {
+            return None;
+        }
+        (x, y, layer) = (moved_x as usize, moved_y as usize, moved_layer as usize);
+    }
+    let (offset, response, dxx, dyy, dxy) = settled?;
+    if response.abs() * (LAYERS as f32) < contrast {
+        return None;
+    }
+    let trace = dxx + dyy;
+    let determinant = dxx * dyy - dxy * dxy;
+    if determinant <= 0.0
+        || trace * trace * EDGE_THRESHOLD >= (EDGE_THRESHOLD + 1.0).powi(2) * determinant
+    {
+        return None;
+    }
+    Some(KeyPoint {
+        x: x as f32 + offset[0],
+        y: y as f32 + offset[1],
+        scale: SIGMA * 2f32.powf((layer as f32 + offset[2]) / LAYERS as f32),
+        angle: 0.0,
+        response: response.abs(),
+        octave: octave_index,
+        layer,
+    })
+}
+
+/// Degrees in `0..360`, as OpenCV's `fastAtan2`.
+fn degrees(y: f32, x: f32) -> f32 {
+    let angle = y.atan2(x).to_degrees();
+    if angle < 0.0 { angle + 360.0 } else { angle }
+}
+
+/// The main directions of the gradient around a point.
+fn orientations(image: &Plane, point: &KeyPoint) -> Vec<f32> {
+    let sigma = 1.5 * point.scale;
+    let radius = (3.0 * sigma).round() as isize;
+    let (cx, cy) = (point.x.round() as isize, point.y.round() as isize);
+    let factor = -1.0 / (2.0 * sigma * sigma);
+    let mut raw = [0f32; BINS];
+    for dy in -radius..=radius {
+        let y = cy + dy;
+        if y <= 0 || y >= image.height as isize - 1 {
+            continue;
+        }
+        for dx in -radius..=radius {
+            let x = cx + dx;
+            if x <= 0 || x >= image.width as isize - 1 {
+                continue;
+            }
+            let (x, y) = (x as usize, y as usize);
+            let gx = image.at(x + 1, y) - image.at(x - 1, y);
+            let gy = image.at(x, y - 1) - image.at(x, y + 1);
+            let weight = ((dx * dx + dy * dy) as f32 * factor).exp();
+            let bin = (degrees(gy, gx) * BINS as f32 / 360.0).round() as usize % BINS;
+            raw[bin] += weight * (gx * gx + gy * gy).sqrt();
+        }
+    }
+    let at = |i: isize| raw[i.rem_euclid(BINS as isize) as usize];
+    let smooth: Vec<f32> = (0..BINS as isize)
+        .map(|i| {
+            (at(i - 2) + at(i + 2)) / 16.0
+                + (at(i - 1) + at(i + 1)) * 4.0 / 16.0
+                + at(i) * 6.0 / 16.0
+        })
+        .collect();
+    let largest = smooth.iter().copied().fold(0.0, f32::max);
+    let mut found = Vec::new();
+    for i in 0..BINS {
+        let left = smooth[(i + BINS - 1) % BINS];
+        let right = smooth[(i + 1) % BINS];
+        let value = smooth[i];
+        if value > left && value > right && value >= 0.8 * largest {
+            let peak = i as f32 + 0.5 * (left - right) / (left - 2.0 * value + right);
+            let angle = 360.0 - peak.rem_euclid(BINS as f32) * 360.0 / BINS as f32;
+            found.push(if (angle - 360.0).abs() < 1e-6 {
+                0.0
+            } else {
+                angle
+            });
+        }
+    }
+    found
+}
+
+fn describe(image: &Plane, point: &KeyPoint) -> [u8; DESCRIPTOR] {
+    let mut angle = 360.0 - point.angle;
+    if (angle - 360.0).abs() < 1e-6 {
+        angle = 0.0;
+    }
+    let width = 3.0 * point.scale;
+    let diagonal = ((image.width * image.width + image.height * image.height) as f32).sqrt();
+    let radius = (width * 2f32.sqrt() * (CELLS as f32 + 1.0) * 0.5)
+        .min(diagonal)
+        .round() as isize;
+    let (sin, cos) = (angle * PI / 180.0).sin_cos();
+    let (sin, cos) = (sin / width, cos / width);
+    let (cx, cy) = (point.x.round() as isize, point.y.round() as isize);
+    let spread = -1.0 / (CELLS as f32 * CELLS as f32 * 0.5);
+    // One cell of margin all round, so the spreading never leaves the array.
+    const SIDE: usize = CELLS + 2;
+    let mut histogram = [0f32; SIDE * SIDE * (ANGLES + 2)];
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let column = dx as f32 * cos - dy as f32 * sin;
+            let row = dx as f32 * sin + dy as f32 * cos;
+            let row_bin = row + CELLS as f32 / 2.0 - 0.5;
+            let column_bin = column + CELLS as f32 / 2.0 - 0.5;
+            let (x, y) = (cx + dx, cy + dy);
+            if row_bin <= -1.0
+                || row_bin >= CELLS as f32
+                || column_bin <= -1.0
+                || column_bin >= CELLS as f32
+                || x <= 0
+                || x >= image.width as isize - 1
+                || y <= 0
+                || y >= image.height as isize - 1
+            {
+                continue;
+            }
+            let (x, y) = (x as usize, y as usize);
+            let gx = image.at(x + 1, y) - image.at(x - 1, y);
+            let gy = image.at(x, y - 1) - image.at(x, y + 1);
+            let weight = ((column * column + row * row) * spread).exp();
+            let magnitude = (gx * gx + gy * gy).sqrt() * weight;
+            let angle_bin = (degrees(gy, gx) - angle) * ANGLES as f32 / 360.0;
+            let (r0, c0, a0) = (row_bin.floor(), column_bin.floor(), angle_bin.floor());
+            let (fr, fc, fa) = (row_bin - r0, column_bin - c0, angle_bin - a0);
+            let a0 = (a0 as isize).rem_euclid(ANGLES as isize) as usize;
+            let (r0, c0) = ((r0 as isize + 1) as usize, (c0 as isize + 1) as usize);
+            for (r, wr) in [(r0, 1.0 - fr), (r0 + 1, fr)] {
+                for (c, wc) in [(c0, 1.0 - fc), (c0 + 1, fc)] {
+                    let start = (r * SIDE + c) * (ANGLES + 2);
+                    let value = magnitude * wr * wc;
+                    histogram[start + a0] += value * (1.0 - fa);
+                    histogram[start + a0 + 1] += value * fa;
+                }
+            }
+        }
+    }
+    let mut values = [0f32; DESCRIPTOR];
+    for r in 0..CELLS {
+        for c in 0..CELLS {
+            let start = ((r + 1) * SIDE + c + 1) * (ANGLES + 2);
+            let cell = &mut values[(r * CELLS + c) * ANGLES..][..ANGLES];
+            cell.copy_from_slice(&histogram[start..start + ANGLES]);
+            cell[0] += histogram[start + ANGLES];
+        }
+    }
+    let norm = |values: &[f32]| values.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let limit = norm(&values) * 0.2;
+    values.iter_mut().for_each(|v| *v = v.min(limit));
+    let scale = 512.0 / norm(&values).max(f32::EPSILON);
+    values.map(|v| (v * scale).round().clamp(0.0, 255.0) as u8)
+}
+
+/// The `limit` strongest features of an image.
+pub fn features(image: &Gray, limit: usize, contrast: f32) -> Vec<Feature> {
+    if image.width < 16 || image.height < 16 {
+        return Vec::new();
+    }
+    let octaves = pyramid(image);
+    let threshold = (0.5 * contrast / LAYERS as f32 * 255.0).floor();
+    let mut points: Vec<KeyPoint> = Vec::new();
+    for (index, octave) in octaves.iter().enumerate() {
+        for layer in 1..=LAYERS {
+            let layers = [
+                &octave.differences[layer - 1],
+                &octave.differences[layer],
+                &octave.differences[layer + 1],
+            ];
+            for y in BORDER..layers[1].height - BORDER {
+                for x in BORDER..layers[1].width - BORDER {
+                    if layers[1].at(x, y).abs() <= threshold || !is_extremum(layers, x, y) {
+                        continue;
+                    }
+                    let Some(point) = refine(octave, index, layer, x, y, contrast) else {
+                        continue;
+                    };
+                    for angle in orientations(&octave.blurred[point.layer], &point) {
+                        points.push(KeyPoint { angle, ..point });
+                    }
+                }
+            }
+        }
+    }
+    let place = |p: &KeyPoint| {
+        let scale = (1usize << p.octave) as f32;
+        (p.x * scale, p.y * scale, p.scale * scale)
+    };
+    // Two extrema can settle on one point; keep it once.
+    points.sort_by(|a, b| {
+        let (ka, kb) = (place(a), place(b));
+        ka.0.total_cmp(&kb.0)
+            .then(ka.1.total_cmp(&kb.1))
+            .then(kb.2.total_cmp(&ka.2))
+            .then(a.angle.total_cmp(&b.angle))
+    });
+    points.dedup_by(|a, b| place(a) == place(b) && a.angle == b.angle);
+    points.sort_by(|a, b| b.response.total_cmp(&a.response));
+    if points.len() > limit {
+        let last = points[limit - 1].response;
+        points.retain(|p| p.response >= last);
+    }
+    points
+        .iter()
+        .map(|point| {
+            // The base image is twice the original's size.
+            let (x, y, _) = place(point);
+            Feature {
+                x: x / 2.0,
+                y: y / 2.0,
+                descriptor: describe(&octaves[point.octave].blurred[point.layer], point),
+            }
+        })
+        .collect()
+}

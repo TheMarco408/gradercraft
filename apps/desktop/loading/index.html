@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GraderCraft</title>
+    <style>
+      body { font: 15px -apple-system, system-ui, sans-serif; margin: 0; display: grid; place-items: center; height: 100vh; color: #1f2937; background: #f9fafb; }
+      main { max-width: 34rem; padding: 2rem; }
+      h1 { font-size: 1.25rem; }
+      pre { white-space: pre-wrap; background: #fff; border: 1px solid #e5e7eb; padding: 0.75rem; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Starting GraderCraft…</h1>
+      <pre id="error" hidden></pre>
+    </main>
+    <script>
+      // The app sets this when the server cannot start.
+      const error = window.GRADERCRAFT_ERROR;
+      if (error) {
+        document.getElementById('title').textContent = 'GraderCraft could not start';
+        const box = document.getElementById('error');
+        box.textContent = error;
+        box.hidden = false;
+      }
+    </script>
+  </body>
+</html>

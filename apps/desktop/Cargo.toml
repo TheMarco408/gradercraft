@@ -1,0 +1,38 @@
+[package]
+name = "gradercraft-desktop"
+description = "GraderCraft as a desktop app: the server runs inside it and the web app shows in its own window"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["The GraderCraft Authors"]
+rust-version = "1.94"
+publish = false
+
+# A workspace of its own: Tauri's many crates stay out of the main build, its
+# tests and clippy runs. It shares the main target folder (.cargo/config.toml).
+[workspace]
+
+[[bin]]
+name = "gradercraft-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gradercraft-agent = { path = "../../crates/gradercraft-agent" }
+gradercraft-core = { path = "../../crates/gradercraft-core" }
+gradercraft-server = { path = "../../crates/gradercraft-server" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,54 @@
+# Secrets.
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+
+# Certificates and keys that sign the installers.
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.p12
+*.p8
+*.pfx
+
+# Build output and downloaded packages.
+target/
+node_modules/
+dist/
+# Written again by every build of the desktop app.
+/apps/desktop/gen/
+# Installers belong on a GitHub release, not in the source.
+*.dmg
+*.msi
+*-setup.exe
+*-Setup.exe
+*.log
+*.tmp
+
+# Test output: Playwright screenshots, traces and videos, coverage.
+test-results/
+coverage/
+
+# Editors and operating systems.
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# Course data: databases and the folder GraderCraft keeps in each course.
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.gradercraft
+# Saved course copies hold student work, encrypted or not.
+*.gradercraft-copy
+
+# The sample course's database: the tests open a copy of it.
+!/samples/Assignment Template/.gradercraft/
+!/samples/Assignment Template/.gradercraft/workspace.sqlite3

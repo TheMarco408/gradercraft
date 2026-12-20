@@ -1,0 +1,124 @@
+//! The Help page: this computer, and what a course takes on it. Computer
+//! details and showing a folder are for the person at this computer only; a
+//! course's storage is for its instructors.
+
+use crate::AppState;
+use crate::server_routes::detail;
+use crate::session::Caller;
+use crate::workspace_routes::{blocking, course_instructor, unavailable};
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use gradercraft_core::access::may_configure_computer;
+use gradercraft_core::computer::{self, CourseFiles};
+use gradercraft_core::course_folder::home_relative;
+use gradercraft_core::registry::{RegistryError, user_home};
+use serde::Serialize;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/help/computer", get(this_computer))
+        .route("/api/help/courses/{workspace_id}/storage", get(storage))
+        .route(
+            "/api/help/courses/{workspace_id}/show-folder",
+            post(show_folder),
+        )
+}
+
+fn at_computer(caller: &Caller) -> Result<(), Response> {
+    if may_configure_computer(&caller.facts) {
+        Ok(())
+    } else {
+        Err(detail(
+            StatusCode::FORBIDDEN,
+            "Only the person at this computer can see its details.",
+        ))
+    }
+}
+
+async fn this_computer(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    match blocking(state, |s| {
+        Ok(computer::details(&s.registry.default_parent()))
+    })
+    .await
+    {
+        Ok(found) => Json(found).into_response(),
+        Err(e) => unavailable(e),
+    }
+}
+
+/// The contract's `CourseStorageDetails`.
+#[derive(Serialize)]
+struct Storage {
+    id: String,
+    available: bool,
+    /// `~/...` when in the home folder.
+    folder: String,
+    can_show_folder: bool,
+    #[serde(flatten)]
+    files: CourseFiles,
+}
+
+async fn storage(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(workspace_id): Path<String>,
+) -> Response {
+    if let Err(refusal) = course_instructor(&state, &caller, &workspace_id).await {
+        return refusal;
+    }
+    let can_show_folder = may_configure_computer(&caller.facts);
+    let found = blocking(state, move |s| {
+        let item = s.registry.get(&workspace_id)?;
+        let files = computer::course_files(&item.path);
+        Ok(Storage {
+            id: item.id,
+            available: files.is_some(),
+            folder: home_relative(&item.path, &user_home()),
+            can_show_folder,
+            files: files.unwrap_or_default(),
+        })
+    })
+    .await;
+    match found {
+        Ok(found) => Json(found).into_response(),
+        Err(e @ RegistryError::NotRegistered) => detail(StatusCode::NOT_FOUND, &e.to_string()),
+        Err(e) => unavailable(e),
+    }
+}
+
+async fn show_folder(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(workspace_id): Path<String>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    if let Err(refusal) = course_instructor(&state, &caller, &workspace_id).await {
+        return refusal;
+    }
+    let shown = blocking(state, move |s| {
+        Ok(computer::show_folder(&s.registry.get(&workspace_id)?.path))
+    })
+    .await;
+    match shown {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(why)) => detail(
+            StatusCode::CONFLICT,
+            &format!("Could not show the folder: {why}"),
+        ),
+        Err(e @ RegistryError::NotRegistered) => detail(StatusCode::NOT_FOUND, &e.to_string()),
+        Err(e) => unavailable(e),
+    }
+}

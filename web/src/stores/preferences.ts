@@ -1,0 +1,245 @@
+import { create } from 'zustand';
+import {
+  parseGradingBindings,
+  type GradingBindings,
+} from '@/lib/grading-shortcuts';
+
+export type Preferences = {
+  anonymousGrading: boolean;
+  encryptCourseCopies: boolean;
+  gradingShortcuts: boolean;
+  gradingStart: GradingStart;
+  gradingLayout: GradingLayout;
+  gradingBindings: GradingBindings;
+  editorWidth: number;
+  editorMode: 'visual' | 'markdown';
+  sidebarWidth: number;
+  sidebarExpanded: boolean;
+  pdfAction: 'download' | 'open';
+  rosterNameOrder: 'last' | 'first';
+  theme: 'dark' | 'light' | 'system';
+  accent: Accent;
+  highContrast: boolean;
+  interfaceStyle: InterfaceStyle;
+  /** Open on the courses instead of the start-up page. */
+  skipStartPage: boolean;
+};
+
+/** Where Grade opens: the first question, or the first ungraded answer. */
+export const gradingStarts = ['first', 'ungraded'] as const;
+export type GradingStart = (typeof gradingStarts)[number];
+
+/** How Grade arranges a wide screen: `side` has the rubric beside everything
+ * else, `split` has the student response across the bottom half. */
+export const gradingLayouts = ['side', 'split'] as const;
+export type GradingLayout = (typeof gradingLayouts)[number];
+
+/** The main-action color; red and amber never change with it. */
+export const accents = ['green', 'blue', 'purple', 'gray'] as const;
+export type Accent = (typeof accents)[number];
+
+/** Classic is the plain look; Modern adds color by credit, motion and depth. */
+export const interfaceStyles = ['classic', 'modern'] as const;
+export type InterfaceStyle = (typeof interfaceStyles)[number];
+
+export const sidebarWidthBounds = { min: 224, max: 400, default: 256 } as const;
+
+type Definition<T> = {
+  storageKey: string;
+  defaultValue: T;
+  parse: (value: string) => T | undefined;
+  serialize: (value: T) => string;
+};
+
+const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
+  anonymousGrading: {
+    storageKey: 'gradercraft.anonymous-grading',
+    defaultValue: false,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  // Course copies are encrypted unless this is turned off.
+  encryptCourseCopies: {
+    storageKey: 'gradercraft.encrypt-course-copies',
+    defaultValue: true,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  gradingBindings: {
+    storageKey: 'gradercraft.grading-bindings',
+    defaultValue: {},
+    parse: parseGradingBindings,
+    serialize: JSON.stringify,
+  },
+  gradingShortcuts: {
+    storageKey: 'gradercraft.grading-shortcuts',
+    defaultValue: true,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  gradingStart: {
+    storageKey: 'gradercraft.grading-start',
+    defaultValue: 'first',
+    parse: (value) =>
+      value === 'first' || value === 'ungraded' ? value : undefined,
+    serialize: (value) => value,
+  },
+  gradingLayout: {
+    storageKey: 'gradercraft.grading-layout',
+    defaultValue: 'side',
+    parse: (value) =>
+      value === 'side' || value === 'split' ? value : undefined,
+    serialize: (value) => value,
+  },
+  sidebarExpanded: {
+    storageKey: 'gradercraft.sidebar-expanded',
+    defaultValue: true,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  sidebarWidth: {
+    storageKey: 'gradercraft.sidebar-width',
+    defaultValue: sidebarWidthBounds.default,
+    parse: (value) => {
+      const width = Number(value);
+      return Number.isFinite(width) &&
+        width >= sidebarWidthBounds.min &&
+        width <= sidebarWidthBounds.max
+        ? width
+        : undefined;
+    },
+    serialize: String,
+  },
+  editorWidth: {
+    storageKey: 'gradercraft.assignment-editor-width',
+    defaultValue: 50,
+    parse: (value) => {
+      const width = Number(value);
+      return Number.isFinite(width) && width >= 25 && width <= 75
+        ? width
+        : undefined;
+    },
+    serialize: String,
+  },
+  editorMode: {
+    storageKey: 'gradercraft.assignment-editor-mode',
+    defaultValue: 'visual',
+    parse: (value) =>
+      value === 'visual' || value === 'markdown' ? value : undefined,
+    serialize: (value) => value,
+  },
+  pdfAction: {
+    storageKey: 'gradercraft.pdf-action',
+    defaultValue: 'download',
+    parse: (value) =>
+      value === 'open' || value === 'download' ? value : undefined,
+    serialize: (value) => value,
+  },
+  rosterNameOrder: {
+    storageKey: 'gradercraft.roster-name-order',
+    defaultValue: 'last',
+    parse: (value) =>
+      value === 'last' || value === 'first' ? value : undefined,
+    serialize: (value) => value,
+  },
+  // index.html reads these three before the page paints: keep the keys in step.
+  interfaceStyle: {
+    storageKey: 'gradercraft.interface-style',
+    defaultValue: 'classic',
+    parse: (value) =>
+      (interfaceStyles as readonly string[]).includes(value)
+        ? (value as InterfaceStyle)
+        : undefined,
+    serialize: (value) => value,
+  },
+  accent: {
+    storageKey: 'gradercraft.accent',
+    defaultValue: 'green',
+    parse: (value) =>
+      (accents as readonly string[]).includes(value)
+        ? (value as Accent)
+        : undefined,
+    serialize: (value) => value,
+  },
+  highContrast: {
+    storageKey: 'gradercraft.high-contrast',
+    defaultValue: false,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  skipStartPage: {
+    storageKey: 'gradercraft.skip-start-page',
+    defaultValue: false,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  theme: {
+    storageKey: 'theme',
+    defaultValue: 'system',
+    parse: (value) =>
+      value === 'dark' || value === 'light' || value === 'system'
+        ? value
+        : undefined,
+    serialize: (value) => value,
+  },
+};
+
+function read<K extends keyof Preferences>(key: K): Preferences[K] {
+  const definition = definitions[key];
+  try {
+    const value = localStorage.getItem(definition.storageKey);
+    return value === null
+      ? definition.defaultValue
+      : (definition.parse(value) ?? definition.defaultValue);
+  } catch {
+    return definition.defaultValue;
+  }
+}
+
+function readAll(keys: (keyof Preferences)[]) {
+  return Object.fromEntries(keys.map((key) => [key, read(key)]));
+}
+
+const keys = Object.keys(definitions) as (keyof Preferences)[];
+
+export const usePreferences = create<Preferences>(
+  () => readAll(keys) as Preferences
+);
+
+export function setPreference<K extends keyof Preferences>(
+  key: K,
+  value: NoInfer<Preferences[K]>
+) {
+  const definition = definitions[key];
+  try {
+    localStorage.setItem(definition.storageKey, definition.serialize(value));
+  } catch {
+    // The store still holds the value for this tab.
+  }
+  usePreferences.setState({ [key]: value });
+}
+
+/** Change Grade to its other layout: what the layout shortcut does. */
+export function switchGradingLayout() {
+  const { gradingLayout } = usePreferences.getState();
+  setPreference('gradingLayout', gradingLayout === 'split' ? 'side' : 'split');
+}
+
+// Absent when a component is rendered on the server (tests); defaults apply there.
+globalThis.window?.addEventListener('storage', (event) => {
+  try {
+    if (event.storageArea !== localStorage) return;
+  } catch {
+    return;
+  }
+  const changed = keys.filter(
+    (key) => event.key === null || event.key === definitions[key].storageKey
+  );
+  if (changed.length) usePreferences.setState(readAll(changed));
+});

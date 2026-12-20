@@ -1,0 +1,88 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/gradercraft-core",
+  "crates/gradercraft-vision",
+  "crates/gradercraft-server",
+  "crates/gradercraft-agent",
+  "crates/gradercraft-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["The GraderCraft Authors"]
+repository = "https://github.com/TheMarco408/gradercraft"
+rust-version = "1.94"
+
+[workspace.dependencies]
+gradercraft-agent = { path = "crates/gradercraft-agent" }
+gradercraft-core = { path = "crates/gradercraft-core" }
+gradercraft-server = { path = "crates/gradercraft-server" }
+gradercraft-vision = { path = "crates/gradercraft-vision" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.11"
+dirs = "7"
+getrandom = "0.4"
+argon2 = "0.6"
+hmac = "0.13"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs", "io-util"] }
+tower = { version = "0.5", features = ["util"] }
+rust-embed = "8"
+mime_guess = "2"
+hayro = "0.10"
+png = "0.18"
+unicode-normalization = "0.1.26"
+regex = "1"
+rten = { version = "0.28", default-features = false, features = ["contrib", "onnx_format"] }
+rten-tensor = "0.28"
+lopdf = { version = "0.48", default-features = false }
+krilla = { version = "0.8", features = ["pdf"] }
+skrifa = "0.42"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Course copies: AES-256-GCM and PBKDF2 (RustCrypto, pure Rust).
+aes-gcm = "0.11"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+base64 = "0.23"
+# Free disk space without unsafe code of our own.
+fs4 = "1"
+# HTTPS to an AI service the teacher chose. `aws-lc-rs` builds with the C
+# compiler SQLite already needs (its Windows assembly comes prebuilt);
+# certificates are checked by the system, so a school's own certificate
+# authority works.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Dependencies (PDF rendering above all) are optimized even in debug builds,
+# so tests and `cargo run` stay quick; GraderCraft's own crates are not, so
+# they still build fast and debug well.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Pixel loops are too slow to test without optimization, so they live in a
+# crate of their own.
+[profile.dev.package.gradercraft-vision]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

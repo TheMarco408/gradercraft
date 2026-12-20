@@ -1,0 +1,548 @@
+//! The whole way from a class scan to submissions, on the sample course:
+//! 39 pages, 5 students, 8 printed pages each, the first missing one.
+
+use super::jobs::{JobContext, ScanJob, run, unfinished};
+use super::moves::{ArrangeGroup, ArrangeScan, arrange, undo};
+use super::split::{
+    AnalyzeScan, ProcessScan, ReviewScan, SplitMode, Whose, accept_paper, analyze, process, review,
+};
+use super::*;
+use crate::assignments;
+use crate::outline::RegionBox;
+use crate::outline_edit;
+use crate::pdf::{PageSource, split_range};
+use crate::submissions::{self, GradeEdit, ScoreMode, graded_questions};
+use crate::template::{add_asset, upsert_outline};
+use serde_json::json;
+
+fn sample(path: &str) -> Vec<u8> {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+    std::fs::read(samples.join(path)).unwrap()
+}
+
+const KEY: &str = "Answer Key/course-default-answer-key.md";
+const TEMPLATE: &str = "Assignment Template/Course Default Assignment.pdf";
+const SCAN: &str = "Course Assignment Scan/Entire Course Submission Scan.pdf";
+
+/// A course whose assignment `a` has the sample key and template, and a box
+/// for each question: the questions are spread over the 8 pages in order.
+fn sample_course() -> (tempfile::TempDir, Course, Vec<(String, u32)>) {
+    let dir = tempfile::tempdir().unwrap();
+    let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
+    let key = String::from_utf8(sample(KEY)).unwrap();
+    let parsed = crate::qa::parse_qa_markdown(&key).unwrap();
+    let ids: Vec<String> = graded_questions(&parsed.questions)
+        .into_iter()
+        .map(|q| q.id)
+        .collect();
+    let places: Vec<(String, u32)> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.clone(), (index * 8 / ids.len()) as u32 + 1))
+        .collect();
+    let regions = json!({
+        "source": { "file": "t.pdf", "pages": 8, "page_size": [612.0, 792.0] },
+        "fields": {
+            "name": { "page": 1, "bbox": [0.1, 0.02, 0.5, 0.06] },
+            "student_id": null,
+        },
+        "questions": places.iter().enumerate().map(|(index, (id, page))| json!({
+            "id": id, "number": index + 1, "page": page,
+            "bbox": [0.1, 0.2, 0.8, 0.25], "continuations": [],
+        })).collect::<Vec<_>>(),
+    });
+    let template = add_asset(&course, &sample(TEMPLATE), "pdf").unwrap();
+    course
+        .write(|db| {
+            db.execute(
+                "INSERT INTO assignments VALUES ('a', 'Sampler', ?1)",
+                [&key],
+            )?;
+            Ok(upsert_outline(db, "a", "", &template, &regions)?)
+        })
+        .unwrap();
+    (dir, course, places)
+}
+
+fn work(course: &Course, job: &ScanJob) {
+    let context = JobContext {
+        course,
+        changed: &|| {},
+        stopped: &|| false,
+    };
+    run(&context, job).unwrap();
+}
+
+fn received(course: &Course, bytes: &[u8]) -> ScanUpload {
+    let mut received = ScanUpload::new(course).unwrap();
+    received.write(bytes).unwrap();
+    received
+}
+
+fn conflict<T: std::fmt::Debug>(result: Result<T, ScanError>) -> String {
+    match result.unwrap_err() {
+        ScanError::Conflict(message) => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_class_scan_becomes_one_submission_per_student() {
+    let (_dir, course, places) = sample_course();
+    let (batch, job) = accept(&course, "a", received(&course, &sample(SCAN)), "class.pdf").unwrap();
+    // The template has 8 pages, so the split starts on its own.
+    assert_eq!(batch.status, ScanStatus::Checking);
+    work(&course, &job.unwrap());
+    let batch = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(batch.status, ScanStatus::Review, "{}", batch.message);
+    let sizes: Vec<usize> = batch.groups.iter().map(|g| g.pages.len()).collect();
+    assert_eq!(sizes, [7, 8, 8, 8, 8]);
+    assert!(!batch.groups[0].scan_warnings.is_empty());
+    assert!(batch.groups[1..].iter().all(|g| g.scan_warnings.is_empty()));
+    let recognised = page_matches(&batch.template_scores);
+    assert_eq!(recognised.len(), 39);
+
+    let request = |revision, acknowledge_findings| ProcessScan {
+        expected_revision: revision,
+        acknowledge_findings,
+        assignment_version: None,
+        group_versions: BTreeMap::new(),
+    };
+    assert_eq!(
+        process(&course, "a", &batch.id, &request(batch.revision, false))
+            .unwrap_err()
+            .to_string(),
+        "Review the scan findings before creating submissions."
+    );
+    let (queued, job) = process(&course, "a", &batch.id, &request(batch.revision, true)).unwrap();
+    assert!(queued.started);
+    work(&course, &job);
+    let batch = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(
+        (batch.status, batch.message.as_str()),
+        (ScanStatus::Ready, "5 submissions ready.")
+    );
+    let papers: Vec<i64> = batch
+        .groups
+        .iter()
+        .map(|g| g.submission_id.unwrap())
+        .collect();
+
+    // The first paper has no page 8 of its own, or whichever is missing:
+    // only the questions printed there have no picture.
+    let missing: Vec<u32> = {
+        let printed = &submissions::document(&course, "a", papers[0])
+            .unwrap()
+            .printed_pages;
+        (1..=8).filter(|page| !printed.contains(page)).collect()
+    };
+    assert_eq!(missing.len(), 1);
+    for answer in submissions::answers(&course, "a", papers[0]).unwrap() {
+        let page = places
+            .iter()
+            .find(|(id, _)| *id == answer.question.id)
+            .unwrap()
+            .1;
+        assert_eq!(
+            answer.response_image_url.is_none(),
+            missing.contains(&page),
+            "{}",
+            answer.question.id
+        );
+    }
+    for &paper in &papers[1..] {
+        for answer in submissions::answers(&course, "a", paper).unwrap() {
+            assert_eq!(
+                (answer.response_image_width, answer.response_image_height),
+                (Some(1360), Some(550))
+            );
+        }
+    }
+    let (pdf, _) = submissions::paper_pdf(&course, "a", papers[0]).unwrap();
+    assert_eq!(PdfDocument::open(pdf).unwrap().page_count(), 7);
+
+    // ----- Pages moved between papers -----
+    let first = submissions::answers(&course, "a", papers[1]).unwrap();
+    let graded = first.last().unwrap();
+    let edit = GradeEdit {
+        request_id: uuid::Uuid::new_v4(),
+        expected_context_revision: graded.context_revision.clone(),
+        expected_revision: graded.revision.clone(),
+        rubric_labels: vec![],
+        analysis: String::new(),
+        score_mode: ScoreMode::Manual,
+        points_awarded: Some(1.0),
+        confirm_assigned: false,
+    };
+    submissions::save_grade(&course, "a", papers[1], &graded.question.id, &edit, None).unwrap();
+    let mut groups: Vec<ArrangeGroup> = batch
+        .groups
+        .iter()
+        .map(|g| ArrangeGroup {
+            key: g.key.clone(),
+            pages: g.pages.clone(),
+        })
+        .collect();
+    let moved = groups[1].pages.pop().unwrap();
+    groups[2].pages.push(moved);
+    let arranged = ArrangeScan {
+        expected_revision: batch.revision,
+        groups,
+        excluded_pages: vec![],
+    };
+    let (after, job) = arrange(&course, "a", &batch.id, &arranged).unwrap();
+    assert!(
+        after.message.contains("1 graded answer to check"),
+        "{}",
+        after.message
+    );
+    assert_eq!(unfinished(&course).unwrap(), std::slice::from_ref(&job));
+    work(&course, &job);
+    assert!(unfinished(&course).unwrap().is_empty());
+    let now = submissions::answer(&course, "a", papers[1], &graded.question.id).unwrap();
+    assert!(now.page_changed && now.response_image_url.is_none());
+    assert_eq!(now.points_awarded, Some(1.0));
+    assert_eq!(
+        conflict(arrange(&course, "a", &batch.id, &arranged)),
+        "This scan changed. Reload it before moving pages."
+    );
+    let (undone, job) = undo(&course, "a", &batch.id, after.revision).unwrap();
+    work(&course, &job);
+    let now = submissions::answer(&course, "a", papers[1], &graded.question.id).unwrap();
+    assert_eq!(now.response_image_url, graded.response_image_url);
+    assert_eq!(
+        conflict(undo(&course, "a", &batch.id, undone.revision)),
+        "There is no page move to undo."
+    );
+
+    // ----- A paper taken off, and put back -----
+    removal::remove(&course, "a", papers[4], None).unwrap();
+    let loose = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(loose.status, ScanStatus::Review);
+    assert_eq!(loose.groups[4].removed_submission, Some(papers[4]));
+    removal::restore(&course, "a", papers[4], None).unwrap();
+    let back = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(
+        (back.status, back.groups[4].submission_id),
+        (ScanStatus::Ready, Some(papers[4]))
+    );
+
+    // ----- A box moved: every paper's answer is cut again -----
+    let outline = crate::outline::assignment_outline(&course, "a", None).unwrap();
+    let mut update: outline_edit::OutlineUpdate = serde_json::from_value(json!({
+        "version": outline.version, "revision": outline.revision,
+        "outline": serde_json::to_value(&outline.outline).unwrap(),
+    }))
+    .unwrap();
+    let question = &mut update.outline.questions[1];
+    question.boxes = vec![RegionBox {
+        page: question.boxes[0].page,
+        bbox: [0.1, 0.5, 0.4, 0.1],
+    }];
+    let id = question.id.clone().unwrap();
+    let saved = outline_edit::save_outline(&course, "a", &update).unwrap();
+    assert_eq!(saved.recut.unwrap().remaining, 5);
+    work(&course, &ScanJob::recut("a"));
+    let answer = submissions::answer(&course, "a", papers[2], &id).unwrap();
+    assert_eq!(
+        (answer.response_image_width, answer.response_image_height),
+        (Some(680), Some(220))
+    );
+
+    // ----- Where students wrote -----
+    let png = outline_edit::writing_overlay(&course, "a", 1, None).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert_eq!(
+        outline_edit::writing_overlay(&course, "a", 1, None).unwrap(),
+        png
+    );
+
+    // The assignment goes with its scans and papers.
+    assignments::delete(&course, "a").unwrap();
+    work(&course, &ScanJob::process("a", &batch));
+    assert!(matches!(
+        get(&course, "a", &batch.id),
+        Err(ScanError::NotFound(_))
+    ));
+}
+
+#[test]
+fn a_teacher_groups_the_pages_and_a_stopped_job_changes_nothing() {
+    let (_dir, course, _) = sample_course();
+    let scan = split_range(&sample(SCAN), 7..11).unwrap();
+    crate::scan_setup::set_scan_setup(
+        &course,
+        "a",
+        &crate::scan_setup::ScanSetupUpdate {
+            split_automatically: Some(Some(false)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (batch, job) = accept(&course, "a", received(&course, &scan), "four.pdf").unwrap();
+    assert!(job.is_none());
+    let wrong = AnalyzeScan {
+        expected_revision: batch.revision,
+        mode: SplitMode::Fixed,
+        pages_per_submission: None,
+    };
+    assert_eq!(
+        analyze(&course, "a", &batch.id, &wrong)
+            .unwrap_err()
+            .to_string(),
+        "Enter the number of scanned pages per submission."
+    );
+    let (checking, job) = analyze(
+        &course,
+        "a",
+        &batch.id,
+        &AnalyzeScan {
+            pages_per_submission: Some(2),
+            ..wrong
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        conflict(analyze(
+            &course,
+            "a",
+            &batch.id,
+            &AnalyzeScan {
+                expected_revision: checking.revision,
+                mode: SplitMode::Individual,
+                pages_per_submission: None
+            }
+        )),
+        "This scan is processing or already complete."
+    );
+    let stopped = JobContext {
+        course: &course,
+        changed: &|| {},
+        stopped: &|| true,
+    };
+    run(&stopped, &job).unwrap();
+    assert_eq!(get(&course, "a", &batch.id).unwrap(), checking);
+    work(&course, &job);
+    let split = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(split.groups.len(), 2);
+
+    let page = |number, rotation| PageSelection { number, rotation };
+    let save = |revision, groups: Vec<Vec<PageSelection>>, excluded_pages| {
+        review(
+            &course,
+            "a",
+            &batch.id,
+            &ReviewScan {
+                expected_revision: revision,
+                groups,
+                excluded_pages,
+            },
+        )
+    };
+    for (groups, excluded, message) in [
+        (
+            vec![vec![]],
+            vec![1, 2, 3, 4],
+            "Keep at least one page in each submission.",
+        ),
+        (
+            vec![vec![page(1, 0), page(1, 0)]],
+            vec![3, 4],
+            "Include each scan page exactly once, or mark it as excluded.",
+        ),
+        (
+            vec![vec![page(1, 45), page(2, 0)]],
+            vec![3, 4],
+            "Page rotations must be 0, 90, 180, or 270 degrees.",
+        ),
+    ] {
+        assert_eq!(
+            save(split.revision, groups, excluded)
+                .unwrap_err()
+                .to_string(),
+            message
+        );
+    }
+    let kept = split.groups[0].key.clone();
+    let groups = vec![vec![page(1, 90), page(2, 0)], vec![page(4, 0)]];
+    let saved = save(split.revision, groups, vec![3]).unwrap();
+    // The same pages, turned, are the same group.
+    assert_eq!(saved.groups[0].key, kept);
+    assert_ne!(saved.groups[1].key, split.groups[1].key);
+    assert_eq!(saved.excluded_pages, [3]);
+}
+
+#[test]
+fn one_students_paper_is_uploaded_for_them() {
+    let (_dir, course, _) = sample_course();
+    course
+        .write(|db| {
+            db.execute(
+                "INSERT INTO students VALUES ('s', '77', 'Ann', 'Li', NULL, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let paper = split_range(&sample(SCAN), 7..15).unwrap();
+    let add = |bytes: &[u8], sid| {
+        accept_paper(
+            &course,
+            "a",
+            received(&course, bytes),
+            "ann.pdf",
+            Whose::Chosen(sid),
+            None,
+        )
+    };
+    assert_eq!(
+        add(&paper, "78").unwrap_err().to_string(),
+        "No student on the roster has SID 78."
+    );
+    let (batch, job) = add(&paper, "77").unwrap();
+    assert_eq!(
+        batch.message,
+        "Waiting to process the submission for Ann Li."
+    );
+    assert_eq!(
+        conflict(add(&split_range(&paper, 0..7).unwrap(), "77")),
+        "An upload for Ann Li is already on the Scans page."
+    );
+    work(&course, &job);
+    let batch = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(batch.status, ScanStatus::Ready, "{}", batch.message);
+    let made = submissions::document(&course, "a", batch.groups[0].submission_id.unwrap()).unwrap();
+    assert_eq!(
+        (made.student_name.as_str(), made.student_id.as_str()),
+        ("Ann Li", "77")
+    );
+    assert_eq!(
+        add(&paper, "77").unwrap_err().to_string(),
+        "Ann Li already has a submission."
+    );
+}
+
+#[test]
+fn a_paper_cut_from_the_scan_holds_only_its_pages() {
+    let scan = sample(SCAN);
+    let source = PageSource::open(&scan).unwrap();
+    let paper = source.write(&[(8, 0), (7, 90)]).unwrap();
+    assert!(
+        paper.len() * 8 < scan.len(),
+        "{} of {}",
+        paper.len(),
+        scan.len()
+    );
+    let (paper, whole) = (
+        PdfDocument::open(paper).unwrap(),
+        PdfDocument::open(scan).unwrap(),
+    );
+    assert_eq!(paper.page_count(), 2);
+    assert_eq!(
+        paper.render_page(0, 40).unwrap(),
+        whole.render_page(8, 40).unwrap()
+    );
+    let (turned, upright) = (
+        paper.page_pixels(1, 40).unwrap(),
+        whole.page_pixels(7, 40).unwrap(),
+    );
+    assert_eq!(turned, (upright.1, upright.0));
+    assert!(matches!(source.write(&[]), Err(PdfError::NothingChosen)));
+}
+
+#[test]
+fn found_areas_names_and_marked_choices_need_no_hand_work() {
+    let (_dir, course, _) = sample_course();
+    course
+        .write(|db| {
+            db.execute(
+                "UPDATE outlines SET regions=json_set(regions, '$.questions', json('[]'),
+                 '$.fields.name', NULL)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let (_, job) = crate::answer_areas::start(&course, "a", None).unwrap();
+    work(&course, &job.unwrap());
+    let outline = crate::outline::assignment_outline(&course, "a", None).unwrap();
+    let check = outline.area_check.unwrap();
+    assert_eq!(
+        (check.status.as_str(), check.reasons),
+        ("unchecked", vec![])
+    );
+
+    let (batch, job) = accept(&course, "a", received(&course, &sample(SCAN)), "class.pdf").unwrap();
+    work(&course, &job.unwrap());
+    let batch = get(&course, "a", &batch.id).unwrap();
+    let request = ProcessScan {
+        expected_revision: batch.revision,
+        acknowledge_findings: true,
+        assignment_version: None,
+        group_versions: BTreeMap::new(),
+    };
+    let (_, job) = process(&course, "a", &batch.id, &request).unwrap();
+    work(&course, &job);
+
+    // Without a roster a paper says what is written on it, to be checked.
+    let papers = course.submissions("a").unwrap();
+    assert_eq!(papers.len(), 5);
+    assert!(papers.iter().all(|paper| paper.read_from_page));
+    let ids: Vec<&str> = papers
+        .iter()
+        .map(|paper| paper.student_id.as_str())
+        .collect();
+    assert_eq!(ids, ["523479", "123654", "785314", "483216", "1420769"]);
+    // Typed in a script font, which is hard to read.
+    assert_eq!(papers[4].student_name, "Ivan Altaf");
+
+    // What each student circled on questions 5 and 6, read off by eye; the
+    // key says B for both, for 2 points.
+    let circled = [["B", "B"], ["B", "C"], ["B", "B"], ["B", "C"], ["B", "C"]];
+    for (paper, letters) in papers.iter().zip(circled) {
+        let answers = submissions::answers(&course, "a", paper.id).unwrap();
+        for (question, letter) in ["q5", "q6"].iter().zip(letters) {
+            let answer = answers.iter().find(|a| a.question.id == *question).unwrap();
+            assert_eq!(answer.response_text, letter, "{} {question}", paper.id);
+            let points = if letter == "B" { 2.0 } else { 0.0 };
+            assert_eq!(answer.points_awarded, Some(points));
+        }
+    }
+
+    // A person's choice stays when the rest is matched to the roster.
+    submissions::set_student(&course, "a", papers[1].id, "Chosen By Hand", "1").unwrap();
+    let refused = crate::identity::match_papers(&course, "a").unwrap_err();
+    assert!(refused.to_string().contains("Add students to the roster"));
+    for (first, last, sid) in [
+        ("Gabby", "Mendez", "523479"),
+        ("Alex", "Rivera", "785314"),
+        ("Ivan", "Altaf", "1420769"),
+        ("Zed", "Absent", "999001"),
+    ] {
+        let details = crate::roster::StudentDetails {
+            first_name: first.into(),
+            last_name: last.into(),
+            sid: sid.into(),
+            email: None,
+        };
+        crate::roster::add_student(&course, &details).unwrap();
+    }
+    let counts = crate::identity::match_papers(&course, "a").unwrap();
+    assert_eq!(
+        (counts.matched, counts.ambiguous, counts.unmatched),
+        (3, 0, 1)
+    );
+    let papers = course.submissions("a").unwrap();
+    let names: Vec<&str> = papers.iter().map(|p| p.student_name.as_str()).collect();
+    assert_eq!(
+        (names[0], names[1], names[2], names[4]),
+        (
+            "Gabby Mendez",
+            "Chosen By Hand",
+            "Alex Rivera",
+            "Ivan Altaf"
+        )
+    );
+    let unsure: Vec<bool> = papers.iter().map(|p| p.read_from_page).collect();
+    assert_eq!(unsure, [false, false, false, true, false]);
+}

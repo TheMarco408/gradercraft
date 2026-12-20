@@ -1,0 +1,908 @@
+//! Reading an answer key: `parse_qa_markdown` and `qa_line_notes`.
+//!
+//! Error messages, line numbers and error locations are shown to the teacher.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::bullets::{
+    BulletItem, FRONTMATTER_KEYS, FrontValue, Frontmatter, parse_bullet_items, parse_frontmatter,
+    section_key, section_values, split_version_sections, strip_bold,
+};
+use super::error::{Fail, QaErrorLocation, QaParseError};
+use super::media::{QaCode, QaImage, parse_code, parse_image};
+use super::model::{
+    MAX_SPACE_LINES, OrderedMap, QaChoice, QaDocument, QaLineNote, QaLineNoteKind, QaQuestion,
+    QaRubricItem, QaSubquestion, SourceLine, Space,
+};
+use super::points::{Points, normalize_points};
+use super::question_types::{
+    FALSE_CHOICE_TEXT, TRUE_CHOICE_TEXT, is_boolean_answer, normalize_boolean,
+};
+use super::rubric::{parse_rubric_section, validate_rubric_points};
+use super::text::{quoted, splitlines, strip};
+
+static INLINE_POINTS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\(([0-9]+(?:\.[0-9]+)?)\s*points?\)\s*(.*)$").expect("inline points regex")
+});
+static CHOICE_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?P<label>[A-Za-z])[\).:]\s*(?P<text>.+?)\s*$").expect("choice regex")
+});
+static OUTCOME_SECTION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^\*\*\s*Outcomes?\s*\*\*\s*(?P<text>.*)$").expect("outcome regex")
+});
+static SPACE_LINES_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^([0-9]+)\s*lines?$").expect("space regex"));
+static REST_OF_PAGE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^rest\s+of\s+(the\s+)?page$").expect("rest regex"));
+
+const ANSWER_SECTIONS: [&str; 3] = ["correct", "answer", "answers"];
+const IGNORED_SECTIONS: [&str; 4] = ["expected", "partial", "wrong", "ungraded"];
+const IMAGE_SECTIONS: [&str; 2] = ["image", "images"];
+const ANSWER_IMAGE_SECTIONS: [&str; 2] = ["answer image", "answer images"];
+const LAYOUT_SECTIONS: [&str; 2] = ["space", "new page"];
+const OTHER_QUESTION_SECTIONS: [&str; 5] = ["choices", "type", "code", "answer code", "rubric"];
+
+fn is_question_section(key: &str) -> bool {
+    ANSWER_SECTIONS.contains(&key)
+        || IMAGE_SECTIONS.contains(&key)
+        || ANSWER_IMAGE_SECTIONS.contains(&key)
+        || LAYOUT_SECTIONS.contains(&key)
+        || OTHER_QUESTION_SECTIONS.contains(&key)
+}
+
+fn is_outcome_item(item: &BulletItem) -> bool {
+    OUTCOME_SECTION_RE.is_match(strip(&item.text))
+}
+
+/// Whether a question's child bullet is a part, not a section.
+pub(crate) fn is_part_item(item: &BulletItem) -> bool {
+    let key = section_key(item);
+    !is_question_section(&key)
+        && !IGNORED_SECTIONS.contains(&key.as_str())
+        && !is_outcome_item(item)
+}
+
+fn space_section(item: &BulletItem, part: bool) -> Result<Space, Fail> {
+    let values = section_values(item);
+    if values.len() != 1 {
+        return Err(Fail::value(format!(
+            "**Space** needs one value, such as '- 12 lines' (line {})",
+            item.line_no
+        )));
+    }
+    let value = strip(&values[0]);
+    if REST_OF_PAGE_RE.is_match(value) {
+        if part {
+            return Err(Fail::value(format!(
+                "a part's **Space** must be a number of lines, not the rest of the page (line {})",
+                item.line_no
+            )));
+        }
+        return Ok(Space::RestOfPage);
+    }
+    let Some(matched) = SPACE_LINES_RE.captures(value) else {
+        return Err(Fail::value(format!(
+            "write the answer space as '12 lines' or 'rest of page', not {} (line {})",
+            quoted(value),
+            item.line_no
+        )));
+    };
+    // A number too big for a u32 is far past the limit anyway.
+    let lines = matched[1].parse::<u64>().unwrap_or(u64::MAX);
+    if !(1..=u64::from(MAX_SPACE_LINES)).contains(&lines) {
+        let shown = if lines == u64::MAX {
+            matched[1].to_string()
+        } else {
+            lines.to_string()
+        };
+        return Err(Fail::value(format!(
+            "the answer space must be 1 to {MAX_SPACE_LINES} lines, not {shown} (line {})",
+            item.line_no
+        )));
+    }
+    Ok(Space::Lines(lines as u32))
+}
+
+fn new_page_section(item: &BulletItem) -> Result<bool, Fail> {
+    if !section_values(item).is_empty() {
+        return Err(Fail::value(format!(
+            "**New page** takes no values (line {})",
+            item.line_no
+        )));
+    }
+    Ok(true)
+}
+
+fn strip_inline_points(prompt: &str, line_no: usize) -> Result<(String, Option<Points>), Fail> {
+    let text = strip(prompt);
+    let (first_line, rest) = match text.split_once('\n') {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (text, None),
+    };
+    let Some(matched) = INLINE_POINTS_RE.captures(strip(first_line)) else {
+        return Ok((text.to_string(), None));
+    };
+    // Half points are kept; anything finer is refused, never cut.
+    let value = matched[1].parse::<f64>().unwrap_or(f64::NAN);
+    let points = normalize_points(value, &format!("line {line_no}"))?;
+    let cleaned_first = strip(&matched[2]);
+    let cleaned = match rest {
+        None | Some("") => cleaned_first.to_string(),
+        Some(rest) if cleaned_first.is_empty() => rest.to_string(),
+        Some(rest) => format!("{cleaned_first}\n{rest}"),
+    };
+    Ok((cleaned, Some(points)))
+}
+
+fn code_section(item: &BulletItem) -> Result<QaCode, Fail> {
+    let body = item.text.split_once('\n').map_or("", |(_, body)| body);
+    parse_code(body).map_err(|message| {
+        Fail::Parse(QaParseError::at_line(
+            format!("{message} (line {})", item.line_no),
+            item.line_no,
+        ))
+    })
+}
+
+fn image_section(item: &BulletItem) -> Result<Vec<QaImage>, Fail> {
+    item.children
+        .iter()
+        .map(|child| {
+            parse_image(&child.text).map_err(|message| {
+                Fail::Parse(QaParseError::at_line(
+                    format!("{message} (line {})", child.line_no),
+                    child.line_no,
+                ))
+            })
+        })
+        .collect()
+}
+
+fn normalize_choice_label(
+    raw: &str,
+    context: &str,
+    allow_prefixed_choice: bool,
+) -> Result<String, Fail> {
+    let cleaned = strip_bold(raw);
+    let cleaned = strip(&cleaned);
+    let mut chars = cleaned.chars();
+    if let (Some(only), None) = (chars.next(), chars.next())
+        && only.is_ascii_alphabetic()
+    {
+        return Ok(only.to_ascii_uppercase().to_string());
+    }
+
+    if allow_prefixed_choice && CHOICE_ITEM_RE.is_match(cleaned) {
+        return Err(Fail::value(format!(
+            "{context} must use only the option label, such as 'A'"
+        )));
+    }
+    Err(Fail::value(format!(
+        "{context} must be a single option label, such as 'A'"
+    )))
+}
+
+fn parse_choice_item(item: &BulletItem) -> Result<QaChoice, Fail> {
+    let bolded = strip_bold(&item.text);
+    let Some(matched) = CHOICE_ITEM_RE.captures(&bolded) else {
+        return Err(Fail::value(format!(
+            "invalid choice at line {}: {}. Use 'A) text', 'A. text', or 'A: text'.",
+            item.line_no,
+            quoted(&item.text)
+        )));
+    };
+    if !item.children.is_empty() {
+        return Err(Fail::value(format!(
+            "choice at line {} does not support nested bullets",
+            item.line_no
+        )));
+    }
+
+    let text = strip(&matched["text"]);
+    if text.is_empty() {
+        return Err(Fail::value(format!(
+            "choice at line {} is missing option text",
+            item.line_no
+        )));
+    }
+    Ok(QaChoice {
+        label: matched["label"].to_uppercase(),
+        text: text.to_string(),
+    })
+}
+
+fn parse_choices_section(item: &BulletItem) -> Result<Vec<QaChoice>, Fail> {
+    if item.children.is_empty() {
+        return Err(Fail::value(format!(
+            "choices section at line {} must contain at least one option",
+            item.line_no
+        )));
+    }
+    item.children.iter().map(parse_choice_item).collect()
+}
+
+fn validate_multiple_choice(
+    choices: &[QaChoice],
+    correct_values: &[String],
+    context: &str,
+) -> Result<Vec<String>, Fail> {
+    if choices.is_empty() {
+        return Ok(Vec::new());
+    }
+    if choices.len() < 2 {
+        return Err(Fail::value(format!(
+            "{context} must define at least two choices"
+        )));
+    }
+
+    let labels: Vec<&str> = choices.iter().map(|choice| choice.label.as_str()).collect();
+    let mut unique = labels.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    if unique.len() != labels.len() {
+        return Err(Fail::value(format!(
+            "{context} choices must use unique labels"
+        )));
+    }
+
+    let expected: Vec<String> = (0..choices.len())
+        .map(|i| {
+            char::from_u32('A' as u32 + i as u32)
+                .unwrap_or('?')
+                .to_string()
+        })
+        .collect();
+    if labels != expected {
+        return Err(Fail::value(format!(
+            "{context} choices must use contiguous labels starting at A: {}",
+            expected.join(", ")
+        )));
+    }
+
+    if correct_values.is_empty() {
+        return Err(Fail::value(format!(
+            "{context} multiple-choice questions must contain at least one correct option label"
+        )));
+    }
+
+    let mut correct_labels: Vec<String> = Vec::new();
+    for value in correct_values {
+        let correct_label =
+            normalize_choice_label(value, &format!("{context} correct answer"), true)?;
+        if !labels.contains(&correct_label.as_str()) {
+            return Err(Fail::value(format!(
+                "{context} correct answer {} is not one of the defined choices",
+                quoted(&correct_label)
+            )));
+        }
+        if !correct_labels.contains(&correct_label) {
+            correct_labels.push(correct_label);
+        }
+    }
+
+    Ok(labels
+        .into_iter()
+        .filter(|label| correct_labels.iter().any(|c| c == label))
+        .map(str::to_string)
+        .collect())
+}
+
+fn split_correct_labels(correct_labels: Vec<String>) -> (Option<String>, Vec<String>) {
+    if correct_labels.len() <= 1 {
+        (correct_labels.into_iter().next(), Vec::new())
+    } else {
+        (None, correct_labels)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeHint {
+    TrueFalse,
+    Numeric,
+    FreeResponse,
+    MultipleChoice,
+}
+
+fn normalize_type_hint(raw: Option<&str>) -> Result<Option<TypeHint>, Fail> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let normalized = strip(raw)
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(match normalized.as_str() {
+        "true/false" | "true false" | "truefalse" | "true_false" | "t/f" | "tf" | "boolean"
+        | "bool" => TypeHint::TrueFalse,
+        "numeric" | "number" | "num" => TypeHint::Numeric,
+        "free response" | "free_response" | "free-response" | "free" => TypeHint::FreeResponse,
+        "multiple choice" | "multiple_choice" | "mc" => TypeHint::MultipleChoice,
+        _ => {
+            return Err(Fail::value(format!(
+                "unknown question type {}; use True/False, Numeric, Multiple Choice, or Free Response",
+                quoted(raw)
+            )));
+        }
+    }))
+}
+
+fn maybe_expand_true_false(
+    type_hint: Option<TypeHint>,
+    correct_values: Vec<String>,
+    choices: Vec<QaChoice>,
+    context: &str,
+) -> Result<(Vec<QaChoice>, Vec<String>), Fail> {
+    if !choices.is_empty() {
+        return Ok((choices, correct_values));
+    }
+
+    let explicit = type_hint == Some(TypeHint::TrueFalse);
+    let inferred =
+        type_hint.is_none() && correct_values.len() == 1 && is_boolean_answer(&correct_values[0]);
+    if !(explicit || inferred) {
+        return Ok((choices, correct_values));
+    }
+
+    let truth = if correct_values.len() == 1 {
+        normalize_boolean(&correct_values[0])
+    } else {
+        None
+    };
+    let Some(truth) = truth else {
+        return Err(Fail::value(format!(
+            "{context} True/False questions need exactly one correct answer of True or False"
+        )));
+    };
+
+    let tf_choices = vec![
+        QaChoice {
+            label: "A".into(),
+            text: TRUE_CHOICE_TEXT.into(),
+        },
+        QaChoice {
+            label: "B".into(),
+            text: FALSE_CHOICE_TEXT.into(),
+        },
+    ];
+    Ok((tf_choices, vec![if truth { "A" } else { "B" }.to_string()]))
+}
+
+fn parse_outcomes_section(child: &BulletItem) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    if let Some(matched) = OUTCOME_SECTION_RE.captures(strip(&child.text))
+        && !strip(&matched["text"]).is_empty()
+    {
+        values.push(strip(&matched["text"]).to_string());
+    }
+    values.extend(section_values(child));
+
+    let mut outcomes: Vec<String> = Vec::new();
+    for value in values {
+        for part in value.split(',') {
+            let name = strip(part);
+            if !name.is_empty() && !outcomes.iter().any(|o| o == name) {
+                outcomes.push(name.to_string());
+            }
+        }
+    }
+    outcomes
+}
+
+/// What a question's or part's child bullets say.
+#[derive(Default)]
+struct Sections<'a> {
+    correct_values: Vec<String>,
+    choices: Vec<QaChoice>,
+    rubric: Vec<QaRubricItem>,
+    images: Vec<QaImage>,
+    code: Option<QaCode>,
+    answer_images: Vec<QaImage>,
+    answer_code: Option<QaCode>,
+    type_hint: Option<TypeHint>,
+    outcomes: Vec<String>,
+    space: Option<Space>,
+    new_page: bool,
+    /// Children that are not sections: a question's parts (a part's nested
+    /// bullets are refused).
+    others: Vec<&'a BulletItem>,
+}
+
+fn read_sections(item: &BulletItem, part: bool) -> Result<Sections<'_>, Fail> {
+    let mut s = Sections::default();
+
+    for child in &item.children {
+        let section_name = section_key(child);
+
+        if is_outcome_item(child) {
+            for outcome in parse_outcomes_section(child) {
+                if !s.outcomes.contains(&outcome) {
+                    s.outcomes.push(outcome);
+                }
+            }
+            continue;
+        }
+
+        match section_name.as_str() {
+            name if ANSWER_SECTIONS.contains(&name) => {
+                s.correct_values.extend(section_values(child));
+            }
+            "choices" => s.choices.extend(parse_choices_section(child)?),
+            "type" => {
+                let values = section_values(child);
+                s.type_hint = normalize_type_hint(values.first().map(String::as_str))?;
+            }
+            name if IMAGE_SECTIONS.contains(&name) => s.images.extend(image_section(child)?),
+            name if ANSWER_IMAGE_SECTIONS.contains(&name) => {
+                s.answer_images.extend(image_section(child)?);
+            }
+            "code" => {
+                if s.code.is_some() {
+                    return Err(Fail::value(format!(
+                        "only one **Code** section is allowed (line {})",
+                        child.line_no
+                    )));
+                }
+                s.code = Some(code_section(child)?);
+            }
+            "answer code" => {
+                if s.answer_code.is_some() {
+                    return Err(Fail::value(format!(
+                        "only one **Answer code** section is allowed (line {})",
+                        child.line_no
+                    )));
+                }
+                s.answer_code = Some(code_section(child)?);
+            }
+            "rubric" => s.rubric.extend(parse_rubric_section(child)?),
+            "space" => {
+                if s.space.is_some() {
+                    return Err(Fail::value(format!(
+                        "only one **Space** section is allowed (line {})",
+                        child.line_no
+                    )));
+                }
+                s.space = Some(space_section(child, part)?);
+            }
+            "new page" => {
+                if part {
+                    return Err(Fail::value(format!(
+                        "a part cannot start a new page; put **New page** on its question (line {})",
+                        child.line_no
+                    )));
+                }
+                s.new_page = new_page_section(child)?;
+            }
+            name if IGNORED_SECTIONS.contains(&name) => {}
+            _ => s.others.push(child),
+        }
+    }
+    Ok(s)
+}
+
+fn parse_subquestion_item(
+    item: &BulletItem,
+    parent_id: &str,
+    index: usize,
+) -> Result<QaSubquestion, Fail> {
+    let (prompt, inline_points) = strip_inline_points(&item.text, item.line_no)?;
+    if prompt.is_empty() && inline_points.is_none() {
+        return Err(Fail::value(format!(
+            "subquestion at line {} is missing prompt text",
+            item.line_no
+        )));
+    }
+
+    let sections = read_sections(item, true)?;
+    if let Some(first) = sections.others.first() {
+        return Err(Fail::value(format!(
+            "nested subquestions are not supported (line {})",
+            first.line_no
+        )));
+    }
+
+    let label = default_subquestion_label(index);
+    let subquestion_id = format!("{parent_id}{label}");
+    let points = inline_points.unwrap_or(Points::ZERO);
+    let context = format!("subquestion {}", quoted(&subquestion_id));
+    let (choices, correct_values) = maybe_expand_true_false(
+        sections.type_hint,
+        sections.correct_values,
+        sections.choices,
+        &context,
+    )?;
+    let (correct_choice_label, correct_choice_labels) = split_correct_labels(
+        validate_multiple_choice(&choices, &correct_values, &context)?,
+    );
+    let answers = if choices.is_empty() {
+        correct_values
+    } else {
+        Vec::new()
+    };
+    validate_rubric_points(&sections.rubric, points, &context)?;
+    if sections.space.is_some() && !choices.is_empty() {
+        return Err(Fail::value(format!(
+            "subquestion {} is multiple choice, so it has no writing space",
+            quoted(&subquestion_id)
+        )));
+    }
+
+    Ok(QaSubquestion {
+        source_line: SourceLine(Some(item.line_no)),
+        id: subquestion_id,
+        prompt,
+        points,
+        label: Some(label),
+        answers,
+        choices,
+        correct_choice_label,
+        correct_choice_labels,
+        rubric: sections.rubric,
+        images: sections.images,
+        code: sections.code,
+        answer_images: sections.answer_images,
+        answer_code: sections.answer_code,
+        outcomes: sections.outcomes,
+        space: sections.space,
+        new_page: false,
+    })
+}
+
+/// The label of the `index`th part: a, b, c, ... then 27, 28, ...
+pub fn default_subquestion_label(index: usize) -> String {
+    if index < 26 {
+        char::from(b'a' + index as u8).to_string()
+    } else {
+        (index + 1).to_string()
+    }
+}
+
+fn parse_question_item(item: &BulletItem, index: usize) -> Result<QaQuestion, Fail> {
+    let (prompt, inline_points) = strip_inline_points(&item.text, item.line_no)?;
+    if prompt.is_empty() && inline_points.is_none() {
+        return Err(Fail::value(format!(
+            "question at line {} is missing prompt text",
+            item.line_no
+        )));
+    }
+
+    let qid = format!("q{index}");
+    let sections = read_sections(item, false)?;
+    let subquestion_items = &sections.others;
+
+    if !sections.choices.is_empty() && !subquestion_items.is_empty() {
+        return Err(Fail::value(format!(
+            "question {} mixes multiple-choice options and subquestions; choose one structure",
+            quoted(&qid)
+        )));
+    }
+    if !sections.correct_values.is_empty() && !subquestion_items.is_empty() {
+        return Err(Fail::value(format!(
+            "question {} mixes direct answers and subquestions; choose one structure",
+            quoted(&qid)
+        )));
+    }
+
+    let mut subquestions = Vec::new();
+    for (sub_idx, sub) in subquestion_items.iter().enumerate() {
+        match parse_subquestion_item(sub, &qid, sub_idx) {
+            Ok(parsed) => subquestions.push(parsed),
+            Err(fail) => {
+                let mut error = fail.into_error();
+                error.location.line = error.location.line.or(Some(sub.line_no));
+                error.location.question_path = vec![index - 1, sub_idx];
+                return Err(Fail::Parse(error));
+            }
+        }
+    }
+
+    let points = inline_points.unwrap_or(Points::ZERO);
+    let context = format!("question {}", quoted(&qid));
+    let (choices, correct_values) = maybe_expand_true_false(
+        sections.type_hint,
+        sections.correct_values,
+        sections.choices,
+        &context,
+    )?;
+    let (correct_choice_label, correct_choice_labels) = split_correct_labels(
+        validate_multiple_choice(&choices, &correct_values, &context)?,
+    );
+    let answers = if choices.is_empty() {
+        correct_values
+    } else {
+        Vec::new()
+    };
+    validate_rubric_points(&sections.rubric, points, &context)?;
+    if sections.space.is_some() && !choices.is_empty() {
+        return Err(Fail::value(format!(
+            "question {} is multiple choice, so it has no writing space",
+            quoted(&qid)
+        )));
+    }
+    if sections.space.is_some() && !subquestions.is_empty() {
+        return Err(Fail::value(format!(
+            "question {} has parts: put **Space** under each part instead",
+            quoted(&qid)
+        )));
+    }
+
+    Ok(QaQuestion {
+        source_line: SourceLine(Some(item.line_no)),
+        id: qid,
+        prompt,
+        points,
+        answers,
+        choices,
+        correct_choice_label,
+        correct_choice_labels,
+        rubric: sections.rubric,
+        images: sections.images,
+        code: sections.code,
+        answer_images: sections.answer_images,
+        answer_code: sections.answer_code,
+        subquestions,
+        outcomes: sections.outcomes,
+        space: sections.space,
+        new_page: sections.new_page,
+    })
+}
+
+fn parse_questions_from_bullets<S: AsRef<str>>(
+    lines: &[S],
+    start_line: usize,
+) -> Result<Vec<QaQuestion>, Fail> {
+    let items = parse_bullet_items(lines, start_line)?;
+    let mut questions = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        match parse_question_item(item, i + 1) {
+            Ok(question) => questions.push(question),
+            Err(fail) => {
+                let mut error = fail.into_error();
+                error.location.line = error.location.line.or(Some(item.line_no));
+                if error.location.question_path.is_empty() {
+                    error.location.question_path = vec![i];
+                }
+                return Err(Fail::Parse(error));
+            }
+        }
+    }
+    Ok(questions)
+}
+
+fn parse_frontmatter_questions_start_page(
+    frontmatter: &Frontmatter,
+    lines: &[&str],
+) -> Result<u32, Fail> {
+    let raw_value = frontmatter
+        .get("questions_start_page")
+        .map_or_else(|| "1".to_string(), FrontValue::to_message);
+    let raw_value = strip(&raw_value);
+    let page = raw_value.parse::<f64>().ok();
+    match page {
+        Some(1.0) => Ok(1),
+        Some(2.0) => Ok(2),
+        _ => {
+            let line = lines
+                .iter()
+                .position(|text| text.starts_with("questions_start_page:"))
+                .map(|index| index + 1);
+            Err(Fail::Parse(QaParseError {
+                message: format!(
+                    "questions_start_page must be 1 or 2, got {}",
+                    quoted(raw_value)
+                ),
+                location: QaErrorLocation {
+                    line,
+                    ..QaErrorLocation::default()
+                },
+            }))
+        }
+    }
+}
+
+fn validate_unique_ids(questions: &[QaQuestion], context: Option<&str>) -> Result<(), Fail> {
+    let prefix = context.map_or_else(String::new, |c| format!("{c}: "));
+    let mut seen: Vec<&str> = Vec::new();
+
+    for question in questions {
+        if seen.contains(&question.id.as_str()) {
+            return Err(Fail::value(format!(
+                "{prefix}duplicate question/subquestion id detected: {}",
+                quoted(&question.id)
+            )));
+        }
+        seen.push(&question.id);
+
+        for subquestion in &question.subquestions {
+            if seen.contains(&subquestion.id.as_str()) {
+                return Err(Fail::value(format!(
+                    "{prefix}duplicate question/subquestion id detected: {}",
+                    quoted(&subquestion.id)
+                )));
+            }
+            seen.push(&subquestion.id);
+        }
+    }
+    Ok(())
+}
+
+fn frontmatter_text(frontmatter: &Frontmatter, key: &str) -> Option<String> {
+    let value = frontmatter.get(key)?;
+    let text = value
+        .to_message()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// Reads an answer key (the Markdown of a `qa.md`).
+pub fn parse_qa_markdown(content: &str) -> Result<QaDocument, QaParseError> {
+    parse_document(content).map_err(Fail::into_error)
+}
+
+fn parse_document(content: &str) -> Result<QaDocument, Fail> {
+    let lines = splitlines(content);
+    let (frontmatter, i) = parse_frontmatter(&lines);
+
+    let title = frontmatter.get("title").map(FrontValue::to_text);
+    let instructions = frontmatter.get("instructions").map(FrontValue::to_text);
+    let continued_page_header = frontmatter
+        .get("continued_page_header")
+        .map(FrontValue::to_text);
+    let questions_start_page = parse_frontmatter_questions_start_page(&frontmatter, &lines[..i])?;
+    let date = frontmatter_text(&frontmatter, "date");
+    let time_limit = frontmatter_text(&frontmatter, "time_limit");
+
+    let (sections, has_version_headers) = split_version_sections(&lines[i..], i + 1)?;
+
+    if has_version_headers {
+        let mut version_questions: OrderedMap<Vec<QaQuestion>> = OrderedMap::new();
+        let mut versions: Vec<String> = Vec::new();
+
+        for (label, section_lines, section_start) in sections {
+            let Some(label) = label else {
+                continue;
+            };
+            if version_questions.contains_key(&label) {
+                return Err(Fail::value(format!(
+                    "duplicate version section: {}",
+                    quoted(&label)
+                )));
+            }
+
+            let parsed = match parse_questions_from_bullets(&section_lines, section_start) {
+                Ok(parsed) => parsed,
+                Err(Fail::Parse(mut error)) => {
+                    error.location.version = label;
+                    return Err(Fail::Parse(error));
+                }
+                Err(other) => return Err(other),
+            };
+            validate_unique_ids(&parsed, Some(&format!("version {label}")))?;
+            version_questions.insert(label.clone(), parsed);
+            versions.push(label);
+        }
+
+        let Some(first) = versions.first() else {
+            return Err(Fail::value("no version sections found"));
+        };
+        let questions = version_questions.get(first).cloned().unwrap_or_default();
+        return Ok(QaDocument {
+            questions,
+            title,
+            instructions,
+            continued_page_header,
+            versions,
+            version_questions,
+            questions_start_page,
+            date,
+            time_limit,
+        });
+    }
+
+    let questions = parse_questions_from_bullets(&lines[i..], i + 1)?;
+    validate_unique_ids(&questions, None)?;
+
+    Ok(QaDocument {
+        questions,
+        title,
+        instructions,
+        continued_page_header,
+        versions: Vec::new(),
+        version_questions: OrderedMap::new(),
+        questions_start_page,
+        date,
+        time_limit,
+    })
+}
+
+/// Lines the parser read in a way the teacher may not expect: a line joined to
+/// the one above it, a setting it does not know, a section it ignores.
+pub fn qa_line_notes(content: &str) -> Result<Vec<QaLineNote>, QaParseError> {
+    line_notes(content).map_err(Fail::into_error)
+}
+
+fn line_notes(content: &str) -> Result<Vec<QaLineNote>, Fail> {
+    let lines = splitlines(content);
+    let mut notes: Vec<QaLineNote> = Vec::new();
+    let (_, body_start) = parse_frontmatter(&lines);
+    for (index, line) in lines
+        .iter()
+        .copied()
+        .enumerate()
+        .take(body_start.saturating_sub(1))
+        .skip(1)
+    {
+        if line != super::text::lstrip(line) {
+            continue;
+        }
+        let Some((name, _)) = line.split_once(':') else {
+            continue;
+        };
+        let name = strip(name);
+        if !name.is_empty() && !FRONTMATTER_KEYS.contains(&name) {
+            notes.push(QaLineNote {
+                line: index + 1,
+                kind: QaLineNoteKind::Ignored,
+                message: format!("Ignored: {} is not a supported setting.", quoted(name)),
+            });
+        }
+    }
+
+    let (sections, _) = split_version_sections(&lines[body_start..], body_start + 1)?;
+    for (_, section_lines, section_start) in &sections {
+        for item in parse_bullet_items(section_lines, *section_start)? {
+            collect_question_notes(&item, &mut notes, false);
+        }
+    }
+    notes.sort_by_key(|note| note.line);
+    Ok(notes)
+}
+
+fn continuation_notes(item: &BulletItem) -> Vec<QaLineNote> {
+    item.continuation_lines
+        .iter()
+        .map(|line| QaLineNote {
+            line: *line,
+            kind: QaLineNoteKind::Continuation,
+            message: format!(
+                "Joined to line {}. Start it with '- ' to make a new item.",
+                item.line_no
+            ),
+        })
+        .collect()
+}
+
+fn collect_continuation_notes(item: &BulletItem, notes: &mut Vec<QaLineNote>) {
+    notes.extend(continuation_notes(item));
+    for child in &item.children {
+        collect_continuation_notes(child, notes);
+    }
+}
+
+fn collect_question_notes(item: &BulletItem, notes: &mut Vec<QaLineNote>, nested: bool) {
+    notes.extend(continuation_notes(item));
+    for child in &item.children {
+        let section_name = section_key(child);
+        if IGNORED_SECTIONS.contains(&section_name.as_str()) {
+            notes.push(QaLineNote {
+                line: child.line_no,
+                kind: QaLineNoteKind::Ignored,
+                message: format!(
+                    "Ignored: {} sections are not used for grading.",
+                    quoted(&strip_bold(&child.text))
+                ),
+            });
+        } else if is_question_section(&section_name) || is_outcome_item(child) {
+            collect_continuation_notes(child, notes);
+        } else if !nested {
+            collect_question_notes(child, notes, true);
+        }
+    }
+}

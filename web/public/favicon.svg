@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>GraderCraft (small sizes)</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#2FAE73"/>
+      <stop offset="1" stop-color="#0E4F36"/>
+    </linearGradient>
+  </defs>
+  <!-- Small sizes fill the canvas and keep one marked line, one page behind and no shadows: more blurs below 48 px -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#tile)"/>
+  <rect x="300" y="130" width="560" height="720" rx="56" fill="#A9CDBA"/>
+  <rect x="170" y="190" width="590" height="704" rx="56" fill="#FFFFFF"/>
+  <path d="M 256 336 L 312 392 L 404 280" fill="none" stroke="#178A57" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 510 342 H 660" fill="none" stroke="#A9BDB2" stroke-width="72" stroke-linecap="round"/>
+  <g fill="none" stroke="#D93A3A" stroke-width="80" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 256 800 L 362 524 L 468 800 M 300 712 H 424"/>
+    <path d="M 610 574 V 734 M 530 654 H 690"/>
+  </g>
+</svg>

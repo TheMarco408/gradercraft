@@ -1,0 +1,12 @@
+- (6 points) Sketch the graph of f(x) = x².
+  - **New page**
+  - **Space**
+    - 12 lines
+- (4 points) Explain your answer.
+  - (2 points) What changes?
+    - **Space**
+      - 4 lines
+  - (2 points) Why?
+- (2 points) Show all your work.
+  - **Space**
+    - rest of page

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GraderCraft</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <script>
+      (() => {
+        let theme = 'system';
+        try {
+          const storedTheme = localStorage.getItem('theme');
+          if (storedTheme === 'dark' || storedTheme === 'light') {
+            theme = storedTheme;
+          }
+        } catch {
+          // System theme remains available when storage is blocked.
+        }
+        const prefersDark = window.matchMedia(
+          '(prefers-color-scheme: dark)'
+        ).matches;
+        const resolvedTheme =
+          theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme;
+        document.documentElement.classList.add(resolvedTheme);
+        // Accent and high contrast, as lib/theme.ts applies them.
+        try {
+          const accent = localStorage.getItem('gradercraft.accent');
+          if (accent === 'blue' || accent === 'purple' || accent === 'gray')
+            document.documentElement.dataset.accent = accent;
+          if (localStorage.getItem('gradercraft.high-contrast') === 'true')
+            document.documentElement.dataset.contrast = 'high';
+          // Interface style: Classic unless Modern was chosen.
+          if (localStorage.getItem('gradercraft.interface-style') === 'modern')
+            document.documentElement.dataset.style = 'modern';
+        } catch {
+          // Defaults (green, normal contrast) when storage is blocked.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

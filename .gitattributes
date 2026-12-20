@@ -1,0 +1,21 @@
+# Text files have the same line endings (LF) on every system. Without this,
+# Git on Windows changes them, and files that are built into the program or
+# compared by tests would differ there.
+* text=auto eol=lf
+
+# Never change these, and show no line-by-line differences for them.
+*.icns binary
+*.ico binary
+*.jpg binary
+*.onnx binary
+*.otf binary
+*.pdf binary
+*.png binary
+*.sqlite3 binary
+*.ttf binary
+
+# Generated files: folded away when looking at a change on GitHub.
+Cargo.lock linguist-generated
+THIRD_PARTY_LICENSES linguist-generated
+web/package-lock.json linguist-generated
+web/src/api/schema.d.ts linguist-generated

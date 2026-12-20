@@ -1,0 +1,261 @@
+import { ErrorAlert } from '@/components/error-alert';
+import { LoadingIndicator, PaneLoading } from './loading';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  getDocument,
+  type PDFDocumentProxy,
+  type PDFDocumentLoadingTask,
+  type RenderTask,
+} from '@/lib/pdfjs';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Button } from './ui/button';
+import { ZoomControl } from './zoom-control';
+
+const resizeDebounceMs = 120;
+
+export default function AssignmentPdfViewer({
+  blob,
+  overlay,
+}: {
+  blob: Blob;
+  /** Drawn over the page, the size of its canvas. */
+  overlay?: (page: number) => ReactNode;
+}) {
+  const [document, setDocument] = useState<PDFDocumentProxy>();
+  const [selectedPage, setPageNumber] = useState(1);
+  const pageNumber = Math.min(selectedPage, document?.numPages ?? selectedPage);
+  const [zoom, setZoom] = useState(0);
+  const [fitScale, setFitScale] = useState(1);
+  const [width, setWidth] = useState(0);
+  const [error, setError] = useState('');
+  const [rendering, setRendering] = useState(true);
+  const [renderedPage, setRenderedPage] = useState<number>();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef(
+    new Map<number, { left: number; top: number }>()
+  );
+
+  function goToPage(nextPage: number) {
+    const element = container.current;
+    if (element && renderedPage !== undefined) {
+      scrollPositions.current.set(renderedPage, {
+        left: element.scrollLeft,
+        top: element.scrollTop,
+      });
+    }
+    setPageNumber(nextPage);
+  }
+
+  useEffect(() => {
+    let active = true;
+    let task: PDFDocumentLoadingTask | undefined;
+    void blob
+      .arrayBuffer()
+      .then(async (data) => {
+        if (!active) return;
+        task = getDocument({ data });
+        const loaded = await task.promise;
+        if (active) setDocument(loaded);
+      })
+      .catch(() => {
+        if (active)
+          setError(
+            'Could not open this PDF. Download it to view it in a PDF reader.'
+          );
+      });
+    return () => {
+      active = false;
+      void task?.destroy();
+    };
+  }, [blob]);
+
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    let measured = false;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const nextWidth = entry.contentRect.width;
+      if (!measured) {
+        measured = true;
+        setWidth(nextWidth);
+        return;
+      }
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setWidth((current) => (current === nextWidth ? current : nextWidth));
+      }, resizeDebounceMs);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      const element = canvas.current;
+      if (!element) return;
+      element.width = 0;
+      element.height = 0;
+    },
+    []
+  );
+
+  useLayoutEffect(() => {
+    if (renderedPage === undefined) return;
+    const element = container.current;
+    if (!element) return;
+    const position = scrollPositions.current.get(renderedPage);
+    element.scrollLeft = position?.left ?? 0;
+    element.scrollTop = position?.top ?? 0;
+  }, [renderedPage]);
+
+  useEffect(() => {
+    if (
+      !document ||
+      document.loadingTask.destroyed ||
+      !canvas.current ||
+      width <= 0
+    )
+      return;
+    let active = true;
+    let task: RenderTask | undefined;
+    const element = canvas.current;
+    const nextCanvas = window.document.createElement('canvas');
+    setRendering(true);
+    setError('');
+    void (async () => {
+      const page = await document.getPage(pageNumber);
+      if (!active) return;
+      const natural = page.getViewport({ scale: 1 });
+      const fit = Math.max(0.1, (width - 24) / natural.width);
+      const scale = zoom || fit;
+      setFitScale(fit);
+      const viewport = page.getViewport({ scale });
+      const density = Math.min(window.devicePixelRatio || 1, 2);
+      nextCanvas.width = Math.ceil(viewport.width * density);
+      nextCanvas.height = Math.ceil(viewport.height * density);
+      task = page.render({
+        canvas: nextCanvas,
+        viewport,
+        transform: [density, 0, 0, density, 0, 0],
+      });
+      await task.promise;
+      if (!active) return;
+      element.width = nextCanvas.width;
+      element.height = nextCanvas.height;
+      element.style.width = `${viewport.width}px`;
+      element.style.height = `${viewport.height}px`;
+      const context = element.getContext('2d');
+      if (!context) throw new Error('Could not create PDF canvas context');
+      context.drawImage(nextCanvas, 0, 0);
+      setRenderedPage(pageNumber);
+      setRendering(false);
+    })().catch(() => {
+      if (active) {
+        setError(
+          'Could not display this page. Download the PDF to view it in a PDF reader.'
+        );
+        setRendering(false);
+      }
+    });
+    return () => {
+      active = false;
+      task?.cancel();
+    };
+  }, [document, pageNumber, zoom, width]);
+
+  const pageHidden = (renderedPage !== pageNumber && rendering) || !!error;
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-48 flex-1 flex-col overflow-hidden border bg-muted">
+        <div
+          role="group"
+          aria-label="PDF controls"
+          className="z-10 flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-background px-2 py-1"
+        >
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Previous page"
+              title="Previous page"
+              className="size-8 min-h-8 p-0"
+              disabled={!document || pageNumber === 1}
+              onClick={() => goToPage(pageNumber - 1)}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <span className="whitespace-nowrap tabular-nums">
+              <span className="sr-only">Page </span>
+              {pageNumber}
+              {document ? ` / ${document.numPages}` : ''}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Next page"
+              title="Next page"
+              className="size-8 min-h-8 p-0"
+              disabled={!document || pageNumber === document.numPages}
+              onClick={() => goToPage(pageNumber + 1)}
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="flex items-center gap-2">
+            <ZoomControl
+              zoom={zoom}
+              scale={zoom || fitScale}
+              onZoomChange={setZoom}
+              keysTarget={container}
+            />
+            <LoadingIndicator
+              loading={rendering && !error && !pageHidden}
+              label={!document ? 'Opening PDF…' : 'Rendering page…'}
+            />
+          </div>
+        </div>
+        {error && <ErrorAlert error={error} />}
+        <div
+          ref={container}
+          className="custom-scrollbar relative min-h-0 flex-1 overflow-auto"
+          tabIndex={0}
+          role="region"
+          aria-label="Assignment PDF page"
+          aria-busy={rendering && !error}
+        >
+          {pageHidden && rendering && !error && (
+            <div className="absolute inset-0 flex">
+              <PaneLoading
+                label={!document ? 'Opening PDF…' : 'Rendering page…'}
+              />
+            </div>
+          )}
+          <div className="relative mx-auto my-3 w-fit">
+            <canvas
+              ref={canvas}
+              role="img"
+              aria-label={`Assignment PDF page ${pageNumber}`}
+              className={`block bg-white outline outline-black/10 ${pageHidden ? 'invisible' : ''}`}
+            />
+            {overlay && !pageHidden && renderedPage === pageNumber && (
+              <div className="absolute inset-0">{overlay(pageNumber)}</div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
