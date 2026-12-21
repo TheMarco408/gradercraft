@@ -1,5 +1,6 @@
 # Dependabot version updates: once a month, one pull request per kind of
-# dependency, with every update of that kind in it.
+# dependency, with every update of that kind in it (for npm, every minor and
+# patch update; majors come one by one).
 #
 # Security updates are separate: they come as soon as an advisory is
 # published, whatever this file says (Settings → Code security).

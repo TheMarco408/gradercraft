@@ -8922,47 +8922,47 @@ SOFTWARE.
 
 Packages in the web app
 
-- @base-ui/react 1.9.0 (MIT) https://www.npmjs.com/package/@base-ui/react
-- @base-ui/utils 0.5.0 (MIT) https://www.npmjs.com/package/@base-ui/utils
-- @codemirror/commands 6.11.1 (MIT) https://www.npmjs.com/package/@codemirror/commands
+- @base-ui/react 1.10.0 (MIT) https://www.npmjs.com/package/@base-ui/react
+- @base-ui/utils 0.6.0 (MIT) https://www.npmjs.com/package/@base-ui/utils
+- @codemirror/commands 6.11.2 (MIT) https://www.npmjs.com/package/@codemirror/commands
 - @codemirror/language 6.13.1 (MIT) https://www.npmjs.com/package/@codemirror/language
-- @codemirror/search 6.7.2 (MIT) https://www.npmjs.com/package/@codemirror/search
+- @codemirror/search 6.7.3 (MIT) https://www.npmjs.com/package/@codemirror/search
 - @codemirror/state 6.7.6 (MIT) https://www.npmjs.com/package/@codemirror/state
-- @codemirror/view 6.43.14 (MIT) https://www.npmjs.com/package/@codemirror/view
-- @dnd-kit/abstract 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/abstract
-- @dnd-kit/collision 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/collision
-- @dnd-kit/dom 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/dom
-- @dnd-kit/geometry 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/geometry
-- @dnd-kit/react 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/react
-- @dnd-kit/state 0.5.0 (MIT) https://www.npmjs.com/package/@dnd-kit/state
-- @floating-ui/core 1.8.0 (MIT) https://www.npmjs.com/package/@floating-ui/core
-- @floating-ui/dom 1.8.0 (MIT) https://www.npmjs.com/package/@floating-ui/dom
-- @floating-ui/react-dom 2.1.9 (MIT) https://www.npmjs.com/package/@floating-ui/react-dom
-- @floating-ui/utils 0.2.12 (MIT) https://www.npmjs.com/package/@floating-ui/utils
-- @fontsource-variable/inter 5.3.0 (OFL-1.1) https://www.npmjs.com/package/@fontsource-variable/inter
-- @lezer/common 1.5.3 (MIT) https://www.npmjs.com/package/@lezer/common
+- @codemirror/view 6.44.3 (MIT) https://www.npmjs.com/package/@codemirror/view
+- @dnd-kit/abstract 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/abstract
+- @dnd-kit/collision 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/collision
+- @dnd-kit/dom 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/dom
+- @dnd-kit/geometry 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/geometry
+- @dnd-kit/react 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/react
+- @dnd-kit/state 0.5.4 (MIT) https://www.npmjs.com/package/@dnd-kit/state
+- @floating-ui/core 1.8.1 (MIT) https://www.npmjs.com/package/@floating-ui/core
+- @floating-ui/dom 1.8.1 (MIT) https://www.npmjs.com/package/@floating-ui/dom
+- @floating-ui/react-dom 2.1.10 (MIT) https://www.npmjs.com/package/@floating-ui/react-dom
+- @floating-ui/utils 0.2.13 (MIT) https://www.npmjs.com/package/@floating-ui/utils
+- @fontsource-variable/inter 5.3.2 (OFL-1.1) https://www.npmjs.com/package/@fontsource-variable/inter
+- @lezer/common 1.5.7 (MIT) https://www.npmjs.com/package/@lezer/common
 - @lezer/highlight 1.2.5 (MIT) https://www.npmjs.com/package/@lezer/highlight
 - @marijn/find-cluster-break 1.0.4 (MIT) https://www.npmjs.com/package/@marijn/find-cluster-break
-- @preact/signals-core 1.14.4 (MIT) https://www.npmjs.com/package/@preact/signals-core
-- @tanstack/charts 0.18.0 (MIT) https://www.npmjs.com/package/@tanstack/charts
+- @preact/signals-core 1.15.0 (MIT) https://www.npmjs.com/package/@preact/signals-core
+- @tanstack/charts 1.5.1 (MIT) https://www.npmjs.com/package/@tanstack/charts
 - @tanstack/history 1.162.5 (MIT) https://www.npmjs.com/package/@tanstack/history
-- @tanstack/hotkeys 0.10.1 (MIT) https://www.npmjs.com/package/@tanstack/hotkeys
-- @tanstack/query-core 5.104.2 (MIT) https://www.npmjs.com/package/@tanstack/query-core
-- @tanstack/react-hotkeys 0.12.1 (MIT) https://www.npmjs.com/package/@tanstack/react-hotkeys
-- @tanstack/react-query 5.104.2 (MIT) https://www.npmjs.com/package/@tanstack/react-query
-- @tanstack/react-router 1.170.44 (MIT) https://www.npmjs.com/package/@tanstack/react-router
-- @tanstack/react-store 0.11.2 (MIT) https://www.npmjs.com/package/@tanstack/react-store
-- @tanstack/react-table 9.3.1 (MIT) https://www.npmjs.com/package/@tanstack/react-table
-- @tanstack/react-virtual 3.14.19 (MIT) https://www.npmjs.com/package/@tanstack/react-virtual
-- @tanstack/router-core 1.171.37 (MIT) https://www.npmjs.com/package/@tanstack/router-core
-- @tanstack/store 0.11.2 (MIT) https://www.npmjs.com/package/@tanstack/store
-- @tanstack/table-core 9.3.1 (MIT) https://www.npmjs.com/package/@tanstack/table-core
-- @tanstack/virtual-core 3.19.4 (MIT) https://www.npmjs.com/package/@tanstack/virtual-core
+- @tanstack/hotkeys 1.1.0 (MIT) https://www.npmjs.com/package/@tanstack/hotkeys
+- @tanstack/query-core 5.108.9 (MIT) https://www.npmjs.com/package/@tanstack/query-core
+- @tanstack/react-hotkeys 1.1.0 (MIT) https://www.npmjs.com/package/@tanstack/react-hotkeys
+- @tanstack/react-query 5.108.9 (MIT) https://www.npmjs.com/package/@tanstack/react-query
+- @tanstack/react-router 1.171.0 (MIT) https://www.npmjs.com/package/@tanstack/react-router
+- @tanstack/react-store 0.11.4 (MIT) https://www.npmjs.com/package/@tanstack/react-store
+- @tanstack/react-table 9.3.3 (MIT) https://www.npmjs.com/package/@tanstack/react-table
+- @tanstack/react-virtual 3.15.4 (MIT) https://www.npmjs.com/package/@tanstack/react-virtual
+- @tanstack/router-core 1.172.0 (MIT) https://www.npmjs.com/package/@tanstack/router-core
+- @tanstack/store 0.11.3 (MIT) https://www.npmjs.com/package/@tanstack/store
+- @tanstack/table-core 9.3.3 (MIT) https://www.npmjs.com/package/@tanstack/table-core
+- @tanstack/virtual-core 3.22.2 (MIT) https://www.npmjs.com/package/@tanstack/virtual-core
 - @ungap/structured-clone 1.4.0 (ISC) https://www.npmjs.com/package/@ungap/structured-clone
 - bail 2.0.2 (MIT) https://www.npmjs.com/package/bail
 - class-variance-authority 0.7.1 (Apache-2.0) https://www.npmjs.com/package/class-variance-authority
 - clsx 2.1.1 (MIT) https://www.npmjs.com/package/clsx
-- cn 0.2.6 (MIT) https://www.npmjs.com/package/cn
+- cn 0.5.2 (MIT) https://www.npmjs.com/package/cn
 - comma-separated-tokens 2.0.3 (MIT) https://www.npmjs.com/package/comma-separated-tokens
 - crelt 1.0.7 (MIT) https://www.npmjs.com/package/crelt
 - d3-array 3.2.4 (ISC) https://www.npmjs.com/package/d3-array
@@ -8974,22 +8974,21 @@ Packages in the web app
 - extend 3.0.2 (MIT) https://www.npmjs.com/package/extend
 - hast-util-from-dom 5.0.1 (ISC) https://www.npmjs.com/package/hast-util-from-dom
 - hast-util-from-html-isomorphic 2.0.0 (MIT) https://www.npmjs.com/package/hast-util-from-html-isomorphic
-- hast-util-is-element 3.0.0 (MIT) https://www.npmjs.com/package/hast-util-is-element
 - hast-util-parse-selector 4.0.0 (MIT) https://www.npmjs.com/package/hast-util-parse-selector
-- hast-util-to-jsx-runtime 2.3.6 (MIT) https://www.npmjs.com/package/hast-util-to-jsx-runtime
-- hast-util-to-text 4.0.2 (MIT) https://www.npmjs.com/package/hast-util-to-text
+- hast-util-to-jsx-runtime 2.3.7 (MIT) https://www.npmjs.com/package/hast-util-to-jsx-runtime
+- hast-util-to-text 4.0.5 (MIT) https://www.npmjs.com/package/hast-util-to-text
 - hast-util-whitespace 3.0.0 (MIT) https://www.npmjs.com/package/hast-util-whitespace
-- hastscript 9.0.1 (MIT) https://www.npmjs.com/package/hastscript
+- hastscript 9.0.3 (MIT) https://www.npmjs.com/package/hastscript
 - html-url-attributes 3.0.1 (MIT) https://www.npmjs.com/package/html-url-attributes
-- inline-style-parser 0.2.7 (MIT) https://www.npmjs.com/package/inline-style-parser
+- inline-style-parser 0.2.9 (MIT) https://www.npmjs.com/package/inline-style-parser
 - internmap 2.0.3 (ISC) https://www.npmjs.com/package/internmap
 - is-plain-obj 4.1.0 (MIT) https://www.npmjs.com/package/is-plain-obj
-- katex 0.16.47 (MIT) https://www.npmjs.com/package/katex
+- katex 0.19.1 (MIT) https://www.npmjs.com/package/katex
 - longest-streak 3.1.0 (MIT) https://www.npmjs.com/package/longest-streak
-- lucide-react 1.57.0 (ISC) https://www.npmjs.com/package/lucide-react
+- lucide-react 1.94.0 (ISC) https://www.npmjs.com/package/lucide-react
 - mdast-util-from-markdown 2.1.0 (MIT) https://www.npmjs.com/package/mdast-util-from-markdown
 - mdast-util-math 3.0.0 (MIT) https://www.npmjs.com/package/mdast-util-math
-- mdast-util-to-hast 13.2.1 (MIT) https://www.npmjs.com/package/mdast-util-to-hast
+- mdast-util-to-hast 13.2.2 (MIT) https://www.npmjs.com/package/mdast-util-to-hast
 - mdast-util-to-string 4.0.0 (MIT) https://www.npmjs.com/package/mdast-util-to-string
 - micromark 4.0.3 (MIT) https://www.npmjs.com/package/micromark
 - micromark-core-commonmark 2.0.4 (MIT) https://www.npmjs.com/package/micromark-core-commonmark
@@ -9012,12 +9011,12 @@ Packages in the web app
 - micromark-util-sanitize-uri 2.0.1 (MIT) https://www.npmjs.com/package/micromark-util-sanitize-uri
 - micromark-util-subtokenize 2.1.0 (MIT) https://www.npmjs.com/package/micromark-util-subtokenize
 - openapi-fetch 0.17.0 (MIT) https://www.npmjs.com/package/openapi-fetch
-- pdfjs-dist 6.4.299 (Apache-2.0) https://www.npmjs.com/package/pdfjs-dist
+- pdfjs-dist 6.5.438 (Apache-2.0) https://www.npmjs.com/package/pdfjs-dist
 - property-information 7.2.0 (MIT) https://www.npmjs.com/package/property-information
-- react 19.3.0 (MIT) https://www.npmjs.com/package/react
-- react-dom 19.3.0 (MIT) https://www.npmjs.com/package/react-dom
+- react 19.3.1 (MIT) https://www.npmjs.com/package/react
+- react-dom 19.3.1 (MIT) https://www.npmjs.com/package/react-dom
 - react-markdown 10.1.0 (MIT) https://www.npmjs.com/package/react-markdown
-- react-resizable-panels 4.14.5 (MIT) https://www.npmjs.com/package/react-resizable-panels
+- react-resizable-panels 4.27.6 (MIT) https://www.npmjs.com/package/react-resizable-panels
 - rehype-katex 7.0.1 (MIT) https://www.npmjs.com/package/rehype-katex
 - remark-math 6.0.0 (MIT) https://www.npmjs.com/package/remark-math
 - remark-parse 11.0.0 (MIT) https://www.npmjs.com/package/remark-parse
@@ -9025,30 +9024,28 @@ Packages in the web app
 - scheduler 0.28.0 (MIT) https://www.npmjs.com/package/scheduler
 - shadcn 4.24.1 (MIT) https://www.npmjs.com/package/shadcn
 - space-separated-tokens 2.0.2 (MIT) https://www.npmjs.com/package/space-separated-tokens
-- style-mod 4.1.4 (MIT) https://www.npmjs.com/package/style-mod
-- style-to-js 1.1.21 (MIT) https://www.npmjs.com/package/style-to-js
-- style-to-object 1.0.14 (MIT) https://www.npmjs.com/package/style-to-object
-- tailwindcss 4.3.3 (MIT) https://www.npmjs.com/package/tailwindcss
+- style-mod 4.1.5 (MIT) https://www.npmjs.com/package/style-mod
+- style-to-object 2.0.2 (MIT) https://www.npmjs.com/package/style-to-object
+- tailwindcss 4.3.5 (MIT) https://www.npmjs.com/package/tailwindcss
 - trim-lines 3.0.1 (MIT) https://www.npmjs.com/package/trim-lines
 - trough 2.2.0 (MIT) https://www.npmjs.com/package/trough
-- tw-animate-css 1.4.0 (MIT) https://www.npmjs.com/package/tw-animate-css
+- tw-animate-css 1.5.0 (MIT) https://www.npmjs.com/package/tw-animate-css
 - unified 11.0.5 (MIT) https://www.npmjs.com/package/unified
-- unist-util-find-after 5.0.0 (MIT) https://www.npmjs.com/package/unist-util-find-after
 - unist-util-is 6.0.1 (MIT) https://www.npmjs.com/package/unist-util-is
 - unist-util-position 5.0.0 (MIT) https://www.npmjs.com/package/unist-util-position
 - unist-util-stringify-position 4.0.0 (MIT) https://www.npmjs.com/package/unist-util-stringify-position
-- unist-util-visit 5.1.0 (MIT) https://www.npmjs.com/package/unist-util-visit
-- unist-util-visit-parents 6.0.2 (MIT) https://www.npmjs.com/package/unist-util-visit-parents
+- unist-util-visit 5.2.0 (MIT) https://www.npmjs.com/package/unist-util-visit
+- unist-util-visit-parents 6.1.0 (MIT) https://www.npmjs.com/package/unist-util-visit-parents
 - use-sync-external-store 1.7.0 (MIT) https://www.npmjs.com/package/use-sync-external-store
 - vfile 6.0.3 (MIT) https://www.npmjs.com/package/vfile
-- vfile-message 4.0.3 (MIT) https://www.npmjs.com/package/vfile-message
+- vfile-message 4.0.4 (MIT) https://www.npmjs.com/package/vfile-message
 - w3c-keyname 2.2.8 (MIT) https://www.npmjs.com/package/w3c-keyname
 - web-namespaces 2.0.1 (MIT) https://www.npmjs.com/package/web-namespaces
-- zustand 5.0.15 (MIT) https://www.npmjs.com/package/zustand
+- zustand 5.1.0 (MIT) https://www.npmjs.com/package/zustand
 
 ------
 
-** @base-ui/react 1.9.0, @base-ui/utils 0.5.0:
+** @base-ui/react 1.10.0, @base-ui/utils 0.6.0:
 
 MIT License
 
@@ -9074,7 +9071,7 @@ SOFTWARE.
 
 ------
 
-** @codemirror/commands 6.11.1, @codemirror/language 6.13.1, @codemirror/search 6.7.2, @codemirror/state 6.7.6, @codemirror/view 6.43.14:
+** @codemirror/commands 6.11.2, @codemirror/language 6.13.1, @codemirror/search 6.7.3, @codemirror/state 6.7.6, @codemirror/view 6.44.3:
 
 MIT License
 
@@ -9100,7 +9097,7 @@ THE SOFTWARE.
 
 ------
 
-** @dnd-kit/abstract 0.5.0, @dnd-kit/collision 0.5.0, @dnd-kit/dom 0.5.0, @dnd-kit/geometry 0.5.0, @dnd-kit/react 0.5.0, @dnd-kit/state 0.5.0:
+** @dnd-kit/abstract 0.5.4, @dnd-kit/collision 0.5.4, @dnd-kit/dom 0.5.4, @dnd-kit/geometry 0.5.4, @dnd-kit/react 0.5.4, @dnd-kit/state 0.5.4:
 
 MIT License
 
@@ -9126,7 +9123,7 @@ SOFTWARE.
 
 ------
 
-** @floating-ui/core 1.8.0, @floating-ui/dom 1.8.0, @floating-ui/react-dom 2.1.9, @floating-ui/utils 0.2.12:
+** @floating-ui/core 1.8.1, @floating-ui/dom 1.8.1, @floating-ui/react-dom 2.1.10, @floating-ui/utils 0.2.13:
 
 MIT License
 
@@ -9151,7 +9148,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------
 
-** @fontsource-variable/inter 5.3.0:
+** @fontsource-variable/inter 5.3.2:
 
 Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
@@ -9249,7 +9246,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ------
 
-** @lezer/common 1.5.3, @lezer/highlight 1.2.5:
+** @lezer/common 1.5.7, @lezer/highlight 1.2.5:
 
 MIT License
 
@@ -9301,7 +9298,7 @@ THE SOFTWARE.
 
 ------
 
-** @preact/signals-core 1.14.4:
+** @preact/signals-core 1.15.0:
 
 The MIT License (MIT)
 
@@ -9327,7 +9324,7 @@ SOFTWARE.
 
 ------
 
-** @tanstack/charts 0.18.0:
+** @tanstack/charts 1.5.1:
 
 MIT License
 
@@ -9353,7 +9350,7 @@ SOFTWARE.
 
 ------
 
-** @tanstack/history 1.162.5, @tanstack/query-core 5.104.2, @tanstack/react-query 5.104.2, @tanstack/react-router 1.170.44, @tanstack/react-virtual 3.14.19, @tanstack/router-core 1.171.37, @tanstack/virtual-core 3.19.4:
+** @tanstack/history 1.162.5, @tanstack/query-core 5.108.9, @tanstack/react-query 5.108.9, @tanstack/react-router 1.171.0, @tanstack/react-virtual 3.15.4, @tanstack/router-core 1.172.0, @tanstack/virtual-core 3.22.2:
 
 MIT License
 
@@ -9379,7 +9376,7 @@ SOFTWARE.
 
 ------
 
-** @tanstack/hotkeys 0.10.1, @tanstack/react-hotkeys 0.12.1:
+** @tanstack/hotkeys 1.1.0, @tanstack/react-hotkeys 1.1.0:
 
 MIT License
 
@@ -9405,7 +9402,7 @@ SOFTWARE.
 
 ------
 
-** @tanstack/react-store 0.11.2, @tanstack/store 0.11.2:
+** @tanstack/react-store 0.11.4, @tanstack/store 0.11.3:
 
 MIT License
 
@@ -9431,7 +9428,7 @@ SOFTWARE.
 
 ------
 
-** @tanstack/react-table 9.3.1, @tanstack/table-core 9.3.1:
+** @tanstack/react-table 9.3.3, @tanstack/table-core 9.3.3:
 
 MIT License
 
@@ -9477,7 +9474,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ------
 
-** bail 2.0.2, mdast-util-to-string 4.0.0, unist-util-find-after 5.0.0, unist-util-position 5.0.0, unist-util-visit 5.1.0:
+** bail 2.0.2, mdast-util-to-string 4.0.0, unist-util-position 5.0.0:
 
 (The MIT License)
 
@@ -9713,7 +9710,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ------
 
-** cn 0.2.6:
+** cn 0.5.2:
 
 MIT License
 
@@ -9739,7 +9736,7 @@ SOFTWARE.
 
 ------
 
-** comma-separated-tokens 2.0.3, hast-util-is-element 3.0.0, hast-util-parse-selector 4.0.0, hast-util-whitespace 3.0.0, mdast-util-to-hast 13.2.1, space-separated-tokens 2.0.2, unist-util-stringify-position 4.0.0, unist-util-visit-parents 6.0.2, web-namespaces 2.0.1:
+** comma-separated-tokens 2.0.3, hast-util-parse-selector 4.0.0, hast-util-whitespace 3.0.0, space-separated-tokens 2.0.2, unist-util-stringify-position 4.0.0, web-namespaces 2.0.1:
 
 (The MIT License)
 
@@ -9844,7 +9841,7 @@ THIS SOFTWARE.
 
 ------
 
-** decode-named-character-reference 1.3.0, hast-util-to-jsx-runtime 2.3.6, hastscript 9.0.1, mdast-util-from-markdown 2.1.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, remark-rehype 11.1.2, vfile-message 4.0.3:
+** decode-named-character-reference 1.3.0, hast-util-to-jsx-runtime 2.3.7, hast-util-to-text 4.0.5, hastscript 9.0.3, mdast-util-from-markdown 2.1.0, mdast-util-to-hast 13.2.2, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, remark-rehype 11.1.2, unist-util-visit 5.2.0, unist-util-visit-parents 6.1.0, vfile-message 4.0.4:
 
 (The MIT License)
 
@@ -9999,33 +9996,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------
 
-** hast-util-to-text 4.0.2:
-
-(The MIT License)
-
-Copyright (c) 2019 Titus Wormer <tituswormer@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-------
-
 ** html-url-attributes 3.0.1:
 
 (The MIT License)
@@ -10052,7 +10022,7 @@ THE SOFTWARE.
 
 ------
 
-** inline-style-parser 0.2.7:
+** inline-style-parser 0.2.9:
 
 (The MIT License)
 
@@ -10098,7 +10068,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ------
 
-** katex 0.16.47:
+** katex 0.19.1:
 
 The MIT License (MIT)
 
@@ -10151,7 +10121,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------
 
-** lucide-react 1.57.0:
+** lucide-react 1.94.0:
 
 ISC License
 
@@ -10225,7 +10195,7 @@ SOFTWARE.
 
 ------
 
-** pdfjs-dist 6.4.299:
+** pdfjs-dist 6.5.438:
 
                                  Apache License
                            Version 2.0, January 2004
@@ -10433,7 +10403,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------
 
-** react 19.3.0, react-dom 19.3.0, scheduler 0.28.0, use-sync-external-store 1.7.0:
+** react 19.3.1, react-dom 19.3.1, scheduler 0.28.0, use-sync-external-store 1.7.0:
 
 MIT License
 
@@ -10485,7 +10455,7 @@ SOFTWARE.
 
 ------
 
-** react-resizable-panels 4.14.5:
+** react-resizable-panels 4.27.6:
 
 The MIT License (MIT)
 
@@ -10589,7 +10559,7 @@ SOFTWARE.
 
 ------
 
-** style-mod 4.1.4:
+** style-mod 4.1.5:
 
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
@@ -10613,34 +10583,7 @@ THE SOFTWARE.
 
 ------
 
-** style-to-js 1.1.21:
-
-The MIT License (MIT)
-
-Copyright (c) 2020 Menglin "Mark" Xu <mark@remarkablemark.org>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-------
-
-** style-to-object 1.0.14:
+** style-to-object 2.0.2:
 
 The MIT License (MIT)
 
@@ -10667,7 +10610,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------
 
-** tailwindcss 4.3.3:
+** tailwindcss 4.3.5:
 
 MIT License
 
@@ -10719,7 +10662,7 @@ THE SOFTWARE.
 
 ------
 
-** tw-animate-css 1.4.0:
+** tw-animate-css 1.5.0:
 
 MIT License
 
@@ -10822,7 +10765,7 @@ THE SOFTWARE.
 
 ------
 
-** zustand 5.0.15:
+** zustand 5.1.0:
 
 MIT License
 
