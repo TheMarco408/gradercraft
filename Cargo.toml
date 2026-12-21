@@ -45,7 +45,7 @@ rten = { version = "0.28", default-features = false, features = ["contrib", "onn
 rten-tensor = "0.28"
 lopdf = { version = "0.48", default-features = false }
 krilla = { version = "0.8", features = ["pdf"] }
-skrifa = "0.42"
+skrifa = "0.50"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
