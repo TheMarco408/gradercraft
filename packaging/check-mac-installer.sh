@@ -44,5 +44,7 @@ until curl -fs "http://127.0.0.1:$PORT/api/server" >/dev/null; do
   [ "$tries" -lt 60 ] || { echo "GraderCraft did not answer within a minute." >&2; exit 1; }
   sleep 1
 done
-curl -fs "http://127.0.0.1:$PORT/" | grep -qi "<html"
+# Without the owner cookie the address answers with a redirect to the
+# sign-in page, so follow it (-L); that page must be HTML too.
+curl -fsL "http://127.0.0.1:$PORT/" | grep -qi "<html"
 echo "The Mac installer works: GraderCraft started and its web app answered."
