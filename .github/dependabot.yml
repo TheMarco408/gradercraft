@@ -28,7 +28,8 @@ updates:
       rust:
         patterns: ['*']
 
-  # The actions the CI and installer workflows use.
+  # The actions the CI and installer workflows use. They are pinned to commit
+  # hashes; Dependabot updates the hash and the version comment beside it.
   - package-ecosystem: github-actions
     directory: /
     schedule:
