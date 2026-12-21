@@ -6,6 +6,8 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{Request, StatusCode},
 };
+use gradercraft_core::accounts::unix_now;
+use gradercraft_core::owner::owner_cookie_name;
 use gradercraft_core::registry::Registry;
 use gradercraft_core::settings::ServerSettings;
 use gradercraft_server::{AppState, Outside, ROUTES, contract, router};
@@ -19,6 +21,8 @@ use tower::ServiceExt;
 mod ai;
 #[path = "contract/canvas.rs"]
 mod canvas;
+#[path = "contract/owner.rs"]
+mod owner;
 #[path = "contract/setup_and_copies.rs"]
 mod setup_and_copies;
 use setup_and_copies::outside;
@@ -29,24 +33,62 @@ struct Scratch {
     state: AppState,
 }
 
+/// The key a scratch server signs its cookies with, as `secrets.json` would
+/// hold it.
+const SCRATCH_KEY: &str = "scratch-key-0123456789abcdef0123456789abcdef";
+
 impl Scratch {
+    /// Sign-in off, as on a teacher's own computer.
     fn new(shutdown: Option<Arc<Notify>>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open(&dir.path().join("server")).unwrap();
+        let settings = ServerSettings {
+            session_key: SCRATCH_KEY.into(),
+            ..ServerSettings::default()
+        };
         let state = AppState::new(
             registry,
             "abcdef0123456789".into(),
             shutdown,
-            ServerSettings::default(),
+            settings,
             outside(),
         )
         .unwrap();
         Self { dir, state }
     }
 
+    /// The app as reached from `peer`, by a browser that holds the owner
+    /// cookie: from this computer, that is the owner. Every request gets
+    /// the cookie added beside any it already has, under the name for the
+    /// port in its `Host`, as a browser would send it.
     fn app(&self, peer: &str) -> axum::Router {
+        let value = self.owner_cookie();
+        self.app_without_owner_cookie(peer)
+            .layer(tower::util::MapRequestLayer::new(
+                move |mut request: Request<Body>| {
+                    let host = request
+                        .headers()
+                        .get("host")
+                        .and_then(|h| h.to_str().ok())
+                        .map(str::to_string);
+                    let cookie = format!("{}={value}", owner_cookie_name(host.as_deref()));
+                    request
+                        .headers_mut()
+                        .append("cookie", cookie.parse().unwrap());
+                    request
+                },
+            ))
+    }
+
+    /// The app as reached from `peer` by a browser without the owner cookie.
+    fn app_without_owner_cookie(&self, peer: &str) -> axum::Router {
         let addr: SocketAddr = peer.parse().unwrap();
         router(self.state.clone()).layer(MockConnectInfo(addr))
+    }
+
+    /// A fresh owner cookie value for this server's run.
+    fn owner_cookie(&self) -> String {
+        self.state.owner_cookie_value().unwrap()
     }
 }
 
@@ -489,23 +531,50 @@ async fn course_pictures_come_only_from_its_assets_folder() {
     let (id, folder) = new_course(&scratch).await;
     let assets = folder.join(".gradercraft/assets");
     std::fs::create_dir_all(&assets).unwrap();
-    std::fs::write(assets.join("q1.png"), b"picture").unwrap();
+    let hash = "0123456789abcdef".repeat(4);
+    // Each served with a fixed type from its extension, never guessed.
+    for (extension, kind) in [
+        ("png", "image/png"),
+        ("pdf", "application/pdf"),
+        ("jpg", "image/jpeg"),
+    ] {
+        let name = format!("{hash}.{extension}");
+        std::fs::write(assets.join(&name), b"<html><script>1</script>").unwrap();
+        let (status, headers, body) = raw(
+            &scratch,
+            "GET",
+            &format!("/courses/{id}/api/assets/{name}"),
+            Vec::new(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        assert_eq!(body, b"<html><script>1</script>");
+        assert_eq!(headers["content-type"], kind, "{name}");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{name}");
+    }
 
-    let (status, body) = send(
-        scratch.app("127.0.0.1:50000"),
-        "GET",
-        &format!("/courses/{id}/api/assets/q1.png"),
-        "127.0.0.1:8100",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"picture");
-
-    for name in ["missing.png", "..%2Fworkspace.sqlite3"] {
+    // A file of another kind or name is not served, even when it is there.
+    for name in [
+        format!("{hash}.html"),
+        format!("{hash}.svg"),
+        "q1.png".into(),
+    ] {
+        std::fs::write(assets.join(&name), b"<html></html>").unwrap();
+    }
+    for name in [
+        format!("{hash}.html"),
+        format!("{hash}.svg"),
+        "q1.png".into(),
+        format!("{}.png", "f".repeat(64)),
+        "..%2Fworkspace.sqlite3".into(),
+    ] {
         let (status, body) = get_json(&scratch, &format!("/courses/{id}/api/assets/{name}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{name}");
         assert_eq!(body["detail"], "Asset not found.");
     }
+    // Every response is marked so, not only pictures.
+    let (_, headers, _) = raw(&scratch, "GET", "/api/server", Vec::new()).await;
+    assert_eq!(headers["x-content-type-options"], "nosniff");
 }
 
 #[tokio::test]
@@ -724,8 +793,12 @@ async fn quitting_does_not_wait_for_an_open_change_feed() {
     let mut feed = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .unwrap();
-    let request =
-        format!("GET /courses/{id}/api/events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    let request = format!(
+        "GET /courses/{id}/api/events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Cookie: {}={}\r\n\r\n",
+        owner_cookie_name(Some(&format!("127.0.0.1:{port}"))),
+        scratch.owner_cookie()
+    );
     feed.write_all(request.as_bytes()).await.unwrap();
     let mut start = [0u8; 12];
     feed.read_exact(&mut start).await.unwrap();
@@ -5605,8 +5678,265 @@ async fn a_grader_may_not_change_the_key_of_an_assignment_with_papers() {
     assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
     assert_eq!(
         reply.body["detail"],
-        "Only instructors can change a graded answer key."
+        "Only instructors can change the answer key."
     );
+}
+
+#[tokio::test]
+async fn a_grader_may_not_change_what_papers_are_graded_against() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let cookie = account(&scratch, "ta@school.edu").await;
+    let opened = gradercraft_core::course::Course::open(&folder).unwrap();
+    let made = gradercraft_core::assignments::create(&opened, QUIZ).unwrap();
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let rubric = serde_json::json!({
+        "rubric": [], "expected_rubric": [], "expected_answers": [],
+    });
+    let saved_key = serde_json::json!({
+        "qa_markdown": QUIZ.replace("Quiz 1", "Quiz 2"), "expected_qa_markdown": QUIZ,
+    });
+    let label = serde_json::json!({ "label": "B" });
+    let nothing = serde_json::json!({});
+    // Every route that changes the key, with or without papers: refused alike.
+    for (method, path, body) in [
+        ("PUT", one.clone(), saved_key.clone()),
+        ("PUT", format!("{one}/questions/q1/rubric"), rubric),
+        ("POST", format!("{one}/versions"), label),
+        ("PUT", format!("{one}/outline"), nothing.clone()),
+        ("POST", format!("{one}/outline/recut"), nothing.clone()),
+        ("POST", format!("{one}/outline/find-areas"), nothing.clone()),
+        ("POST", format!("{one}/outline/area-check"), nothing.clone()),
+        ("PUT", format!("{one}/template?filename=t.pdf"), nothing),
+        (
+            "POST",
+            format!("{one}/template/generate"),
+            serde_json::json!({}),
+        ),
+    ] {
+        let reply = remote(&scratch, method, &path, Some(&cookie), Some(body)).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::FORBIDDEN,
+            "{method} {path}: {}",
+            reply.body
+        );
+        assert_eq!(
+            reply.body["detail"], "Only instructors can change the answer key.",
+            "{method} {path}"
+        );
+    }
+    // Nothing changed: the key and the versions are as they were.
+    let (_, source) = call(&scratch, "GET", &format!("{one}/source"), None).await;
+    assert_eq!(source["qa_markdown"], QUIZ);
+    let (_, outline) = call(&scratch, "GET", &format!("{one}/outline"), None).await;
+    assert_eq!(outline["versions"], serde_json::json!([""]));
+
+    // An instructor on the staff list still can.
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let reply = remote(&scratch, "PUT", &one, Some(&prof), Some(saved_key)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let reply = remote(
+        &scratch,
+        "POST",
+        &format!("{one}/versions"),
+        Some(&prof),
+        Some(serde_json::json!({ "label": "B" })),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn a_grader_may_not_delete_an_assignment() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let cookie = account(&scratch, "ta@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        QUIZ,
+    )
+    .unwrap();
+    add_paper(&folder, &made.id, 1, &[]);
+    let path = format!("/courses/{course}/api/assignments/{}", made.id);
+    let reply = remote(&scratch, "DELETE", &path, Some(&cookie), None).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
+    assert_eq!(
+        reply.body["detail"],
+        "Only instructors can delete an assignment."
+    );
+    // Nothing was deleted: the assignment is still listed for its owner.
+    let list = format!("/courses/{course}/api/assignments");
+    let (status, listed) = call(&scratch, "GET", &list, None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(listed.to_string().contains(&made.id), "{listed}");
+    // An instructor on the staff list may delete it.
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let reply = remote(&scratch, "DELETE", &path, Some(&prof), None).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn a_grader_may_not_create_an_assignment() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let cookie = account(&scratch, "ta@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        QUIZ,
+    )
+    .unwrap();
+    let base = format!("/courses/{course}/api");
+    let list = format!("{base}/assignments");
+    let (_, before) = call(&scratch, "GET", &list, None).await;
+    // Every way of making an assignment, and the drafts only used to write one.
+    let attempts = [
+        (
+            list.clone(),
+            serde_json::json!({ "qa_markdown": QUIZ }),
+            "assignments",
+        ),
+        (
+            format!("{list}/{}/duplicate", made.id),
+            serde_json::json!({ "title": "Copy" }),
+            "assignments",
+        ),
+        (
+            format!("{list}/from-template?title=T&filename=t.pdf"),
+            serde_json::json!(null),
+            "assignments",
+        ),
+        (
+            format!("{list}/from-folder-key"),
+            serde_json::json!({ "path": "/tmp", "name": "key.md" }),
+            "assignments",
+        ),
+        (
+            format!("{base}/drafts/preview"),
+            serde_json::json!({ "qa_markdown": QUIZ }),
+            "answer key",
+        ),
+        (
+            format!("{base}/drafts/edit"),
+            serde_json::json!({ "qa_markdown": QUIZ, "edits": [] }),
+            "answer key",
+        ),
+        (
+            format!("{base}/drafts/balance-points"),
+            serde_json::json!({}),
+            "answer key",
+        ),
+        (
+            format!("{base}/drafts/layout"),
+            serde_json::json!({ "qa_markdown": QUIZ }),
+            "answer key",
+        ),
+        (
+            format!("{base}/drafts/pdf"),
+            serde_json::json!({ "qa_markdown": QUIZ }),
+            "answer key",
+        ),
+    ];
+    for (path, body, what) in attempts {
+        let body = (!body.is_null()).then_some(body);
+        let reply = remote(&scratch, "POST", &path, Some(&cookie), body).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::FORBIDDEN,
+            "{path}: {}",
+            reply.body
+        );
+        let expected = if what == "assignments" {
+            "Only instructors can create assignments."
+        } else {
+            "Only instructors can change the answer key."
+        };
+        assert_eq!(reply.body["detail"], expected, "{path}");
+    }
+    // Nothing was made: the list is what it was.
+    let (_, after) = call(&scratch, "GET", &list, None).await;
+    assert_eq!(before, after);
+    // An instructor on the staff list still may.
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let body = serde_json::json!({ "qa_markdown": QUIZ });
+    let reply = remote(&scratch, "POST", &list, Some(&prof), Some(body)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    let copy = format!("{list}/{}/duplicate", made.id);
+    let body = serde_json::json!({ "title": "Copy" });
+    let reply = remote(&scratch, "POST", &copy, Some(&prof), Some(body)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    let body = serde_json::json!({ "qa_markdown": QUIZ });
+    let drafts = format!("{base}/drafts/preview");
+    let reply = remote(&scratch, "POST", &drafts, Some(&prof), Some(body)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn a_grader_may_not_remove_a_version() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let cookie = account(&scratch, "ta@school.edu").await;
+    let opened = gradercraft_core::course::Course::open(&folder).unwrap();
+    let made = gradercraft_core::assignments::create(&opened, QUIZ).unwrap();
+    gradercraft_core::answer_key::create_version(&opened, &made.id, "B", Some("A")).unwrap();
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let path = format!("{one}/versions/B");
+    let reply = remote(&scratch, "DELETE", &path, Some(&cookie), None).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
+    assert_eq!(
+        reply.body["detail"],
+        "Only instructors can remove a version."
+    );
+    // Nothing was removed: both versions are still there for the owner.
+    let (status, outline) = call(&scratch, "GET", &format!("{one}/outline"), None).await;
+    assert_eq!(status, StatusCode::OK, "{outline}");
+    assert_eq!(outline["versions"], serde_json::json!(["A", "B"]));
+    // An instructor on the staff list may remove it.
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let reply = remote(&scratch, "DELETE", &path, Some(&prof), None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["versions"], serde_json::json!(["A"]));
+}
+
+#[tokio::test]
+async fn a_grader_may_not_delete_a_scan() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let cookie = account(&scratch, "ta@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        PRINT_KEY,
+    )
+    .unwrap();
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let (status, batch) = upload_scan(&scratch, &one, "filename=s.pdf", scan_pdf(2)).await;
+    assert_eq!(status, StatusCode::OK, "{batch}");
+    let url = format!(
+        "{one}/scans/{}?expected_revision={}",
+        batch["id"].as_str().unwrap(),
+        batch["revision"]
+    );
+    let reply = remote(&scratch, "DELETE", &url, Some(&cookie), None).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
+    assert_eq!(reply.body["detail"], "Only instructors can delete a scan.");
+    // Nothing was deleted: the scan is still listed.
+    let (status, list) = call(&scratch, "GET", &format!("{one}/scans"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["batches"].as_array().unwrap().len(), 1);
+    // An instructor on the staff list may delete it.
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let reply = remote(&scratch, "DELETE", &url, Some(&prof), None).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
 }
 
 // GET and PATCH /api/assignments/{id}/scan-setup.
@@ -7145,6 +7475,33 @@ async fn what_needs_a_look_is_listed_with_the_contract_fields() {
     let missing = url.replace("needs-look", "x/needs-look");
     let (status, _) = call(&scratch, "GET", &missing, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn whether_to_hand_back_is_checked_with_the_contract_fields() {
+    let scratch = Scratch::new(None);
+    let (_, one, papers) = two_papers(&scratch).await;
+    let url = format!("{one}/hand-back-check");
+    let (status, check) = call(&scratch, "GET", &url, None).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(keys(&check), schema_keys("HandBackCheck"));
+    assert_eq!(check["papers"], 2);
+    // The second scanned page has no student ID on it, which blocks.
+    assert_eq!(check["ready"], false, "{check}");
+    let problems = check["problems"].as_array().unwrap();
+    let no_id = problems
+        .iter()
+        .find(|problem| problem["reason"] == "no-student-id")
+        .unwrap_or_else(|| panic!("{check}"));
+    assert_eq!(keys(no_id), schema_keys("HandBackProblem"));
+    assert_eq!(no_id["kind"], "blocking");
+    assert_eq!(keys(&no_id["examples"][0]), schema_keys("HandBackExample"));
+    assert_eq!(no_id["examples"][0]["submission_id"], papers[1]);
+
+    let missing = url.replace("hand-back-check", "x/hand-back-check");
+    let (status, refused) = call(&scratch, "GET", &missing, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(refused["detail"].is_string());
 }
 
 #[tokio::test]

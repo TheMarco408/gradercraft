@@ -60,14 +60,17 @@ export const mergePreviewQuery = (assignmentId: string, name: string) =>
     staleTime: 0,
   });
 
+/** Make a copy for the assistant. `confirmUnfenced`: the teacher was told
+ * the assistant is not fenced on this system and goes on anyway. */
 export async function makeCopy(
   assignmentId: string,
-  purpose: 'grading' | 'rubrics'
+  purpose: 'grading' | 'rubrics',
+  confirmUnfenced = false
 ) {
   return readData(
     await client.POST('/api/assignments/{assignment_id}/assistant/copies', {
       params: { path: { assignment_id: assignmentId } },
-      body: { purpose, with_graded: false },
+      body: { purpose, with_graded: false, confirm_unfenced: confirmUnfenced },
     })
   );
 }
@@ -140,11 +143,19 @@ export async function dismissFix(
   );
 }
 
-export async function makeKeyFolder(assignmentId: string) {
+/** Make an answer-key folder for the assistant; `confirmUnfenced` as for
+ * {@link makeCopy}. */
+export async function makeKeyFolder(
+  assignmentId: string,
+  confirmUnfenced = false
+) {
   return readData(
     await client.POST(
       '/api/assignments/{assignment_id}/assistant/key-folders',
-      { params: { path: { assignment_id: assignmentId } } }
+      {
+        params: { path: { assignment_id: assignmentId } },
+        body: { confirm_unfenced: confirmUnfenced },
+      }
     )
   );
 }

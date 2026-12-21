@@ -7,6 +7,7 @@ import { AnswersRubricTable } from '@/components/answers-rubric-table';
 import { KeySaveNotice } from '@/components/key-save-notice';
 import { useKeySaves } from '@/stores/key-saves';
 import { LAYOUT_LOCKED, LayoutLock } from '@/lib/layout-lock';
+import { useCanChangeKey } from '@/hooks/use-can-change-key';
 
 /**
  * Answers & rubric: a table of every question's points, correct
@@ -31,13 +32,15 @@ export default function AssignmentOverviewPage({
     ...assignmentSourceQuery(assignment.id),
     initialData: data.source,
   });
+  const canChange = useCanChangeKey();
   const undone = useKeySaves((state) => state.undone);
   // Unlocked by default on purpose: a graded assignment's key
   // still takes any edit that keeps its questions, and the grades follow.
   // Only adding, removing or reordering questions waits, as with an outline.
   const graded = scans.batches.length > 0 || submissions.length > 0;
   const notice = <KeySaveNotice assignmentId={assignment.id} />;
-  if (view !== 'editor')
+  // The question editor changes the key, so a grader sees the read-only table instead.
+  if (view !== 'editor' || !canChange)
     return (
       <>
         {notice}

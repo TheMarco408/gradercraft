@@ -459,6 +459,13 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
         .create(path)
 }
 
+/// On Windows, what keeps other accounts out of the server folder is where it
+/// is: the user's profile folder (`C:\\Users\\name`), whose access list lets
+/// in only that account, administrators and the system, and which new folders
+/// inside it inherit. Setting an access list of GraderCraft's own would take
+/// a Windows API call through `unsafe` code or a C library, which this
+/// project does not use. A server folder chosen outside the profile
+/// (`GRADERCRAFT_SERVER_HOME`) gets that place's access list instead.
 #[cfg(not(unix))]
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
@@ -476,8 +483,8 @@ pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(not(unix))]
 pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
-    // The server home is in the user's profile, which other accounts cannot
-    // read by default on Windows.
+    // The file inherits the folder's access list: in the user's profile,
+    // other accounts cannot read it (see `create_private_dir`).
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -542,9 +549,9 @@ mod tests {
         assert!(!env(&[("AUTH_ENABLED", "false")]).unwrap().auth_enabled);
         assert!(found.allowed_domains.is_empty());
         assert!(found.google.is_none() && found.microsoft.is_none());
-        assert!(found.allows("ann@gmail.com"));
+        assert!(found.allows("ann@example.com"));
         assert!(found.allows("ann+tag@school.edu"));
-        assert!(!found.allows("Ann@gmail.com"));
+        assert!(!found.allows("Ann@example.com"));
         assert!(!found.allows("ann@localhost"));
         assert!(!found.allows("not an email"));
     }
@@ -563,16 +570,16 @@ mod tests {
         );
         assert!(found.allows("bob@student.example.edu"));
         assert!(!found.allows("bob@evil.example.edu"));
-        assert!(!found.allows("bob@gmail.com"));
+        assert!(!found.allows("bob@example.com"));
         assert_eq!(found.domains_text(), "@example.edu or @student.example.edu");
         let error = env(&[
             ("ALLOWED_DOMAINS", "example.edu"),
-            ("ADMINS", "ann@gmail.com"),
+            ("ADMINS", "ann@example.com"),
         ])
         .unwrap_err();
         assert_eq!(
             error.0,
-            "These admins are not addresses sign-in allows (@example.edu): ann@gmail.com"
+            "These admins are not addresses sign-in allows (@example.edu): ann@example.com"
         );
         assert!(env(&[("ALLOWED_DOMAINS", "not a domain")]).is_err());
     }
@@ -728,13 +735,12 @@ mod tests {
     #[test]
     fn only_verified_allowed_accounts_sign_in() {
         let any = env(&[]).unwrap();
-        let good =
-            json!({"sub": "123", "email": "Ann@Gmail.com", "email_verified": true, "name": "Ann"});
+        let good = json!({"sub": "123", "email": "Ann@Example.com", "email_verified": true, "name": "Ann"});
         assert_eq!(
             any.user_from_claims(&good).unwrap(),
             AuthUser {
                 id: "123".into(),
-                email: "ann@gmail.com".into(),
+                email: "ann@example.com".into(),
                 name: "Ann".into()
             }
         );

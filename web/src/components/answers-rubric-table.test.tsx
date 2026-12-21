@@ -11,6 +11,14 @@ const rubric = [
   { label: 'Correct', points_delta: 0, default_comment: 'Well done.' },
   { label: 'Incorrect', points_delta: -4 },
 ];
+const auth = vi.hoisted(() => ({
+  value: { enabled: false } as { enabled: boolean; role?: string },
+}));
+vi.mock('@/api/auth', () => ({
+  authQuery: { queryKey: ['auth'], queryFn: async () => auth.value },
+  isInstructor: (who?: { enabled: boolean; role?: string }) =>
+    Boolean(who && (!who.enabled || who.role === 'instructor')),
+}));
 const keyData = vi.hoisted(() => ({
   qa: null as unknown,
   fields: null as unknown,
@@ -60,6 +68,7 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  auth.value = { enabled: false };
   vi.mocked(saveRubric).mockClear();
   vi.mocked(saveKeyChange).mockClear();
   keyData.qa = {
@@ -268,4 +277,16 @@ it('locks points and answers once grading began, but not rubrics', async () => {
   expect(
     container.querySelector('[aria-label="Edit rubric, question 1"]')
   ).not.toBeNull();
+});
+
+it('shows a grader the key read-only, with no way to change it', async () => {
+  auth.value = { enabled: true, role: 'grader' };
+  await show();
+  expect(container.textContent).toContain(
+    'Only instructors can change the answer key.'
+  );
+  expect(container.textContent).toContain('Sum?');
+  expect(container.querySelector('[aria-label^="Edit rubric"]')).toBeNull();
+  expect(container.querySelector('[aria-label^="Points"]')).toBeNull();
+  expect(container.textContent).not.toContain('Edit questions');
 });

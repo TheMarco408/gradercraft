@@ -301,6 +301,17 @@ mod tests {
     }
 
     #[test]
+    fn an_ai_score_nobody_confirmed_stays_out_of_the_file() {
+        let mut drafted = paper("1002", &[Some(5.0)]);
+        drafted.questions[0].analysis = "[AI · 99% · some-model] Full marks.".into();
+        let grades = planned(vec![drafted], true);
+        let filled = fill(EXPORT, &grades, "Quiz 1 (70)").unwrap();
+        // Grace's cell keeps the 4 Canvas had.
+        assert!(filled.csv.contains("grace,A,4,"), "{}", filled.csv);
+        assert_eq!(filled.filled, 0);
+    }
+
+    #[test]
     fn a_new_column_gets_its_points_and_leading_zeros_are_a_second_try() {
         let grades = planned(vec![paper("1", &[Some(4.0)])], false);
         let filled = fill(EXPORT, &grades, "Quiz 2").unwrap();

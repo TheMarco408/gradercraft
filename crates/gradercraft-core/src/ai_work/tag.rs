@@ -69,6 +69,35 @@ impl AiTag {
     }
 }
 
+/// Whether a comment carries an AI tag that no person has reviewed yet. The
+/// grade next to such a comment came from an AI or an assistant and still
+/// waits for a person, however sure the AI was.
+pub fn unreviewed(analysis: &str) -> bool {
+    AiTag::find(analysis).is_some_and(|(tag, _)| !tag.reviewed())
+}
+
+/// A comment from an assistant as the course keeps it: always with an AI
+/// tag that no person has reviewed. An assistant cannot confirm its own
+/// grade, so a tag that claims a review is reset, and a comment without a
+/// tag gets one naming `model`. For example "Good work." becomes
+/// "[AI · assistant (x)] Good work.".
+pub fn awaiting_review(analysis: &str, model: &str) -> String {
+    match AiTag::find(analysis) {
+        Some((tag, _)) if !tag.reviewed() => analysis.to_string(),
+        Some((tag, why)) => AiTag {
+            confirmed: false,
+            overridden: false,
+            ..tag
+        }
+        .with(why),
+        None => AiTag {
+            model: model.to_string(),
+            ..AiTag::default()
+        }
+        .with(analysis),
+    }
+}
+
 /// A comment with its AI tag marked as reviewed by a person; `None` when
 /// there is nothing to review.
 pub fn confirmed(analysis: &str) -> Option<String> {
@@ -76,6 +105,21 @@ pub fn confirmed(analysis: &str) -> Option<String> {
     (!tag.reviewed()).then(|| {
         AiTag {
             confirmed: true,
+            ..tag
+        }
+        .with(why)
+    })
+}
+
+/// A comment with its AI tag marked as changed by a person: they saved a
+/// different score or other rubric items than the AI chose, so the grade
+/// is now theirs. `None` when there is no tag waiting for a person. For
+/// example "[AI · 92% · m] Fine." becomes "[AI · 92% · m · overridden] Fine.".
+pub fn overridden(analysis: &str) -> Option<String> {
+    let (tag, why) = AiTag::find(analysis)?;
+    (!tag.reviewed()).then(|| {
+        AiTag {
+            overridden: true,
             ..tag
         }
         .with(why)
@@ -120,5 +164,34 @@ mod tests {
         );
         assert_eq!(confirmed(&reviewed), None);
         assert_eq!(confirmed("Said [airily]."), None);
+    }
+
+    #[test]
+    fn a_tag_is_marked_overridden_once() {
+        let waiting = "[AI · 92% · m-1 (anthropic)] Forgot the units.";
+        let changed = overridden(waiting).unwrap();
+        assert_eq!(
+            changed,
+            "[AI · 92% · m-1 (anthropic) · overridden] Forgot the units."
+        );
+        assert!(!unreviewed(&changed));
+        // Already reviewed, or never from an AI: nothing to mark.
+        assert_eq!(overridden(&changed), None);
+        assert_eq!(overridden(&confirmed(waiting).unwrap()), None);
+        assert_eq!(overridden("Written by a person."), None);
+    }
+
+    #[test]
+    fn an_assistants_comment_always_waits_for_a_person() {
+        let waiting = "[AI · 80% · m] Fine.";
+        assert!(unreviewed(waiting));
+        assert_eq!(awaiting_review(waiting, "x"), waiting);
+        let claimed = awaiting_review("[AI · 80% · m · confirmed] Fine.", "x");
+        assert_eq!(claimed, waiting);
+        let plain = awaiting_review(" Good work. ", "assistant (x)");
+        assert_eq!(plain, "[AI · assistant (x)] Good work.");
+        assert!(unreviewed(&plain) && unreviewed(&awaiting_review("", "x")));
+        assert!(!unreviewed(&confirmed(waiting).unwrap()));
+        assert!(!unreviewed("Written by a person."));
     }
 }

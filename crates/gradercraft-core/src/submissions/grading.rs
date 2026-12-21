@@ -5,6 +5,7 @@ use super::{
     Answer, MARKED_CHOICE, Question, SubmissionError, actor_or_owner, context_revision,
     queue_feedback, stored_answer, to_json, transact,
 };
+use crate::ai_work::tag;
 use crate::course::Course;
 use crate::qa::question_types::QuestionType;
 use crate::qa::scoring::{
@@ -20,6 +21,29 @@ use std::collections::HashSet;
 pub(super) const ACTOR_BY_KEY: &str = "automated-grading";
 
 const ANALYSIS_LIMIT: usize = 50_000;
+
+/// Whether `actor` is a person rather than a program. Programs save under
+/// fixed names: the answer key as `automated-grading`, the AI as
+/// `automated-grading:` and a role (for example `automated-grading:llm`),
+/// and an assistant as `agent:` and a name. A person is a signed-in
+/// account's email or the course's owner, which cannot take those forms.
+fn by_a_person(actor: &str) -> bool {
+    let automated = actor
+        .strip_prefix(ACTOR_BY_KEY)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'));
+    !automated && !super::agent::is_agent(actor)
+}
+
+/// Whether two versions of an answer give the same grade: the same points
+/// and the same rubric items, in any order. The comment does not count.
+fn same_grade(before: &Answer, after: &Answer) -> bool {
+    let items = |answer: &Answer| {
+        let mut labels = answer.rubric_labels.clone();
+        labels.sort();
+        labels
+    };
+    before.points_awarded == after.points_awarded && items(before) == items(after)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -200,7 +224,7 @@ pub fn save_grade(
             });
         }
         let revision: i64 = before.revision.parse().map_err(super::corrupt)?;
-        let after = Answer {
+        let mut after = Answer {
             revision: (revision + 1).to_string(),
             points_awarded: grade_points(&before.question, edit)?,
             score_mode: edit.score_mode,
@@ -210,6 +234,19 @@ pub fn save_grade(
             key_changed: false,
             ..before.clone()
         };
+        // A person who saves another score or other rubric items than an
+        // unreviewed AI grade had has made the grade their own: the AI tag
+        // is marked `overridden`, so the paper may go to Canvas. Saving the
+        // same grade, with only the comment changed or nothing at all, is
+        // not a review, and the tag keeps waiting for Confirm. The AI and
+        // an assistant never review their own grades this way.
+        if by_a_person(&actor)
+            && tag::unreviewed(&before.analysis)
+            && !same_grade(&before, &after)
+            && let Some(marked) = tag::overridden(&after.analysis)
+        {
+            after.analysis = marked;
+        }
         record(db, assignment_id, &before, &after, &actor)?;
         queue_feedback(db, assignment_id, submission_id)?;
         let result = GradeSaveResult { answer: after };

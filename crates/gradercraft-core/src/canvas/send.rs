@@ -236,4 +236,51 @@ mod tests {
         let again = run(SendOptions::default(), &|| false);
         assert_eq!((again.posted, again.skipped_unchanged), (0, 2));
     }
+
+    #[test]
+    fn an_ai_score_nobody_confirmed_is_not_sent() {
+        let folder = tempfile::tempdir().unwrap();
+        let course = Course::create(folder.path(), None).unwrap();
+        course
+            .write(|db| {
+                db.execute(
+                    "INSERT INTO assignments (id, title, source) VALUES ('a', 'Quiz', '')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let target = CanvasTarget {
+            host: "school.test".into(),
+            course_id: 7,
+            assignment_id: 70,
+        };
+        let mut drafted = paper("1", &[Some(5.0)]);
+        drafted.questions[0].analysis = "[AI · 99% · some-model] Full marks.".into();
+        let mut confirmed = paper("2", &[Some(5.0)]);
+        confirmed.questions[0].analysis = "[AI · 99% · some-model · confirmed] Good.".into();
+        let grades = planned(vec![drafted, confirmed], true);
+        let web = Scripted::new(vec![reply(200, "{}")]);
+        let client = CanvasClient::new(&web, "https://school.test", "t", &|_| true);
+        let job = Mutex::new(PostJob::default());
+        let to = Destination {
+            client: &client,
+            target: &target,
+        };
+        send(
+            &course,
+            "a",
+            to,
+            &grades,
+            SendOptions::default(),
+            &job,
+            &|| false,
+        );
+        let job = job.into_inner().unwrap();
+        assert_eq!((job.total, job.not_ready, job.posted), (1, 1, 1));
+        // Only the confirmed paper reached Canvas.
+        let asked = web.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].url.ends_with("/submissions/sis_user_id:2"));
+    }
 }

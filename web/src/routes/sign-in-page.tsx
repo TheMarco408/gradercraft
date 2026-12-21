@@ -1,6 +1,13 @@
-import { useState, type FormEvent } from 'react';
-import { acceptInvite, signIn } from '@/api/auth';
+/**
+ * The sign-in page, and the page someone at this computer gets without the
+ * owner cookie. GraderCraft's owner gets in through the desktop app or the
+ * one-time link `gradercraft serve` prints, never with a password; invited
+ * people sign in here with their email and password.
+ */
+import { useEffect, useState, type FormEvent } from 'react';
+import { acceptInvite, authStatus, isOwnerHere, signIn } from '@/api/auth';
 import { errorMessage } from '@/lib/error-message';
+import { safeNext } from '@/lib/safe-next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -19,6 +26,15 @@ function takeInviteToken() {
 const inviteToken =
   window.location.pathname === '/auth/invite' ? takeInviteToken() : '';
 
+/** How the owner gets in: the server says the same to the API. */
+export const OPEN_FROM_THE_APP =
+  'Open GraderCraft from its app, or use the link shown where you started it.';
+
+/** Host names of this computer. At one of them, the visitor is at the
+ * computer GraderCraft runs on, so the owner's way in is worth telling. This
+ * only chooses what the page says; the server decides who gets in. */
+const THIS_COMPUTER = ['localhost', '127.0.0.1', '[::1]'];
+
 export default function SignInPage() {
   const invite = window.location.pathname === '/auth/invite';
   const next =
@@ -28,6 +44,40 @@ export default function SignInPage() {
   const [again, setAgain] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // With sign-in off nobody can sign in here: only the owner's way in is left.
+  const [signInOff, setSignInOff] = useState(false);
+  const atThisComputer = THIS_COMPUTER.includes(window.location.hostname);
+  // At this computer, the page first checks once whether this browser is the
+  // owner after all, and says how to get in only when it is not.
+  const [checking, setChecking] = useState(!invite && atThisComputer);
+
+  useEffect(() => {
+    if (invite) return;
+    const stop = new AbortController();
+    authStatus(stop.signal)
+      .then((status) => setSignInOff(!status.enabled))
+      .catch(() => {});
+    return () => stop.abort();
+  }, [invite]);
+
+  useEffect(() => {
+    if (invite || !atThisComputer) return;
+    // Arriving from another website, the browser leaves out the owner
+    // cookie (`SameSite=Strict`) on the way here, so the server sent this
+    // page. A request this page makes itself is from the same site, so it
+    // carries the cookie: when it shows this browser is the owner, the page
+    // goes on to where it was meant to, with no reload by hand.
+    const stop = new AbortController();
+    isOwnerHere(stop.signal)
+      .then((owner) => {
+        if (owner) window.location.replace(safeNext(next));
+        else setChecking(false);
+      })
+      .catch(() => setChecking(false));
+    return () => stop.abort();
+  }, [invite, atThisComputer, next]);
+
+  if (checking) return <main className="min-h-svh" aria-busy="true" />;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -52,14 +102,23 @@ export default function SignInPage() {
   return (
     <main className="mx-auto flex min-h-svh w-full max-w-sm flex-col justify-center px-4 py-12 text-sm">
       <h1 className="mb-2 text-2xl font-semibold">
-        {invite ? 'Set your password' : 'Sign in to GraderCraft'}
-      </h1>
-      <p className="mb-6 text-muted-foreground">
         {invite
-          ? `Choose a password of at least ${MIN_PASSWORD_CHARS} characters. You will use it with your email address to sign in.`
-          : 'Use the email address you were invited with.'}
-      </p>
-      {invite && !inviteToken ? (
+          ? 'Set your password'
+          : signInOff
+            ? 'Open GraderCraft'
+            : 'Sign in to GraderCraft'}
+      </h1>
+      {!invite && (atThisComputer || signInOff) && (
+        <p className="mb-6">{OPEN_FROM_THE_APP}</p>
+      )}
+      {!signInOff && (
+        <p className="mb-6 text-muted-foreground">
+          {invite
+            ? `Choose a password of at least ${MIN_PASSWORD_CHARS} characters. You will use it with your email address to sign in.`
+            : 'Use the email address you were invited with.'}
+        </p>
+      )}
+      {!invite && signInOff ? null : invite && !inviteToken ? (
         <p role="alert" className="text-destructive">
           This invite link is incomplete. Open the whole link you were sent.
         </p>

@@ -7,6 +7,10 @@ import { FolderIntake } from '@/components/folder-intake';
 import { createAssignmentFromTemplate } from '@/api/outline';
 import { assignmentsQuery } from '@/api/queries';
 import { updateScanSetup, type CheckSplitsChoice } from '@/api/scan-setup';
+import {
+  CREATE_INSTRUCTORS_ONLY,
+  useCanCreateAssignment,
+} from '@/hooks/use-can-create-assignment';
 import { useCourseChecks } from '@/hooks/use-course-checks';
 import { startFindingAreas } from '@/lib/find-areas';
 import { MAX_PAGES_PER_STUDENT, checksText } from '@/lib/scan-setup';
@@ -20,8 +24,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
+/** The page for creating an assignment. A grader is told only instructors
+ * can, instead of being shown forms the server would refuse. */
 export default function NewAssignmentPage() {
   const { write } = newAssignmentRoute.useSearch();
+  const canCreate = useCanCreateAssignment();
+  if (!canCreate)
+    return (
+      <PageHeading
+        title="Create assignment"
+        description={CREATE_INSTRUCTORS_ONLY}
+      />
+    );
   return write ? <AssignmentEditor /> : <StartPage />;
 }
 

@@ -58,7 +58,8 @@ const paths = {
  * filled-in copy (never student work). */
 export async function makeHandwrittenKeyFolder(
   assignmentId: string,
-  file: File
+  file: File,
+  confirmUnfenced = false
 ) {
   return readData(
     await client.POST(paths.folder, {
@@ -66,7 +67,7 @@ export async function makeHandwrittenKeyFolder(
       body: file as never,
       params: {
         path: { assignment_id: assignmentId },
-        query: { filename: file.name },
+        query: { filename: file.name, confirm_unfenced: confirmUnfenced },
       },
     })
   );

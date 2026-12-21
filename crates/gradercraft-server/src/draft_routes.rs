@@ -1,11 +1,11 @@
 //! The assignment editor's drafts under `/courses/{id}/api/drafts`
 //!: read an answer key being written, apply the question
 //! editor's changes to it, and balance its points to a total. Nothing is
-//! stored. Rules live in `gradercraft_core::assignments` and
+//! stored. Only instructors write answer keys, so only they may use these. Rules live in `gradercraft_core::assignments` and
 //! `gradercraft_core::qa::points_balance`; these routes only translate HTTP.
 
 use crate::assignment_routes::{failed, fields};
-use crate::course_routes::OpenCourse;
+use crate::course_routes::{CourseCaller, KEY_FORBIDDEN, OpenCourse};
 use crate::server_routes::detail;
 use crate::template_routes::{assignment_pdf_response, template_failed, work};
 use crate::workspace_routes::validation;
@@ -65,7 +65,14 @@ async fn print_draft(
 }
 
 /// `POST /api/drafts/pdf`: the draft as a PDF to look at.
-async fn pdf(Extension(opened): Extension<Arc<OpenCourse>>, body: Bytes) -> Response {
+async fn pdf(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    body: Bytes,
+) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     match print_draft(opened, &body).await {
         Ok(generated) => assignment_pdf_response(generated.pdf),
         Err(response) => response,
@@ -74,7 +81,14 @@ async fn pdf(Extension(opened): Extension<Arc<OpenCourse>>, body: Bytes) -> Resp
 
 /// `POST /api/drafts/layout`: where the header and each question sit on the
 /// draft's PDF, to edit them in place.
-async fn layout(Extension(opened): Extension<Arc<OpenCourse>>, body: Bytes) -> Response {
+async fn layout(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    body: Bytes,
+) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     match print_draft(opened, &body).await {
         Ok(generated) => Json(assignment_pdf::assignment_layout(&generated)).into_response(),
         Err(response) => response,
@@ -96,7 +110,10 @@ async fn off_thread<T: Send + 'static>(
 
 /// `POST /api/drafts/preview {"qa_markdown"}`: the answer key as the editor
 /// shows it, or why it cannot be used (422, with where when known).
-async fn preview(body: Bytes) -> Response {
+async fn preview(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let source = match fields(&body, &["qa_markdown"]) {
         Ok(mut found) => found.remove(0),
         Err(response) => return response,
@@ -127,7 +144,10 @@ pub(crate) fn unreadable(error: serde_json::Error) -> Response {
 /// `POST /api/drafts/edit`: the question editor's changes applied to the
 /// answer key. A draft that does not read yet still comes back (200) with
 /// `validation_error`; only edits that cannot be applied are refused.
-async fn edit(body: Bytes) -> Response {
+async fn edit(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let input: VisualEditInput = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(e) => return unreadable(e),
@@ -384,7 +404,10 @@ fn balance_input(body: &[u8]) -> Result<(Vec<QuestionPoints>, f64, BalanceMode),
 /// `POST /api/drafts/balance-points`: new points that add up to the target.
 /// The editor applies them as edits, so they can be undone like
 /// any other change.
-async fn balance(body: Bytes) -> Response {
+async fn balance(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let (questions, target, mode) = match balance_input(&body) {
         Ok(input) => input,
         Err(response) => return response,

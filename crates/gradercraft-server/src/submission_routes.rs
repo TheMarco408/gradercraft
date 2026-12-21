@@ -53,6 +53,10 @@ pub fn routes() -> Router<crate::AppState> {
             get(needs_look),
         )
         .route(
+            "/api/assignments/{assignment_id}/hand-back-check",
+            get(hand_back_check),
+        )
+        .route(
             "/api/assignments/{assignment_id}/regrade-requests",
             get(regrades),
         )
@@ -322,6 +326,18 @@ async fn needs_look(
 ) -> Response {
     let found = run(&opened, move |course| {
         submissions::needs_look(course, &assignment)
+    });
+    shown(found.await)
+}
+
+/// `GET .../hand-back-check`: whether the assignment can be handed back, and
+/// what stands in the way. Open to whoever may see the needs-look list.
+async fn hand_back_check(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Path((_, assignment)): Path<(String, String)>,
+) -> Response {
+    let found = run(&opened, move |course| {
+        submissions::ready_to_hand_back(course, &assignment)
     });
     shown(found.await)
 }

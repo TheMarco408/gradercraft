@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { authQuery, isInstructor } from '@/api/auth';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   addVersion,
@@ -48,6 +49,11 @@ export function OutlineVersions({
   onBusyChange: (busy: boolean) => void;
 }) {
   const client = useQueryClient();
+  // Removing a version erases its questions, rubric and boxes, so only
+  // instructors are offered it (the server refuses everyone else).
+  const canRemove = isInstructor(useQuery(authQuery).data);
+  // Adding a version creates a new key to grade against: instructors only too.
+  const canAdd = canRemove;
   const versioned = outline.versions[0] !== '';
   const current = outline.version || 'A';
   const taken = versioned ? outline.versions : ['A'];
@@ -112,7 +118,7 @@ export function OutlineVersions({
           </SelectContent>
         </Select>
       )}
-      {!locked && (
+      {canAdd && !locked && (
         <Popover
           open={adding}
           onOpenChange={(open) => {
@@ -177,7 +183,7 @@ export function OutlineVersions({
           </PopoverContent>
         </Popover>
       )}
-      {!locked && versioned && outline.versions.length > 1 && (
+      {canRemove && !locked && versioned && outline.versions.length > 1 && (
         <Button
           type="button"
           variant="ghost"

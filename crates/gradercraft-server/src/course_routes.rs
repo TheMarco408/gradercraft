@@ -400,6 +400,16 @@ pub async fn with_course(
     next.run(request).await
 }
 
+/// What the API says when someone other than an instructor tries to change
+/// what every paper is graded against (the key, its rubric, versions, template
+/// or outline). Graders grade with the key they are given.
+pub const KEY_FORBIDDEN: &str = "Only instructors can change the answer key.";
+
+/// What the API says when someone other than an instructor tries to create an
+/// assignment (new, copied, from a template or from a folder's key). Graders
+/// grade the assignments instructors set up.
+pub const CREATE_FORBIDDEN: &str = "Only instructors can create assignments.";
+
 /// Who a request comes from, inside one course.
 #[derive(Debug, Clone)]
 pub struct CourseCaller {
@@ -491,23 +501,35 @@ async fn me(Extension(caller): Extension<CourseCaller>) -> Json<Viewer> {
     Json(caller.viewer)
 }
 
+/// `GET /api/assets/{name}`: a stored picture or PDF of the course.
+///
+/// Only names of the shape the app gives assets are served, each with a
+/// fixed `Content-Type` decided by its extension (never guessed from the
+/// content) and `X-Content-Type-Options: nosniff`, which tells the browser
+/// not to guess either. So a file can only ever show as a picture or a PDF,
+/// never as a page that could run a script on GraderCraft's address.
 async fn asset(
     Extension(opened): Extension<Arc<OpenCourse>>,
     Path((_, name)): Path<(String, String)>,
 ) -> Response {
     let found = tokio::task::spawn_blocking(move || {
+        let kind = course_service::asset_type(&name)?;
         let path = course_service::asset(&opened.course, &name)?;
         let bytes = std::fs::read(&path).ok()?;
-        Some((path, bytes))
+        Some((kind, bytes))
     })
     .await
     .ok()
     .flatten();
     match found {
-        Some((path, bytes)) => {
-            let mime = mime_guess::from_path(&path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.to_string())], bytes).into_response()
-        }
+        Some((kind, bytes)) => (
+            [
+                (header::CONTENT_TYPE, kind),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response(),
         None => detail(StatusCode::NOT_FOUND, "Asset not found."),
     }
 }

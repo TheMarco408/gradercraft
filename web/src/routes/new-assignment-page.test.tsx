@@ -8,7 +8,7 @@ import { updateScanSetup } from '@/api/scan-setup';
 import { startFindingAreas } from '@/lib/find-areas';
 import NewAssignmentPage from './new-assignment-page';
 
-let auth: { enabled: boolean; admin: boolean };
+let auth: { enabled: boolean; admin: boolean; role?: string };
 let answerAreas: 'ask' | 'find' | 'draw';
 const navigate = vi.fn();
 const queryClient = new QueryClient({
@@ -17,6 +17,8 @@ const queryClient = new QueryClient({
 
 vi.mock('@/api/auth', () => ({
   authQuery: { queryKey: ['auth'], queryFn: async () => auth },
+  isInstructor: (status?: { enabled: boolean; role?: string }) =>
+    Boolean(status && (!status.enabled || status.role === 'instructor')),
 }));
 vi.mock('@/api/course-checks', () => ({
   courseChecksQuery: {
@@ -187,8 +189,8 @@ it('saves the pages per student and the split checks for this assignment', async
   });
 });
 
-it('a grader sees no scan settings', async () => {
-  auth = { enabled: true, admin: false };
+it('an instructor who is not an admin sees no scan settings', async () => {
+  auth = { enabled: true, admin: false, role: 'instructor' };
   await render();
   expect(container.querySelector('input[type="number"]')).toBeNull();
   expect(radio('skip_when_clean')).toBeNull();
@@ -209,4 +211,15 @@ it('the person at the server sees From a folder first; the upload form opens on 
   await chooseTemplate();
   await create();
   expect(createAssignmentFromTemplate).toHaveBeenCalled();
+});
+
+it('tells a grader that only instructors can create assignments', async () => {
+  auth = { enabled: true, admin: false, role: 'grader' };
+  await render();
+  expect(container.textContent).toContain(
+    'Only instructors can create assignments.'
+  );
+  expect(
+    container.querySelector('input[aria-label="Template PDF"]')
+  ).toBeNull();
 });

@@ -87,10 +87,36 @@ pub fn events(course: &Course, after: i64) -> Result<Vec<CourseEvent>, CourseErr
     })
 }
 
-/// The file for a stored picture's `name`, only if it is a file inside the
-/// course's assets folder: a name that climbs out (`..`, a link pointing
-/// elsewhere) is not found.
+/// The `Content-Type` a stored asset is always sent with, decided by its
+/// name, or `None` when the name is not one GraderCraft gives an asset.
+///
+/// GraderCraft names every asset by the SHA-256 hash of its content (64
+/// lowercase hexadecimal digits) followed by `.pdf`, `.png`, `.jpg` or
+/// `.jpeg`, for example `3f…a9.png`. Only those kinds are ever kept, so any
+/// other name (`page.html`, `x.svg`, `<hash>.png.html`) is refused: a browser
+/// shown such a file could run a script on GraderCraft's own address.
+pub fn asset_type(name: &str) -> Option<&'static str> {
+    let (hash, extension) = name.split_once('.')?;
+    let hashed = hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !hashed {
+        return None;
+    }
+    match extension {
+        "pdf" => Some("application/pdf"),
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        _ => None,
+    }
+}
+
+/// The file for a stored asset's `name`, only if the name has the shape
+/// [`asset_type`] accepts and it is a file inside the course's assets
+/// folder: any other name, and a link pointing elsewhere, is not found.
 pub fn asset(course: &Course, name: &str) -> Option<PathBuf> {
+    asset_type(name)?;
     let assets = course.root().join(ASSETS).canonicalize().ok()?;
     let path = assets.join(name).canonicalize().ok()?;
     (path.starts_with(&assets) && path.is_file()).then_some(path)
@@ -312,20 +338,50 @@ mod tests {
     #[test]
     fn assets_stay_inside_the_assets_folder() {
         let (dir, course) = new_course();
-        assert_eq!(asset(&course, "a.png"), None);
+        let picture = format!("{}.png", "a".repeat(64));
+        assert_eq!(asset(&course, &picture), None);
         let folder = course.root().join(ASSETS);
         std::fs::create_dir_all(folder.join("sub")).unwrap();
-        std::fs::write(folder.join("a.png"), b"png").unwrap();
+        std::fs::write(folder.join(&picture), b"png").unwrap();
         std::fs::write(dir.path().join("secret.txt"), b"no").unwrap();
         std::fs::write(course.root().join(".gradercraft/other"), b"no").unwrap();
         assert_eq!(
-            asset(&course, "a.png").unwrap(),
-            folder.join("a.png").canonicalize().unwrap()
+            asset(&course, &picture).unwrap(),
+            folder.join(&picture).canonicalize().unwrap()
         );
-        assert_eq!(asset(&course, "missing.png"), None);
+        assert_eq!(asset(&course, &format!("{}.png", "b".repeat(64))), None);
         assert_eq!(asset(&course, "sub"), None);
         assert_eq!(asset(&course, "../other"), None);
         assert_eq!(asset(&course, "../../../secret.txt"), None);
+    }
+
+    #[test]
+    fn only_hash_named_pictures_and_pdfs_are_assets() {
+        let (_dir, course) = new_course();
+        let hash = "0123456789abcdef".repeat(4);
+        let folder = course.root().join(ASSETS);
+        std::fs::create_dir_all(&folder).unwrap();
+        for (extension, kind) in [
+            ("pdf", Some("application/pdf")),
+            ("png", Some("image/png")),
+            ("jpg", Some("image/jpeg")),
+            ("jpeg", Some("image/jpeg")),
+            ("html", None),
+            ("svg", None),
+            ("PNG", None),
+            ("png.html", None),
+        ] {
+            let name = format!("{hash}.{extension}");
+            std::fs::write(folder.join(&name), b"x").unwrap();
+            assert_eq!(asset_type(&name), kind, "{name}");
+            assert_eq!(asset(&course, &name).is_some(), kind.is_some(), "{name}");
+        }
+        // A file a person named, or a hash in capitals, is not an asset.
+        for name in ["a.png", &format!("{}.png", hash.to_uppercase()), &hash] {
+            std::fs::write(folder.join(name), b"x").unwrap();
+            assert_eq!(asset_type(name), None, "{name}");
+            assert_eq!(asset(&course, name), None, "{name}");
+        }
     }
 
     #[test]

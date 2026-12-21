@@ -171,6 +171,9 @@ pub struct Overview {
     pub copies_size_bytes: u64,
     pub key_folders: Vec<key_folder::KeyFolder>,
     pub prompts: Prompts,
+    /// Whether the assistant is fenced on this system. When it is not, the
+    /// teacher is warned and must confirm before a folder is made for it.
+    pub assistant_fenced: bool,
 }
 
 /// The contract's `AssistantLeftovers`.
@@ -294,6 +297,7 @@ pub fn overview(course: &Course, assignment_id: &str, program: &Program) -> Done
             rubrics: RUBRICS_PROMPT,
             key: KEY_PROMPT,
         },
+        assistant_fenced: program.is_fenced(),
     })
 }
 
@@ -324,6 +328,11 @@ pub struct MakeCopy {
     /// Also answers that are graded already, as examples.
     #[serde(default)]
     pub with_graded: bool,
+    /// The teacher confirmed that they know the assistant is not fenced on
+    /// this system (see `super::check_fence`). The server passes it on in
+    /// the [`Program`].
+    #[serde(default)]
+    pub confirm_unfenced: bool,
 }
 
 /// The answers a copy holds.
@@ -447,6 +456,9 @@ pub fn make(
     asked: &MakeCopy,
     program: &Program,
 ) -> Done<CopyInfo> {
+    // Before anything is read or written: nothing is made unasked where the
+    // assistant cannot be fenced.
+    program.check_fence()?;
     let source = assignments::source(course, assignment_id)?;
     let key = parse_qa_markdown(&source).map_err(assignments::AssignmentError::from)?;
     let answers = wanted(course, assignment_id, &key, asked)?;

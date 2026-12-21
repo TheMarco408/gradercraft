@@ -16,6 +16,8 @@
 //! Working files (crops, page pictures) are left out: the app makes them
 //! again. Saving never replaces a file, and opening never writes into an
 //! existing course: nothing is put in place until every file checks out.
+//! A copy holding any file not listed above, a link, or an asset not named
+//! by its own SHA-256 is refused as a whole.
 
 use crate::course::{Course, CourseDetails, CourseError, DATABASE, VERSION, discover};
 use crate::encryption::{self, EncryptionError, Encryptor};
@@ -48,6 +50,17 @@ const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 
 static FEEDBACK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"feedback/[A-Za-z0-9_-]+/[0-9]+/[0-9]+\.pdf").expect("feedback regex")
+});
+
+/// The other files of a course's own folder a copy may hold, besides the
+/// database and its assets: a feedback PDF, and an assignment's scan records
+/// and scanned PDFs (assignment and batch ids are letters, digits and `-`).
+/// Anchored at both ends, so the whole name must match.
+static KEPT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:feedback/[A-Za-z0-9_-]+/[0-9]+/[0-9]+\.pdf|assignments/[A-Za-z0-9-]+/\.gradercraft/(?:submission-ids\.json|scans/[A-Za-z0-9-]+/(?:batch\.json|original\.pdf)))$",
+    )
+    .expect("kept files regex")
 });
 
 /// A course copy could not be saved or opened; the message is for the
@@ -561,8 +574,44 @@ fn safe_name(name: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
+/// Refuse a file a course copy never holds. A copy holds the database, the
+/// two files for people (`README.txt`, `Readable/grades.csv`, never
+/// unpacked), assets, feedback PDFs and scans (see the module comment).
+/// An asset must be named by its own SHA-256 as the manifest records it, so
+/// it cannot claim to be a different picture than it is. Anything else (an
+/// HTML page, an SVG drawing, a file in another folder) could be shown by
+/// the browser as a page on GraderCraft's own address, so it stops the whole
+/// copy rather than being skipped.
+fn check_entry(name: &str, record: &FileRecord) -> Result<(), CopyError> {
+    if name == README || name == GRADES || name == format!("course/{DATABASE}") {
+        return Ok(());
+    }
+    let own = name.strip_prefix(STATE).unwrap_or_default();
+    if let Some(asset) = own.strip_prefix("assets/")
+        && crate::course_service::asset_type(asset).is_some()
+    {
+        // The name is `<hash>.<extension>`; the content is checked against
+        // the manifest's hash when it is unpacked.
+        let hash = asset.split_once('.').map_or("", |(hash, _)| hash);
+        if hash != record.sha256 {
+            return Err(CopyError::Refused(format!(
+                "The course copy is damaged: {name} does not match its name."
+            )));
+        }
+        return Ok(());
+    }
+    if KEPT.is_match(own) {
+        return Ok(());
+    }
+    Err(CopyError::Refused(format!(
+        "This course copy holds a file GraderCraft does not make ({name}), so it was not opened."
+    )))
+}
+
 /// Check the manifest against what the zip holds and write the course's own
-/// files to `destination`, each checked against its size and SHA-256.
+/// files to `destination`, each checked against its size and SHA-256. Every
+/// name is checked before anything is written; a copy that fails a check
+/// part way leaves its files in the working folder, which the caller removes.
 fn extract(file: impl Read + Seek, destination: &Path) -> Result<(), CopyError> {
     let damaged = |_| CopyError::NotACopy;
     let mut zip = ZipArchive::new(BufReader::new(file)).map_err(damaged)?;
@@ -589,6 +638,20 @@ fn extract(file: impl Read + Seek, destination: &Path) -> Result<(), CopyError> 
     held.remove(MANIFEST);
     if !held.iter().eq(manifest.files.keys()) || !held.iter().all(|name| safe_name(name)) {
         return Err(CopyError::NotACopy);
+    }
+    for (name, record) in &manifest.files {
+        check_entry(name, record)?;
+    }
+    // A link or folder entry is never written by GraderCraft; a link could
+    // point anywhere on the computer once unpacked.
+    for index in 0..zip.len() {
+        let entry = zip.by_index_raw(index).map_err(damaged)?;
+        if entry.is_symlink() || entry.is_dir() {
+            return Err(CopyError::Refused(format!(
+                "This course copy holds a link or folder GraderCraft does not make ({}), so it was not opened.",
+                entry.name().map_err(damaged)?
+            )));
+        }
     }
     let wanted: Vec<(&String, &FileRecord)> = manifest
         .files

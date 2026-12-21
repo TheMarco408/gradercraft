@@ -7,7 +7,7 @@
 //!.
 
 use crate::assignment_routes::{failed, fields, run};
-use crate::course_routes::{CourseCaller, OpenCourse};
+use crate::course_routes::{CourseCaller, KEY_FORBIDDEN, OpenCourse};
 use crate::server_routes::detail;
 use crate::submission_routes::actor;
 use crate::template_routes::upload;
@@ -333,6 +333,9 @@ async fn save_rubric(
     Path((_, assignment_id, question_id)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let edit: RubricEditIn = match parse_body(&body) {
         Ok(edit) => edit,
         Err(response) => return response,
@@ -385,9 +388,13 @@ struct NewVersionIn {
 /// `POST .../versions {label, copy_from?}`: the new version's outline.
 async fn add_version(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let request: NewVersionIn = match parse_body(&body) {
         Ok(request) => request,
         Err(response) => return response,
@@ -418,11 +425,17 @@ async fn add_version(
     }
 }
 
-/// `DELETE .../versions/{version}`: the first version's outline.
+/// `DELETE .../versions/{version}`: the first version's outline. Only an
+/// instructor may do it, because it erases that version's questions, answers,
+/// rubric, template and boxes for good.
 async fn remove_version(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id, version)): Path<(String, String, String)>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor("Only instructors can remove a version.") {
+        return refusal;
+    }
     let course = opened.clone();
     match run(move || answer_key::delete_version(&course.course, &assignment_id, &version)).await {
         Ok(outline) => {

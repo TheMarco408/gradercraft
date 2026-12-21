@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { authQuery, isInstructor } from '@/api/auth';
 import { Ellipsis } from 'lucide-react';
 import {
   deleteScan,
@@ -42,6 +43,8 @@ export function ScanActions({
   onPendingChange: (pending: boolean) => void;
 }) {
   const client = useQueryClient();
+  // Deleting a scan erases its grades for good, so only instructors see it.
+  const canDelete = isInstructor(useQuery(authQuery).data);
   const pending = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -135,20 +138,22 @@ export function ScanActions({
           >
             {batch.status === 'removed' ? 'Restore scan' : 'Remove scan'}
           </DropdownMenuItem>
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={disabled}
-            onClick={() => {
-              setError('');
-              setConfirmOpen(true);
-            }}
-          >
-            Delete scan
-          </DropdownMenuItem>
+          {canDelete && (
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={disabled}
+              onClick={() => {
+                setError('');
+                setConfirmOpen(true);
+              }}
+            >
+              Delete scan
+            </DropdownMenuItem>
+          )}
           <p className="border-t px-2 py-2 text-xs text-muted-foreground">
-            Remove keeps the scan and existing submissions so it can be
-            restored. Delete permanently erases the scan and all submissions and
-            grades created from it.
+            {canDelete
+              ? 'Remove keeps the scan and existing submissions so it can be restored. Delete permanently erases the scan and all submissions and grades created from it.'
+              : 'Remove keeps the scan and existing submissions so it can be restored.'}
           </p>
         </DropdownMenuContent>
       </DropdownMenu>

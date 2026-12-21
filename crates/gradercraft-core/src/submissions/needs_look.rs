@@ -491,6 +491,24 @@ fn without_paper(roster: &[Listed], papers: &[Paper<'_>]) -> Vec<NeedsLook> {
 /// by student, then in the order of the questions. Empty while there are no
 /// papers, when a whole class without one would only be noise.
 pub fn needs_look(course: &Course, assignment_id: &str) -> Result<Vec<NeedsLook>, SubmissionError> {
+    Ok(look_report(course, assignment_id)?.entries)
+}
+
+/// The list of [`needs_look`] with the facts about the papers that the
+/// "ready to hand back" check needs from the same read.
+pub(super) struct LookReport {
+    pub entries: Vec<NeedsLook>,
+    /// How many saved answers the papers have in all.
+    pub answers: usize,
+    /// Each paper as (paper, student name, student ID), by paper number.
+    pub papers: Vec<(i64, String, String)>,
+}
+
+/// Works out [`needs_look`] and counts what it looked at.
+pub(super) fn look_report(
+    course: &Course,
+    assignment_id: &str,
+) -> Result<LookReport, SubmissionError> {
     // All in one read, so a change saved meanwhile cannot give half a list.
     read(course, |db| {
         let source: Option<String> = db
@@ -505,7 +523,11 @@ pub fn needs_look(course: &Course, assignment_id: &str) -> Result<Vec<NeedsLook>
         let regions = outlines(db, assignment_id)?;
         let papers = papers(db, assignment_id, &regions)?;
         if papers.is_empty() {
-            return Ok(Vec::new());
+            return Ok(LookReport {
+                entries: Vec::new(),
+                answers: 0,
+                papers: Vec::new(),
+            });
         }
         let key = parse_qa_markdown(&source).map_err(|e| SubmissionError::Invalid(e.message))?;
         let roster = roster(db)?;
@@ -552,7 +574,20 @@ pub fn needs_look(course: &Course, assignment_id: &str) -> Result<Vec<NeedsLook>
                 entry.submission_id,
             )
         });
-        Ok(entries)
+        Ok(LookReport {
+            entries,
+            answers: papers.iter().map(|paper| paper.answers.len()).sum(),
+            papers: papers
+                .iter()
+                .map(|paper| {
+                    (
+                        paper.id,
+                        paper.document.student_name.trim().to_string(),
+                        paper.document.student_id.trim().to_string(),
+                    )
+                })
+                .collect(),
+        })
     })
 }
 
@@ -655,4 +690,4 @@ fn open_regrades(
 
 #[cfg(test)]
 #[path = "needs_look_tests.rs"]
-mod tests;
+pub(super) mod tests;

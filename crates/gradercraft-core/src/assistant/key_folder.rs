@@ -101,6 +101,9 @@ pub fn make(
     filled_in: Option<&[u8]>,
     program: &Program,
 ) -> Done<KeyFolder> {
+    // Before anything is read or written: nothing is made unasked where the
+    // assistant cannot be fenced.
+    program.check_fence()?;
     let current = assignments::source(course, assignment_id)?;
     let key = parse_qa_markdown(&current).map_err(assignments::AssignmentError::from)?;
     names_nobody(&Class::of(course, assignment_id)?, &current)?;

@@ -26,7 +26,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Logout */
+        /**
+         * Logout
+         * @description Sign out. A signed-in account's sessions all end; for the owner, every owner cookie of this server run ends, in every browser. Clears the session cookie and the owner cookie.
+         */
         post: operations["logout_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -68,6 +71,26 @@ export interface paths {
          * @description Set a password with an invite link's token, and sign in. Sets the session cookie. 410 when the link is unknown, used or expired; 422 when the password or address is refused; 404 when sign-in is off.
          */
         post: operations["accept_invite_auth_invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owner Link
+         * @description The one-time link that makes this browser the owner: from this computer, a code that has not been used, is less than a minute old and was made since this server started sets the owner cookie for this server run (named gradercraft_owner_<port>, HttpOnly, SameSite=Strict, a session cookie with no Max-Age; the server refuses it after it stops or after the owner signs out). With any code, used, expired or wrong, the answer is the same 303 to /, without the cookie when the code was refused. The desktop app opens its window with such a link; gradercraft serve prints one.
+         */
+        get: operations["owner_link_auth_owner_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -173,7 +196,10 @@ export interface paths {
         /** Assignments */
         get: operations["assignments_api_assignments_get"];
         put?: never;
-        /** Create Assignment */
+        /**
+         * Create Assignment
+         * @description Create an assignment. 403 `{"detail": "Only instructors can create assignments."}` for anyone but an instructor.
+         */
         post: operations["create_assignment_api_assignments_post"];
         delete?: never;
         options?: never;
@@ -207,7 +233,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview */
+        /**
+         * Preview
+         * @description A step of writing an answer key. 403 `{"detail": "Only instructors can change the answer key."}` for anyone but an instructor.
+         */
         post: operations["preview_api_drafts_preview_post"];
         delete?: never;
         options?: never;
@@ -224,7 +253,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Edit Preview */
+        /**
+         * Edit Preview
+         * @description A step of writing an answer key. 403 `{"detail": "Only instructors can change the answer key."}` for anyone but an instructor.
+         */
         post: operations["edit_preview_api_drafts_edit_post"];
         delete?: never;
         options?: never;
@@ -244,7 +276,7 @@ export interface paths {
         /**
          * Balance Draft Points
          * @description New points that add up to the target. The editor applies
-         *     them as edits, so they can be undone like any other change.
+         *     them as edits, so they can be undone like any other change. 403 `{"detail": "Only instructors can change the answer key."}` for anyone but an instructor.
          */
         post: operations["balance_draft_points_api_drafts_balance_points_post"];
         delete?: never;
@@ -262,7 +294,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview Pdf */
+        /**
+         * Preview Pdf
+         * @description A step of writing an answer key. 403 `{"detail": "Only instructors can change the answer key."}` for anyone but an instructor.
+         */
         post: operations["preview_pdf_api_drafts_pdf_post"];
         delete?: never;
         options?: never;
@@ -281,7 +316,7 @@ export interface paths {
         put?: never;
         /**
          * Preview Layout
-         * @description Where the header and each question sit on the draft's PDF, to edit them in place.
+         * @description Where the header and each question sit on the draft's PDF, to edit them in place. 403 `{"detail": "Only instructors can change the answer key."}` for anyone but an instructor.
          */
         post: operations["preview_layout_api_drafts_layout_post"];
         delete?: never;
@@ -693,6 +728,8 @@ export interface paths {
          * Make Copy
          * @description A redacted copy for the assistant (every answer image is read for
          *     the student's name first, so this takes a moment).
+         *     On a system where the assistant is not fenced, 422 unless
+         *     `confirm_unfenced` is true.
          */
         post: operations["make_copy_api_assignments__assignment_id__assistant_copies_post"];
         /**
@@ -814,7 +851,7 @@ export interface paths {
         put?: never;
         /**
          * Make Key Folder
-         * @description A folder beside the workspace with the assignment's key and no student work.
+         * @description A folder beside the workspace with the assignment's key and no student work. The body may be empty. On a system where the assistant is not fenced, 422 unless confirm_unfenced is true.
          */
         post: operations["make_key_folder_api_assignments__assignment_id__assistant_key_folders_post"];
         delete?: never;
@@ -1231,7 +1268,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create From Template */
+        /**
+         * Create From Template
+         * @description Create an assignment. 403 `{"detail": "Only instructors can create assignments."}` for anyone but an instructor.
+         */
         post: operations["create_from_template_api_assignments_from_template_post"];
         delete?: never;
         options?: never;
@@ -1250,7 +1290,7 @@ export interface paths {
         put?: never;
         /**
          * Create From Folder Key
-         * @description Create an assignment from an answer key in a folder on the server's computer, keeping the pictures it names. Only for the person at that computer.
+         * @description Create an assignment from an answer key in a folder on the server's computer, keeping the pictures it names. Only for the person at that computer. 403 `{"detail": "Only instructors can create assignments."}` for anyone but an instructor.
          */
         post: operations["create_from_folder_key_api_assignments_from_folder_key_post"];
         delete?: never;
@@ -1429,7 +1469,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Duplicate */
+        /**
+         * Duplicate
+         * @description Create an assignment. 403 `{"detail": "Only instructors can create assignments."}` for anyone but an instructor.
+         */
         post: operations["duplicate_api_assignments__assignment_id__duplicate_post"];
         delete?: never;
         options?: never;
@@ -1638,6 +1681,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/hand-back-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hand Back Check
+         * @description Whether the assignment can be handed back: how many answers are graded and what stands in the way, blocking problems before warnings. It warns and never forbids.
+         */
+        get: operations["hand_back_check_api_assignments__assignment_id__hand_back_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/regrade-requests": {
         parameters: {
             query?: never;
@@ -1757,6 +1820,8 @@ export interface paths {
          * @description An answer-key folder for the AI assistant: the blank assignment and
          *     the teacher's filled-in copy, never student work. The assistant's key
          *     comes back through `key-folders/{name}/preview`, not straight in.
+         *     On a system where the assistant is not fenced, 422 unless
+         *     `confirm_unfenced=true`.
          */
         post: operations["handwritten_key_folder_api_assignments__assignment_id__answer_import_handwritten_key_folder_post"];
         delete?: never;
@@ -2403,6 +2468,26 @@ export interface paths {
         };
         /** Info */
         get: operations["info_api_server_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/server/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Key Proof
+         * @description Proof that this server holds its server home's key, for the desktop app before it trusts a server it did not start: the HMAC-SHA256 of the nonce with the key, under a purpose of its own, as hex. Open to this computer without the owner cookie, like GET /api/server. 422 when the nonce is not 64 hexadecimal digits.
+         */
+        get: operations["key_proof_api_server_proof_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3410,6 +3495,11 @@ export interface components {
             /** Key Folders */
             key_folders: components["schemas"]["AssistantKeyFolder"][];
             prompts: components["schemas"]["AssistantPrompts"];
+            /**
+             * Assistant Fenced
+             * @description Whether an assistant is kept inside its folder on this system. False on Windows, where Claude Code has no sandbox: the teacher must then confirm before a folder is made (confirm_unfenced).
+             */
+            assistant_fenced: boolean;
         };
         /** AssistantPrompts */
         AssistantPrompts: {
@@ -3560,7 +3650,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "ready" | "ungraded" | "no-id" | "unconfirmed" | "off-roster" | "same-student";
+            status: "ready" | "ungraded" | "no-id" | "unconfirmed" | "off-roster" | "same-student" | "ai-unconfirmed";
             /** Reason */
             reason: string;
             /**
@@ -3598,6 +3688,12 @@ export interface components {
              * @default 0
              */
             changed_since_sent: number;
+            /**
+             * Ai Unconfirmed
+             * @description Papers held back because the AI or an assistant gave a score that no person confirmed.
+             * @default 0
+             */
+            ai_unconfirmed: number;
         };
         /** CanvasImportJob */
         CanvasImportJob: {
@@ -4210,6 +4306,12 @@ export interface components {
              * @default false
              */
             with_graded: boolean;
+            /**
+             * Confirm Unfenced
+             * @description The teacher confirmed that they know the assistant is not fenced on this system (AssistantOverview.assistant_fenced is false). Without it, such a system refuses with 422.
+             * @default false
+             */
+            confirm_unfenced: boolean;
         };
         /** NewAssignmentStyle */
         NewAssignmentStyle: {
@@ -6217,6 +6319,98 @@ export interface components {
             /** Picture Problems */
             picture_problems: string[];
         };
+        /** HandBackExample */
+        HandBackExample: {
+            /**
+             * Submission Id
+             * @description The paper; null for a student on the roster who has none.
+             */
+            submission_id: number | null;
+            /**
+             * Question Ids
+             * @description The answers it is about; empty when it is about the whole paper.
+             */
+            question_ids: string[];
+            /** Student Name */
+            student_name: string;
+            /** Student Id */
+            student_id: string;
+        };
+        /** HandBackProblem */
+        HandBackProblem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "blocking" | "warning";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "ungraded" | "no-student-id" | "odd-student-id" | "off-roster" | "duplicate-student-id" | "identity-unsure" | "unreadable" | "ai-unconfirmed" | "key-changed" | "no-paper" | "regrade-open";
+            /**
+             * Count
+             * @description How many answers, papers or students have it, as the text says.
+             */
+            count: number;
+            /**
+             * Students
+             * @description How many different students it affects.
+             */
+            students: number;
+            /**
+             * Detail
+             * @description In plain words, without any name or ID.
+             */
+            detail: string;
+            /**
+             * Question Ids
+             * @description The questions involved; empty when the problem is not about answers.
+             */
+            question_ids: string[];
+            /**
+             * Examples
+             * @description Up to three, the lowest paper numbers first.
+             */
+            examples: components["schemas"]["HandBackExample"][];
+            /**
+             * More
+             * @description How many papers (or students without one) have it beyond the examples.
+             */
+            more: number;
+        };
+        /** HandBackCheck */
+        HandBackCheck: {
+            /**
+             * Ready
+             * @description No blocking problem, and there is a paper to hand back.
+             */
+            ready: boolean;
+            /** Papers */
+            papers: number;
+            /** Graded Answers */
+            graded_answers: number;
+            /** Total Answers */
+            total_answers: number;
+            /**
+             * Problems
+             * @description Blocking problems first, then warnings.
+             */
+            problems: components["schemas"]["HandBackProblem"][];
+        };
+        /** KeyProof */
+        KeyProof: {
+            /** Proof */
+            proof: string;
+        };
+        /** MakeKeyFolder */
+        MakeKeyFolder: {
+            /**
+             * Confirm Unfenced
+             * @default false
+             */
+            confirm_unfenced: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -6327,6 +6521,26 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    owner_link_auth_owner_get: {
+        parameters: {
+            query: {
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Go on to /; sets the owner cookie when the code was taken. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7712,7 +7926,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MakeKeyFolder"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -9491,6 +9709,37 @@ export interface operations {
             };
         };
     };
+    hand_back_check_api_assignments__assignment_id__hand_back_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandBackCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_requests_api_assignments__assignment_id__regrade_requests_get: {
         parameters: {
             query?: never;
@@ -9707,6 +9956,7 @@ export interface operations {
         parameters: {
             query: {
                 filename: string;
+                confirm_unfenced?: boolean;
             };
             header?: never;
             path: {
@@ -11148,6 +11398,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+        };
+    };
+    key_proof_api_server_proof_get: {
+        parameters: {
+            query: {
+                nonce: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyProof"];
                 };
             };
         };

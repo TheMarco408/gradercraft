@@ -30,6 +30,11 @@ with your good intentions:
   for them first, and a picture that cannot be cleared stays with the teacher.
 - **The folder fences you in where it can.** Its `.claude/settings.json` tells
   Claude Code to refuse reads of the course and to run commands in a sandbox.
+  You have no network access from the folder, so you cannot reach GraderCraft's
+  local server: your results reach the teacher only through your commands. On
+  macOS and Linux, Claude Code will not start there without its sandbox (on
+  Linux that needs `bubblewrap` and `socat`). Windows has no such sandbox, so
+  GraderCraft warns the teacher before it makes the folder.
   Connected over MCP instead (below), you have no file access at all, only the
   grading tools.
 - **Never open the course folder** or its `.gradercraft/` folder. They hold

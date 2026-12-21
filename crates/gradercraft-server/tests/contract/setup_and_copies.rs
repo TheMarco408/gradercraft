@@ -49,6 +49,8 @@ pub fn outside() -> Outside {
         keys: Arc::new(MemoryStore::default()),
         web: Box::new(FakeWeb),
         canvas: Box::new(crate::canvas::FakeCanvas),
+        // As on macOS and Linux; a test of Windows's warning says otherwise.
+        assistant_fenced: true,
     }
 }
 

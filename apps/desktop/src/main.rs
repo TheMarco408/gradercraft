@@ -5,8 +5,17 @@
 //! command line's does.
 //!
 //! When a GraderCraft server for the same server folder already runs on port
-//! 8100 (started from the command line), the window shows that one instead of
-//! starting a second server on the same course list.
+//! 8100 (started from the command line), and proves it holds that folder's
+//! key, the window shows that one instead of starting a second server on the
+//! same course list. Anything else on the port, even one that gives the
+//! right server id, is treated as another program: the app starts its own
+//! server on a free port and sends nothing to it.
+//!
+//! Either way the window first opens a one-time link, which gives it the
+//! owner cookie: being on this computer is not enough to be GraderCraft's
+//! owner (see `gradercraft_core::owner`). The app can make the link itself
+//! because it reads the same server folder, and so the same key, as the
+//! server.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,7 +23,7 @@
 mod install_disk;
 
 use gradercraft_core::home::resolve_data_home;
-use gradercraft_server::startup::{self, DEFAULT_PORT};
+use gradercraft_server::startup::{self, DEFAULT_PORT, Loopback, RunningServer};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -43,45 +52,80 @@ fn address(port: u16) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/")).expect("a loopback address")
 }
 
-/// Start the server, or find the one already running for this folder.
+/// The address the window opens first: a one-time link to `server` that
+/// gives the window the owner cookie and then goes on to the plain address.
+/// Without a usable key, the plain address, which says how to get in.
+fn first_page(prepared: &startup::Prepared, server: &Url) -> Url {
+    prepared
+        .owner_link(server.as_str())
+        .and_then(|link| Url::parse(&link).ok())
+        .unwrap_or_else(|| server.clone())
+}
+
+/// Where the window's server is: one this app starts, listening here, or
+/// one already running for the same folder that proved it holds its key.
+enum Chosen {
+    Own(Loopback),
+    Running(Url),
+}
+
+/// Listen on `port`, or, when it is taken, use the server already there if
+/// it is GraderCraft for this folder and proves it holds the folder's key
+/// (see `startup::running_server`). Anything else there, an impostor or a
+/// GraderCraft with another key, gets nothing: the app listens on another
+/// free port instead. `Err` says why no port could be had.
+async fn choose_server(prepared: &startup::Prepared, port: u16) -> Result<Chosen, String> {
+    let taken = match startup::listen(port).await {
+        Ok(listener) => return Ok(Chosen::Own(listener)),
+        Err(e) => e,
+    };
+    match prepared.running_server(port).await {
+        RunningServer::Proven => return Ok(Chosen::Running(address(port))),
+        RunningServer::Unproven => eprintln!(
+            "Port {port} answers with this server folder's id but cannot prove it holds the \
+             folder's key. It may be GraderCraft started with another \
+             GRADERCRAFT_SESSION_SECRET, or another program. GraderCraft starts its own \
+             server on another port and sends nothing there."
+        ),
+        RunningServer::NotOurs => eprintln!("Port {port} is not free ({taken}): using another."),
+    }
+    startup::listen(0)
+        .await
+        .map(Chosen::Own)
+        .map_err(|e| format!("No free port on this computer for GraderCraft: {e}"))
+}
+
+/// Start the server, or find the one already running for this folder. With
+/// it, the page the window opens first (see [`first_page`]).
 fn start(
     runtime: &tokio::runtime::Runtime,
-) -> (Start, Option<(startup::Prepared, tokio::net::TcpListener)>) {
+) -> (Start, Option<Url>, Option<(startup::Prepared, Loopback)>) {
     let home = resolve_data_home();
     let prepared = match startup::prepare(&home) {
         Ok(prepared) => prepared,
-        Err(e) => return (Start::Failed(format!("{e:#}")), None),
+        Err(e) => return (Start::Failed(format!("{e:#}")), None, None),
     };
     // Tests and hand checks use another port (GRADERCRAFT_DESKTOP_PORT).
     let port = std::env::var("GRADERCRAFT_DESKTOP_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(DEFAULT_PORT);
-    let listener = runtime.block_on(async {
-        match startup::listen(port).await {
-            Ok(listener) => Ok(listener),
-            Err(_) => {
-                if startup::running_server_id(port).await.as_deref() == Some(prepared.server_id()) {
-                    return Err(Some(address(port)));
-                }
-                // Something else has the usual port: any free one will do.
-                startup::listen(0).await.map_err(|_| None)
+    match runtime.block_on(choose_server(&prepared, port)) {
+        Ok(Chosen::Own(listener)) => match listener.local_addr() {
+            Ok(local) => {
+                let url = address(local.port());
+                let first = first_page(&prepared, &url);
+                (Start::Own(url), Some(first), Some((prepared, listener)))
             }
-        }
-    });
-    match listener {
-        Ok(listener) => match listener.local_addr() {
-            Ok(local) => (
-                Start::Own(address(local.port())),
-                Some((prepared, listener)),
-            ),
-            Err(e) => (Start::Failed(e.to_string()), None),
+            Err(e) => (Start::Failed(e.to_string()), None, None),
         },
-        Err(Some(url)) => (Start::Running(url), None),
-        Err(None) => (
-            Start::Failed("No free port on this computer for GraderCraft.".into()),
-            None,
-        ),
+        Ok(Chosen::Running(url)) => {
+            // A code from this app works on that server: it proved it
+            // holds the same key.
+            let first = first_page(&prepared, &url);
+            (Start::Running(url), Some(first), None)
+        }
+        Err(why) => (Start::Failed(why), None, None),
     }
 }
 
@@ -128,8 +172,24 @@ fn download_path(url: &Url, suggested: &Path) -> PathBuf {
     free_path(&downloads, &name)
 }
 
-/// Open an address outside GraderCraft in the person's own browser.
+/// Whether an address that leaves the app may be handed to the system to
+/// open: only web pages (`http`, `https`) and email (`mailto`). The system
+/// opens any other scheme with whatever program claims it: a `file:` address
+/// could start a program on the computer, and a custom scheme (`ssh:`,
+/// `vscode:`) could make another app act, so a page that leaves the app
+/// cannot do either.
+fn opens_outside(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto")
+}
+
+/// Open an address outside GraderCraft in the person's own browser, or
+/// email program for `mailto:`. Any other kind of address is refused (see
+/// [`opens_outside`]).
 fn open_in_browser(url: &Url) {
+    if !opens_outside(url) {
+        eprintln!("Not opening {url}: only web and email addresses leave GraderCraft.");
+        return;
+    }
     let url = url.as_str();
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(url).spawn();
@@ -229,7 +289,7 @@ fn main() -> std::process::ExitCode {
         .enable_all()
         .build()
         .expect("a tokio runtime");
-    let (start, own) = start(&runtime);
+    let (start, first, own) = start(&runtime);
     let server_url = match &start {
         Start::Own(url) | Start::Running(url) => Some(url.clone()),
         Start::Failed(_) => None,
@@ -270,7 +330,10 @@ fn main() -> std::process::ExitCode {
                 Start::Own(url) | Start::Running(url) => {
                     let home = url.clone();
                     let (opener, opener_home) = (app.handle().clone(), url.clone());
-                    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.clone()))
+                    // The one-time link: it sets the owner cookie and goes
+                    // on to the plain address, so the code is not kept.
+                    let first = first.clone().unwrap_or_else(|| url.clone());
+                    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(first))
                         .on_navigation(move |to| {
                             // GraderCraft's own pages stay in the window;
                             // anything else opens in the browser.
@@ -323,4 +386,143 @@ fn main() -> std::process::ExitCode {
         }
     });
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_opens_a_one_time_link_to_its_own_server() {
+        // A scratch server folder, never the real one.
+        let home =
+            std::env::temp_dir().join(format!("gradercraft-desktop-test-{}", std::process::id()));
+        let prepared = startup::prepare(&home).unwrap();
+        let server = address(8199);
+        let first = first_page(&prepared, &server);
+        // The same server, so the window keeps it, at the link's page.
+        assert!(is_ours(&first, &server));
+        assert_eq!(first.path(), "/auth/owner");
+        let code = first.query().unwrap().strip_prefix("code=").unwrap();
+        assert_eq!(code.len(), 144);
+        // A new code each time.
+        assert_ne!(first, first_page(&prepared, &server));
+        drop(prepared);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A scratch server folder, never the real one, prepared as the app
+    /// prepares its own.
+    fn scratch(name: &str) -> (PathBuf, startup::Prepared) {
+        let home =
+            std::env::temp_dir().join(format!("gradercraft-desktop-{name}-{}", std::process::id()));
+        let prepared = startup::prepare(&home).unwrap();
+        (home, prepared)
+    }
+
+    #[test]
+    fn the_desktop_identifier_is_the_one_the_assistant_is_kept_from() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            config["identifier"],
+            gradercraft_core::assistant::DESKTOP_APP_ID
+        );
+    }
+
+    #[tokio::test]
+    async fn an_impostor_on_the_port_gets_no_code_and_the_app_uses_another_port() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (home, prepared) = scratch("impostor");
+        let id = prepared.server_id().to_string();
+        // Another program on the port, repeating this folder's public server
+        // id and making up a proof; it notes every request it gets.
+        let impostor = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = impostor.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let noted = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = impostor.accept().await {
+                let mut request = vec![0u8; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).to_string();
+                let line = request.lines().next().unwrap_or("").to_string();
+                let body = if line.starts_with("GET /api/server/proof") {
+                    format!("{{\"proof\": \"{}\"}}", "00".repeat(32))
+                } else {
+                    format!("{{\"id\": \"{id}\"}}")
+                };
+                noted.lock().unwrap().push(line);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        let chosen = choose_server(&prepared, port).await.unwrap();
+        let Chosen::Own(listener) = chosen else {
+            panic!("the impostor was trusted");
+        };
+        assert_ne!(listener.local_addr().unwrap().port(), port);
+        // It was asked for the id and the proof, and never sent a code.
+        let asked = asked.lock().unwrap().clone();
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.starts_with("GET /api/server/proof"))
+        );
+        assert!(
+            !asked.iter().any(|line| line.contains("/auth/owner")),
+            "{asked:?}"
+        );
+        drop(prepared);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_proves_the_key_is_used_as_it_is() {
+        let (home, prepared) = scratch("proven");
+        // The same folder served from the command line, on a free port.
+        let running = startup::prepare(&home).unwrap();
+        let listener = startup::listen(0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(startup::run(listener, running, std::future::pending()));
+        match choose_server(&prepared, port).await.unwrap() {
+            Chosen::Running(url) => assert_eq!(url, address(port)),
+            Chosen::Own(_) => panic!("the running server was not used"),
+        }
+        drop(prepared);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_web_and_email_addresses_leave_the_app() {
+        for allowed in [
+            "http://example.org/a",
+            "https://canvas.example.edu/courses/1",
+            "mailto:teacher@example.org",
+            "HTTPS://example.org/",
+        ] {
+            assert!(opens_outside(&Url::parse(allowed).unwrap()), "{allowed}");
+        }
+        for refused in [
+            "file:///Applications/Calculator.app",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "vscode://file/etc/passwd",
+            "ssh://example.org",
+            "smb://server/share",
+            "data:text/html,hi",
+            "blob:http://127.0.0.1:8100/x",
+            "about:blank",
+            "ftp://example.org/",
+        ] {
+            assert!(!opens_outside(&Url::parse(refused).unwrap()), "{refused}");
+        }
+    }
 }

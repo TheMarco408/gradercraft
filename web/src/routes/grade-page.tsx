@@ -3,7 +3,7 @@
  * feedback, and the controls to move between questions and submissions.
  * `AnswerView` draws the answer itself, in the layout the grader chose.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, CircleCheck, PenLine } from 'lucide-react';
@@ -31,6 +31,7 @@ import {
 } from '@/routes/assignment-data';
 import { gradeRoute } from '@/router';
 import { AnswerView } from '@/components/answer-view';
+import { GradeNextButton } from '@/components/grade-next-button';
 import { AiDrafts, QuestionAiStatus } from '@/components/ai-drafts';
 import { questionAiLabel } from '@/lib/ai-draft';
 import { GradingShortcuts } from '@/components/grading-shortcuts';
@@ -47,7 +48,6 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty';
 import { Label } from '@/components/ui/label';
-import { Kbd } from '@/components/ui/kbd';
 import type { GradingAction } from '@/lib/grading-shortcuts';
 import {
   Select,
@@ -144,6 +144,9 @@ export default function GradePage({
     initialData: data.answer ?? undefined,
     refetchOnWindowFocus: false,
   });
+  // The grading panel's save-and-next, for the main button below: on an AI
+  // grade nobody reviewed it is Confirm & next.
+  const advance = useRef<(() => void) | null>(null);
   const { data: aiJob } = useQuery(aiDraftJobQuery(assignment.id));
   // Dividing grading only exists when people sign in (one person is never asked).
   const { data: auth } = useQuery(authQuery);
@@ -278,33 +281,18 @@ export default function GradePage({
     }
   );
 
-  const primary = ungraded ? (
-    <Button
-      className="max-sm:flex-1"
-      disabled={navigating}
-      onClick={() => selectSubmission(ungraded.id)}
-      aria-keyshortcuts={shortcutAria('nextUngraded')}
-    >
-      Next ungraded{' '}
-      {shortcut('nextUngraded') && <Kbd>{shortcut('nextUngraded')}</Kbd>}
-    </Button>
-  ) : graded === total && nextQuestion ? (
-    <Button
-      className="max-sm:flex-1"
-      disabled={navigating}
-      onClick={() => selectQuestion(nextQuestion.id)}
-    >
-      Next question{' '}
-      {shortcut('nextQuestion') && <Kbd>{shortcut('nextQuestion')}</Kbd>}
-    </Button>
-  ) : (
-    <Button
-      className="max-sm:flex-1"
-      disabled
-      title="No other ungraded responses to this question"
-    >
-      Next ungraded
-    </Button>
+  const primary = (
+    <GradeNextButton
+      answer={data.answer ? (answer ?? data.answer) : null}
+      navigating={navigating}
+      onNextUngraded={ungraded && (() => selectSubmission(ungraded.id))}
+      onNextQuestion={
+        graded === total && nextQuestion
+          ? () => selectQuestion(nextQuestion.id)
+          : undefined
+      }
+      onConfirmAndNext={() => advance.current?.()}
+    />
   );
   /** How much of this question is graded, in words and as a bar. */
   const questionProgress = (
@@ -488,6 +476,7 @@ export default function GradePage({
               question={(data.answer && answer?.question) || question}
               answer={data.answer ? (answer ?? data.answer) : null}
               header={questionHeader}
+              advanceRef={advance}
             />
           ) : (
             <p className="flex-1 border-t py-8 text-muted-foreground">

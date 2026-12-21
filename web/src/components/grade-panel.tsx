@@ -2,8 +2,8 @@
  * The grading side of the Grade page: the score, the rubric and the feedback
  * of one answer, saved as they change.
  */
-import { useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ErrorAlert } from '@/components/error-alert';
 import {
   Check,
@@ -16,16 +16,10 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import {
-  answerQuery,
-  confirmAiDraft,
-  type Answer,
-  type Question,
-} from '@/api/queries';
+import { type Answer, type Question } from '@/api/queries';
 import { parseAiDraft } from '@/lib/ai-draft';
 import { rubricItemCredit, scoreCredit, type Credit } from '@/lib/grading';
 import { usePreferences } from '@/stores/preferences';
-import { errorMessage } from '@/lib/error-message';
 import {
   rubricEditorQuery,
   rubricEditorChanged,
@@ -33,6 +27,7 @@ import {
 } from '@/lib/rubric-editor-draft';
 import { useGradeEditor } from '@/hooks/use-grade-editor';
 import { RubricEditSheet } from './rubric-edit-sheet';
+import { useCanChangeKey } from '@/hooks/use-can-change-key';
 import { GradingText } from './grading-text';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
@@ -68,7 +63,9 @@ const creditNames: Record<Credit, string> = {
 };
 
 /** `regrade` is the answer's regrade request, or nothing when the page shows
- * it elsewhere. `onNext` opens the next answer to grade, if one is left. */
+ * it elsewhere. `onNext` opens the next answer to grade, if one is left.
+ * `advanceRef`, when given, is filled with this panel's save-and-next (or
+ * Confirm & next), so a button elsewhere on the page can run it. */
 export function GradePanel({
   assignmentId,
   question,
@@ -76,6 +73,7 @@ export function GradePanel({
   navigating,
   onNext,
   regrade,
+  advanceRef,
 }: {
   assignmentId: string;
   question: Question;
@@ -83,6 +81,7 @@ export function GradePanel({
   navigating: boolean;
   onNext: (() => void) | undefined;
   regrade: ReactNode;
+  advanceRef?: RefObject<(() => void) | null>;
 }) {
   const modern = usePreferences((state) => state.interfaceStyle === 'modern');
   const { data: rubricDraft } = useQuery<RubricEditorDraft>(
@@ -98,6 +97,8 @@ export function GradePanel({
           : rubricDraft && rubricEditorChanged(rubricDraft)
             ? 'Rubric changes not saved'
             : null;
+  // Graders grade with the rubric they are given; changing it is for instructors.
+  const canEditRubric = useCanChangeKey();
   const [editingRubric, setEditingRubric] = useState(false);
   const {
     saved,
@@ -111,6 +112,9 @@ export function GradePanel({
     confirmAssigned,
     declineAssigned,
     persist,
+    confirmDraft,
+    confirming,
+    confirmError,
     saving,
     feedback,
     scoreInput,
@@ -142,26 +146,17 @@ export function GradePanel({
   // first so the edit sees it (and can carry it along).
   const rubricLocked = busy || saving || dirty || Boolean(error);
   const { shortcut, shortcutAria } = useGradingShortcutHints();
-  const client = useQueryClient();
   const aiDraft = parseAiDraft(saved.analysis);
   const unreviewed = aiDraft !== null && !aiDraft.reviewed;
-  const [confirming, setConfirming] = useState(false);
-  const [confirmError, setConfirmError] = useState('');
-  async function confirmDraft() {
-    setConfirming(true);
-    setConfirmError('');
-    try {
-      const result = await confirmAiDraft(assignmentId, saved);
-      client.setQueryData(
-        answerQuery(assignmentId, answer.submission_id, question.id).queryKey,
-        result.answer
-      );
-    } catch (caught) {
-      setConfirmError(errorMessage(caught));
-    } finally {
-      setConfirming(false);
-    }
-  }
+  // Hand the page this answer's save-and-next; it is rebuilt every render,
+  // so the page always runs the current one.
+  useEffect(() => {
+    if (!advanceRef) return;
+    advanceRef.current = () => void persist(true);
+    return () => {
+      advanceRef.current = null;
+    };
+  });
   return (
     <section
       className="min-w-0"
@@ -200,22 +195,24 @@ export function GradePanel({
           <h2 id="rubric-heading" className="font-semibold">
             Rubric
           </h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ms-1.5 self-center text-muted-foreground"
-            disabled={rubricLocked}
-            title={
-              rubricLocked
-                ? 'Available once this grade has finished saving'
-                : 'Edit this question’s rubric in the answer key'
-            }
-            onClick={() => setEditingRubric(true)}
-          >
-            <PenLine aria-hidden="true" />
-            Edit
-            <span className="sr-only"> rubric</span>
-          </Button>
+          {canEditRubric && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ms-1.5 self-center text-muted-foreground"
+              disabled={rubricLocked}
+              title={
+                rubricLocked
+                  ? 'Available once this grade has finished saving'
+                  : 'Edit this question’s rubric in the answer key'
+              }
+              onClick={() => setEditingRubric(true)}
+            >
+              <PenLine aria-hidden="true" />
+              Edit
+              <span className="sr-only"> rubric</span>
+            </Button>
+          )}
           {rubricStatus && (
             <p role="status" className="text-sm text-muted-foreground">
               {rubricStatus}
@@ -552,7 +549,7 @@ export function GradePanel({
       <RubricEditSheet
         assignmentId={assignmentId}
         target={
-          editingRubric
+          editingRubric && canEditRubric
             ? { questionId: question.id, version: answer.version }
             : null
         }

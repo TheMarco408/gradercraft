@@ -24,6 +24,10 @@ pub struct RequestFacts {
     pub forwarded: bool,
     /// Whether someone is signed in on this request.
     pub signed_in: bool,
+    /// Whether the request carries a valid owner cookie: proof that the
+    /// browser got it from the owner's app or the link the owner was shown.
+    /// See `crate::owner`.
+    pub owner_cookie: bool,
     /// Whether the request comes from another account on this computer that
     /// joined a shared course.
     pub shared_account: bool,
@@ -80,12 +84,20 @@ pub fn is_untrusted_browser_request(request: &RequestFacts) -> bool {
     }
 }
 
+/// Whether the request comes from the owner: from this computer (see
+/// [`is_local`]) and with the owner cookie. Being on this computer alone is
+/// not enough, because another account on it, or a proxy on it, connects
+/// from here too.
+pub fn is_owner(request: &RequestFacts) -> bool {
+    is_local(request) && request.owner_cookie
+}
+
 /// Whether this request may change settings of the computer the server runs
-/// on (AI providers, keys, Canvas, quitting): the person sitting at it, in
-/// their own browser, not someone signed in from elsewhere, a page on another
-/// site, or another account on this computer that joined a shared course.
+/// on (AI providers, keys, Canvas, quitting): the owner (see [`is_owner`]),
+/// in their own browser, not someone signed in, a page on another site, or
+/// another account on this computer that joined a shared course.
 pub fn may_configure_computer(request: &RequestFacts) -> bool {
-    is_local(request)
+    is_owner(request)
         && !request.signed_in
         && !request.shared_account
         && !is_untrusted_browser_request(request)
@@ -95,11 +107,13 @@ pub fn may_configure_computer(request: &RequestFacts) -> bool {
 mod tests {
     use super::*;
 
+    /// A request from this computer that carries the owner cookie.
     fn local(host: &str) -> RequestFacts {
         RequestFacts {
             peer: Some("127.0.0.1".parse().unwrap()),
             host: Some(host.to_string()),
             method: "GET".to_string(),
+            owner_cookie: true,
             ..Default::default()
         }
     }
@@ -173,5 +187,22 @@ mod tests {
         let mut shared = local("127.0.0.1:8100");
         shared.shared_account = true;
         assert!(!may_configure_computer(&shared));
+    }
+
+    #[test]
+    fn this_computer_without_the_owner_cookie_is_not_the_owner() {
+        let mut no_cookie = local("127.0.0.1:8100");
+        no_cookie.owner_cookie = false;
+        assert!(is_local(&no_cookie));
+        assert!(!is_owner(&no_cookie));
+        assert!(!may_configure_computer(&no_cookie));
+        // The cookie from elsewhere, or through a proxy, is not enough.
+        let mut remote = local("127.0.0.1:8100");
+        remote.peer = Some("192.168.1.20".parse().unwrap());
+        assert!(!is_owner(&remote));
+        let mut proxied = local("127.0.0.1:8100");
+        proxied.forwarded = true;
+        assert!(!is_owner(&proxied));
+        assert!(is_owner(&local("localhost:8100")));
     }
 }

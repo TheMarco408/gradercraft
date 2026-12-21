@@ -13,7 +13,7 @@ use crate::workspace_routes::validation;
 use axum::{
     Extension, Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, Query},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -58,6 +58,24 @@ pub fn routes() -> Router<crate::AppState> {
 }
 
 type Opened = Extension<Arc<OpenCourse>>;
+
+/// The command an assistant runs, from this server: the folder made for it
+/// is kept out of this server's folder too. It knows whether the assistant
+/// is fenced on this system; `confirmed` is the teacher's answer to the
+/// warning given where it is not.
+fn program(state: &crate::AppState, confirmed: bool) -> Program {
+    Program::this()
+        .serving(state.inner.registry.home())
+        .fenced(state.inner.assistant_fenced)
+        .unfenced_confirmed(confirmed)
+}
+
+/// The body of `POST .../assistant/key-folders`, which may be empty.
+#[derive(Deserialize, Default)]
+struct MakeKeyFolder {
+    #[serde(default)]
+    confirm_unfenced: bool,
+}
 type Caller = Extension<CourseCaller>;
 type OnePath = Path<(String, String)>;
 type CopyPath = Path<(String, String, String)>;
@@ -84,11 +102,13 @@ async fn owner<T: Serialize + Send + 'static>(
 }
 
 async fn overview(
+    State(state): State<crate::AppState>,
     Extension(opened): Opened,
     Extension(caller): Caller,
     Path((_, id)): OnePath,
 ) -> Response {
-    let shown = move |course: &Course| copies::overview(course, &id, &Program::this());
+    let program = program(&state, false);
+    let shown = move |course: &Course| copies::overview(course, &id, &program);
     owner(&opened, &caller, StatusCode::OK, shown).await
 }
 
@@ -104,6 +124,7 @@ async fn leftovers(
 // ----- Copies -----
 
 async fn make_copy(
+    State(state): State<crate::AppState>,
     Extension(opened): Opened,
     Extension(caller): Caller,
     Path((_, id)): OnePath,
@@ -113,7 +134,8 @@ async fn make_copy(
         Ok(asked) => asked,
         Err(refusal) => return refusal,
     };
-    let make = move |course: &Course| copies::make(course, &id, &asked, &Program::this());
+    let program = program(&state, asked.confirm_unfenced);
+    let make = move |course: &Course| copies::make(course, &id, &asked, &program);
     patient(PATIENCE, async move {
         owner(&opened, &caller, StatusCode::CREATED, make).await
     })
@@ -229,11 +251,22 @@ async fn dismiss(
 // ----- The answer key -----
 
 async fn make_key_folder(
+    State(state): State<crate::AppState>,
     Extension(opened): Opened,
     Extension(caller): Caller,
     Path((_, id)): OnePath,
+    body: Bytes,
 ) -> Response {
-    let make = move |course: &Course| key_folder::make(course, &id, None, &Program::this());
+    let asked: MakeKeyFolder = if body.is_empty() {
+        MakeKeyFolder::default()
+    } else {
+        match parse_body(&body) {
+            Ok(asked) => asked,
+            Err(refusal) => return refusal,
+        }
+    };
+    let program = program(&state, asked.confirm_unfenced);
+    let make = move |course: &Course| key_folder::make(course, &id, None, &program);
     owner(&opened, &caller, StatusCode::CREATED, make).await
 }
 
@@ -262,6 +295,7 @@ async fn use_key(
 
 /// A folder with the assignment and the copy the teacher filled in by hand.
 async fn handwritten(
+    State(state): State<crate::AppState>,
     Extension(opened): Opened,
     Extension(caller): Caller,
     Path((_, id)): OnePath,
@@ -288,7 +322,11 @@ async fn handwritten(
         Ok(pdf) => pdf,
         Err(refusal) => return refusal,
     };
-    let make = move |course: &Course| key_folder::make(course, &id, Some(&pdf), &Program::this());
+    // `confirm_unfenced=true`: the teacher's answer to the warning given
+    // where the assistant is not fenced.
+    let confirmed = query.get("confirm_unfenced").is_some_and(|v| v == "true");
+    let program = program(&state, confirmed);
+    let make = move |course: &Course| key_folder::make(course, &id, Some(&pdf), &program);
     owner(&opened, &caller, StatusCode::CREATED, make).await
 }
 

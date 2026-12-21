@@ -5,7 +5,7 @@
 
 use crate::answer_key_routes::parse_body;
 use crate::assignment_routes::{failed, run};
-use crate::course_routes::OpenCourse;
+use crate::course_routes::{CourseCaller, KEY_FORBIDDEN, OpenCourse};
 use crate::template_routes::{template_failed, work};
 use crate::workspace_routes::validation;
 use axum::{
@@ -87,9 +87,13 @@ async fn get_outline(
 /// `PUT .../outline`: save the boxes and questions the teacher drew.
 async fn save_outline(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let update: OutlineUpdate = match parse_body(&body) {
         Ok(update) => update,
         Err(response) => return response,
@@ -102,9 +106,13 @@ async fn save_outline(
 /// `POST .../outline/recut?version=`
 async fn recut(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let version = query.get("version").cloned();
     let (course, id) = (opened.clone(), assignment_id.clone());
     let made =
@@ -115,9 +123,13 @@ async fn recut(
 /// `POST .../outline/find-areas?version=`: answers 202 once started.
 async fn find_areas(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let version = query.get("version").cloned();
     let (course, id) = (opened.clone(), assignment_id.clone());
     let started = run(move || answer_areas::start(&course.course, &id, version.as_deref())).await;
@@ -133,9 +145,13 @@ async fn find_areas(
 /// `POST .../outline/area-check`: confirm or skip checking found areas.
 async fn area_check(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let decision: AreaDecision = match parse_body(&body) {
         Ok(decision) => decision,
         Err(response) => return response,

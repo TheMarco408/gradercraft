@@ -151,6 +151,15 @@ it('shows why a file could not be read and saves nothing', async () => {
   expect(applyAnswerImport).not.toHaveBeenCalled();
 });
 
+// Whether the assistant is fenced on the system the test pretends to be.
+let fenced = true;
+vi.mock('@/api/assistant', () => ({
+  assistantQuery: () => ({
+    queryKey: ['assistant'],
+    queryFn: async () => ({ assistant_fenced: fenced }),
+  }),
+}));
+
 vi.mock('@/api/answer-import', () => ({
   previewAnswerImport: vi.fn(),
   applyAnswerImport: vi.fn(async () => 2),
@@ -183,7 +192,7 @@ it('has the assistant read a copy filled in by hand, then reviews it', async () 
   await act(async () => button('Import answers…').click());
   await choose('Filled-in assignment', scan);
   await act(async () => button('Prepare a folder').click());
-  expect(makeHandwrittenKeyFolder).toHaveBeenCalledWith('a1', scan);
+  expect(makeHandwrittenKeyFolder).toHaveBeenCalledWith('a1', scan, false);
   expect(document.body.textContent).toContain('/w/cs1-quiz-ai-answer-key');
   await act(async () => button('Check what the assistant').click());
   expect(document.body.textContent).toContain('not written the key there yet');
@@ -220,4 +229,20 @@ it('has a button that opens the file window, and reads the chosen file', async (
   });
   expect(previewAnswerImport).toHaveBeenCalledWith('a1', 'key.txt', file);
   expect(button('Apply').textContent).toBe('Apply (2)');
+});
+
+it('warns before the folder is made where the assistant is not fenced', async () => {
+  fenced = false;
+  vi.mocked(makeHandwrittenKeyFolder).mockClear();
+  await act(async () => button('Import answers…').click());
+  await choose('Filled-in assignment', scan);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => button('Prepare a folder').click());
+  expect(makeHandwrittenKeyFolder).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain('not fenced in');
+  await act(async () => button('Prepare it anyway').click());
+  expect(makeHandwrittenKeyFolder).toHaveBeenCalledWith('a1', scan, true);
+  fenced = true;
 });

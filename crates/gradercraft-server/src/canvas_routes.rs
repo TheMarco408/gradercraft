@@ -366,6 +366,12 @@ async fn preview(
         // This version has no score curves.
         "curved": false,
         "held_back": ready.iter().map(|row| row.held_back).sum::<usize>(),
+        // Papers kept from Canvas because the AI or an assistant gave a
+        // score nobody confirmed; the send confirmation names them.
+        "ai_unconfirmed": rows
+            .iter()
+            .filter(|row| row.status == GradeStatus::AiUnconfirmed)
+            .count(),
         "already_sent": sent(Sent::Same),
         "changed_since_sent": sent(Sent::Changed),
         "grades": rows,

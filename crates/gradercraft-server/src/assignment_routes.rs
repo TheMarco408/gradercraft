@@ -2,7 +2,9 @@
 //! list, create, save the answer key, delete, duplicate. Rules live in
 //! `gradercraft_core::assignments`; these routes only translate HTTP.
 
-use crate::course_routes::{CourseCaller, OpenCourse, blocking, course_error};
+use crate::course_routes::{
+    CREATE_FORBIDDEN, CourseCaller, KEY_FORBIDDEN, OpenCourse, blocking, course_error,
+};
 use crate::draft_routes::unreadable;
 use crate::server_routes::detail;
 use crate::submission_routes::actor;
@@ -120,7 +122,16 @@ async fn list(Extension(opened): Extension<Arc<OpenCourse>>) -> Response {
     }
 }
 
-async fn create(Extension(opened): Extension<Arc<OpenCourse>>, body: Bytes) -> Response {
+/// `POST .../assignments {"qa_markdown"}`: make an assignment from an answer
+/// key. Only an instructor may.
+async fn create(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    body: Bytes,
+) -> Response {
+    if let Err(refusal) = caller.require_instructor(CREATE_FORBIDDEN) {
+        return refusal;
+    }
     let source = match fields(&body, &["qa_markdown"]) {
         Ok(mut found) => found.remove(0),
         Err(response) => return response,
@@ -140,15 +151,19 @@ async fn create(Extension(opened): Extension<Arc<OpenCourse>>, body: Bytes) -> R
     }
 }
 
-/// `PUT .../assignments/{id}`: save the answer key. Once there are scans or
-/// submissions only an instructor may, because the grades change with it.
-/// Before that, `question_edits` lets answer boxes move with their questions.
+/// `PUT .../assignments/{id}`: save the answer key. Only an instructor may,
+/// because the key decides every paper's grade. Once there are scans or
+/// submissions the change also regrades them; before that, `question_edits`
+/// lets answer boxes move with their questions.
 async fn update(
     Extension(opened): Extension<Arc<OpenCourse>>,
     Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let (source, expected) = match fields(&body, &["qa_markdown", "expected_qa_markdown"]) {
         Ok(found) => (found[0].clone(), found[1].clone()),
         Err(response) => return response,
@@ -159,9 +174,6 @@ async fn update(
     };
     let course = opened.clone();
     let by = actor(&caller);
-    // Decided here, used only if the assignment turns out to have papers.
-    let refusal = caller.require_instructor("Only instructors can change a graded answer key.");
-    let may_regrade = refusal.is_ok();
     let saved = run(move || {
         let title = assignments::title_of(&assignments::preview_qa(&source)?.document);
         if !answer_key::has_papers(&course.course, &assignment_id)? {
@@ -172,15 +184,12 @@ async fn update(
                 &expected,
                 edits.as_ref(),
             )?;
-            return Ok(Some(AssignmentSaved {
+            return Ok(AssignmentSaved {
                 id: saved.id,
                 title: saved.title,
                 refreshed: 0,
                 regraded: 0,
-            }));
-        }
-        if !may_regrade {
-            return Ok(None);
+            });
         }
         let done = answer_key::replace_key(
             &course.course,
@@ -189,30 +198,34 @@ async fn update(
             &expected,
             by.as_deref(),
         )?;
-        Ok(Some(AssignmentSaved {
+        Ok(AssignmentSaved {
             id: assignment_id,
             title,
             refreshed: done.refreshed,
             regraded: done.regraded,
-        }))
+        })
     })
     .await;
-    match (saved, refusal) {
-        (Ok(Some(saved)), _) => {
+    match saved {
+        Ok(saved) => {
             opened.changed();
             Json(saved).into_response()
         }
-        // Nothing was saved: the assignment has papers and this is a grader.
-        (Ok(None), Err(refusal)) => refusal,
-        (Ok(None), Ok(())) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        (Err(e), _) => failed(e),
+        Err(e) => failed(e),
     }
 }
 
+/// `DELETE .../assignments/{id}`: delete the assignment with its scans and
+/// grades for good. Only an instructor may, because nothing can bring them
+/// back.
 async fn remove(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor("Only instructors can delete an assignment.") {
+        return refusal;
+    }
     let course = opened.clone();
     match run(move || assignments::delete(&course.course, &assignment_id)).await {
         Ok(()) => {
@@ -224,12 +237,16 @@ async fn remove(
 }
 
 /// `POST .../duplicate {"title"}`: copy an assignment as a new one. The
-/// title is 1 to 200 characters.
+/// title is 1 to 200 characters. Only an instructor may.
 async fn duplicate(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(CREATE_FORBIDDEN) {
+        return refusal;
+    }
     let title = match fields(&body, &["title"]) {
         Ok(mut found) => found.remove(0),
         Err(response) => return response,

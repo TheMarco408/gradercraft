@@ -4,11 +4,22 @@ import type { components } from './schema';
 
 export type AuthStatus = components['schemas']['AuthStatus'];
 
+/** Who this is, read once (for the sign-in page, which stands alone). */
+export async function authStatus(signal?: AbortSignal) {
+  return readData(await client.GET('/auth/me', { signal }));
+}
+
 export const authQuery = queryOptions({
   queryKey: ['auth'],
   queryFn: async ({ signal }) =>
     readData(await client.GET('/auth/me', { signal })),
 });
+
+/** Whether this browser is GraderCraft's owner here: only the owner may
+ * quit the server, so the server info says so (`can_quit`). */
+export async function isOwnerHere(signal?: AbortSignal) {
+  return readData(await serverClient.GET('/api/server', { signal })).can_quit;
+}
 
 export async function logout() {
   await client.POST('/auth/logout');

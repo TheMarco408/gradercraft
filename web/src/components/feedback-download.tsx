@@ -13,7 +13,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './ui/alert-dialog';
+import type { Column } from '@/lib/grade-columns';
 import { ErrorAlert } from './error-alert';
+import { HandBackCheck } from './hand-back-check';
 import { SteadyLabel } from './steady-label';
 
 export type FeedbackRow = {
@@ -32,11 +34,14 @@ export function FeedbackDownload({
   filename,
   label,
   rows,
+  columnsOf,
 }: {
   assignmentId: string;
   filename: string;
   label: string;
   rows: FeedbackRow[];
+  /** The questions of a paper, for the numbers printed on it. */
+  columnsOf?: (submissionId: number | null) => Column[];
 }) {
   const [open, setOpen] = useState(false);
   const graded = rows.filter((row) => row.complete);
@@ -92,6 +97,7 @@ export function FeedbackDownload({
                 : 'No feedback PDFs are ready to download yet.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <HandBackCheck assignmentId={assignmentId} columnsOf={columnsOf} />
           {(inProgress.length > 0 ||
             updating.length > 0 ||
             missing.length > 0) && (

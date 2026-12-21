@@ -8,6 +8,7 @@ use super::{
     Answer, GradeEdit, READ_BY_AI, READ_ROUGHLY, Reading, ScoreMode, SubmissionError, points_for,
     save_grade, save_reading,
 };
+use crate::ai_work::tag::awaiting_review;
 use crate::assistant::PROVIDER;
 use crate::course::{Course, CourseError};
 use rusqlite::OptionalExtension;
@@ -116,7 +117,7 @@ pub(crate) fn last_grader(
 }
 
 /// Whether an actor is an assistant's: `agent:` and a plain name.
-fn is_agent(actor: &str) -> bool {
+pub(super) fn is_agent(actor: &str) -> bool {
     actor.chars().count() <= 200
         && actor.strip_prefix("agent:").is_some_and(|name| {
             !name.is_empty()
@@ -220,7 +221,10 @@ fn merge_grade(
             expected_context_revision: current.context_revision.clone(),
             expected_revision: current.revision.clone(),
             rubric_labels: grade.rubric_labels.clone(),
-            analysis: grade.analysis.clone(),
+            // The grade waits for a person whatever comment the assistant
+            // sent: without that tag it would pass for a person's grade and
+            // reach Canvas unseen.
+            analysis: awaiting_review(&grade.analysis, &format!("assistant ({PROVIDER})")),
             score_mode: grade.score_mode,
             points_awarded: grade.points_awarded,
             confirm_assigned: true,

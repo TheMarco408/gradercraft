@@ -1,5 +1,7 @@
 # GraderCraft
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Grade paper assignments faster, right on your own computer.
 
 It prints an assignment from its answer key, splits the scanned class into

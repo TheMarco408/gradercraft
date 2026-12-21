@@ -10,8 +10,10 @@ import {
   deleteAllCopies,
   deleteCopy,
   makeCopy,
+  makeKeyFolder,
   mergeCopy,
 } from '@/api/assistant';
+import { UNFENCED_WARNING } from '@/components/unfenced-confirm';
 
 const baseCopy = {
   name: 'ai-assistant-1',
@@ -38,6 +40,7 @@ const overview = {
   copies_size_bytes: 3 * 1024 * 1024,
   key_folders: [],
   prompts: { grading: 'Grade.', rubrics: 'Rubrics.', key: 'Key.' },
+  assistant_fenced: true,
 };
 const suggestion = {
   id: 's1',
@@ -152,6 +155,8 @@ async function show(copies: object[] = [{ ...baseCopy }]) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.mocked(makeCopy).mockReset();
+  vi.mocked(makeKeyFolder).mockReset();
+  overview.assistant_fenced = true;
   vi.mocked(mergeCopy).mockReset();
   vi.mocked(deleteCopy).mockReset();
   vi.mocked(deleteAllCopies).mockReset();
@@ -189,7 +194,28 @@ it('prepares one copy for reading and grading, and shows its size', async () => 
   await show([]);
   expect(container.textContent).not.toContain('Delete all copies');
   await act(async () => button('Prepare for your assistant').click());
-  expect(makeCopy).toHaveBeenCalledWith('a1', 'grading');
+  expect(makeCopy).toHaveBeenCalledWith('a1', 'grading', false);
+  // Where the assistant is fenced, nothing is asked first.
+  expect(container.textContent).not.toContain(UNFENCED_WARNING);
+});
+
+it('warns where the assistant is not fenced, and prepares only once confirmed', async () => {
+  overview.assistant_fenced = false;
+  await show([]);
+  await act(async () => button('Prepare for your assistant').click());
+  expect(makeCopy).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
+    UNFENCED_WARNING
+  );
+  await act(async () => button('Prepare it anyway').click());
+  expect(makeCopy).toHaveBeenCalledWith('a1', 'grading', true);
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+  // The answer key's folder asks the same.
+  await act(async () => button('Give the key to my assistant').click());
+  expect(makeKeyFolder).not.toHaveBeenCalled();
+  await act(async () => button('Prepare it anyway').click());
+  expect(makeKeyFolder).toHaveBeenCalledWith('a1', true);
 });
 
 it('shows each copy with its size, folder and prompt', async () => {

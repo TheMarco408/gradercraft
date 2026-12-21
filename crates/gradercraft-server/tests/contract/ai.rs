@@ -171,6 +171,63 @@ async fn grades_are_drafted_then_approved_by_a_person() {
 }
 
 #[tokio::test]
+async fn saving_another_score_over_an_ai_draft_reviews_it() {
+    let scratch = Scratch::new(None);
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    written(&folder, &one, "Ann Lee", "two, says Ann Lee");
+    use_cloud(&scratch, &one).await;
+    let base = format!("{one}/ai-drafts");
+    let (status, _) = call(&scratch, "POST", &base, None).await;
+    assert_eq!(status, StatusCode::OK);
+    until(&scratch, &base, |job| job["status"] == "done").await;
+
+    let at = format!("{one}/submissions/1/answers/q1");
+    let (_, drafted) = call(&scratch, "GET", &at, None).await;
+    // A save as the Grade page sends it, against the answer as it is now.
+    let save = |answer: &Value, grade: Value| {
+        let mut edit = json!({
+            "request_id": uuid(),
+            "expected_revision": answer["revision"],
+            "expected_context_revision": answer["context_revision"],
+        });
+        edit.as_object_mut()
+            .unwrap()
+            .extend(grade.as_object().unwrap().clone());
+        Some(edit)
+    };
+
+    // The same rubric items with a longer comment: still the AI's grade.
+    let comment = format!("{} Well done.", drafted["analysis"].as_str().unwrap());
+    let same = json!({ "rubric_labels": drafted["rubric_labels"], "analysis": comment });
+    let (status, kept) = call(&scratch, "PUT", &at, save(&drafted, same)).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    let analysis = kept["answer"]["analysis"].as_str().unwrap();
+    assert_eq!(analysis, comment);
+    assert!(!analysis.contains("overridden") && !analysis.contains("confirmed"));
+
+    // The instructor types another score: the grade is theirs now.
+    let other = json!({
+        "rubric_labels": [], "analysis": comment,
+        "score_mode": "manual", "points_awarded": 1.0,
+    });
+    let (status, changed) = call(&scratch, "PUT", &at, save(&kept["answer"], other)).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let analysis = changed["answer"]["analysis"].as_str().unwrap();
+    assert!(
+        analysis.contains("· overridden]") && analysis.ends_with("Well done."),
+        "{analysis}"
+    );
+    assert_eq!(changed["answer"]["points_awarded"], 1.0);
+    // Nothing is left to confirm.
+    let review = Some(json!({
+        "expected_revision": changed["answer"]["revision"],
+        "expected_context_revision": changed["answer"]["context_revision"],
+    }));
+    let (status, _) = call(&scratch, "POST", &format!("{at}/ai-review"), review).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
 async fn a_rubric_is_drafted_for_the_editor() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
@@ -293,6 +350,59 @@ async fn an_assistants_copy_is_made_merged_and_deleted() {
             &json!(0)
         )
     );
+}
+
+/// On a system where the assistant is not fenced (Windows), no folder is
+/// made for it until the teacher confirms they were told.
+#[tokio::test]
+async fn an_unfenced_assistant_needs_the_teachers_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Registry::open(&dir.path().join("server")).unwrap();
+    let settings = ServerSettings {
+        session_key: SCRATCH_KEY.into(),
+        ..ServerSettings::default()
+    };
+    let unfenced = Outside {
+        assistant_fenced: false,
+        ..outside()
+    };
+    let state = AppState::new(
+        registry,
+        "abcdef0123456789".into(),
+        None,
+        settings,
+        unfenced,
+    )
+    .unwrap();
+    let scratch = Scratch { dir, state };
+    let (_, one, course) = assignment_with(&scratch, QUIZ).await;
+    written(&course, &one, "Ann Lee", "because");
+    let base = format!("{one}/assistant");
+
+    let (_, shown) = call(&scratch, "GET", &base, None).await;
+    assert_eq!(shown["assistant_fenced"], false);
+    let copies = format!("{base}/copies");
+    let (status, said) = call(&scratch, "POST", &copies, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    assert!(said["detail"].as_str().unwrap().contains("Windows"));
+    let folders = format!("{base}/key-folders");
+    let (status, _) = call(&scratch, "POST", &folders, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, shown) = call(&scratch, "GET", &base, None).await;
+    assert_eq!(shown["copies"], json!([]));
+
+    // Confirmed: made.
+    let yes = json!({"confirm_unfenced": true});
+    let (status, made) = call(&scratch, "POST", &copies, Some(yes.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (status, made) = call(&scratch, "POST", &folders, Some(yes)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+
+    // Where the assistant is fenced, nothing needs confirming.
+    let fenced = Scratch::new(None);
+    let (_, one, _) = assignment_with(&fenced, QUIZ).await;
+    let (_, shown) = call(&fenced, "GET", &format!("{one}/assistant"), None).await;
+    assert_eq!(shown["assistant_fenced"], true);
 }
 
 #[tokio::test]

@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
-import { saveAnswer, type Answer, type Question } from '@/api/queries';
+import {
+  confirmAiDraft,
+  saveAnswer,
+  type Answer,
+  type Question,
+} from '@/api/queries';
 import { useGradeEditor } from './use-grade-editor';
 
 vi.mock('@tanstack/react-router', () => ({
@@ -23,6 +28,7 @@ vi.mock('@/api/queries', () => ({
     queryFn: async () => [],
   }),
   saveAnswer: vi.fn(),
+  confirmAiDraft: vi.fn(),
 }));
 
 const question = {
@@ -41,6 +47,9 @@ const answer = {
   points_awarded: null,
 } as unknown as Answer;
 
+// The answer the editor opens; a test may put an AI grade in its place.
+let opened = answer;
+
 let root: Root;
 let container: HTMLDivElement;
 let editor: ReturnType<typeof useGradeEditor>;
@@ -52,7 +61,7 @@ function Probe() {
   const value = useGradeEditor({
     assignmentId: 'a',
     question,
-    answer,
+    answer: opened,
     navigating: false,
     onNext: hasNext ? onNext : undefined,
   });
@@ -65,6 +74,8 @@ function Probe() {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.mocked(saveAnswer).mockReset();
+  vi.mocked(confirmAiDraft).mockReset();
+  opened = answer;
   onNext.mockReset();
   hasNext = false;
   localStorage.clear();
@@ -163,3 +174,67 @@ it.each([true, false])(
 function saveAnswerCalls() {
   return vi.mocked(saveAnswer).mock.calls.length;
 }
+
+// An AI's grade of 2 points that nobody has reviewed yet.
+const drafted = {
+  ...answer,
+  points_awarded: 2,
+  analysis: '[AI · 90% · m (service)] Right.',
+} as Answer;
+
+it('Confirm & next confirms an unchanged AI grade, then goes on', async () => {
+  hasNext = true;
+  opened = drafted;
+  const confirmed = {
+    ...drafted,
+    revision: '1',
+    analysis: '[AI · 90% · m (service) · confirmed] Right.',
+  };
+  vi.mocked(confirmAiDraft).mockResolvedValue({ answer: confirmed });
+  await mount();
+  await act(async () => {
+    await editor.persist(true);
+  });
+  // Nothing was typed, so there is nothing to save: only the confirm goes.
+  expect(saveAnswerCalls()).toBe(0);
+  expect(vi.mocked(confirmAiDraft).mock.calls).toEqual([['a', drafted]]);
+  expect(onNext).toHaveBeenCalledTimes(1);
+  expect(editor.saved.analysis).toBe(confirmed.analysis);
+  expect(editor.draft.analysis).toBe(confirmed.analysis);
+});
+
+it('Confirm & next saves a changed AI grade without confirming it', async () => {
+  hasNext = true;
+  opened = drafted;
+  // The server marks a person's changed score as reviewed.
+  vi.mocked(saveAnswer).mockResolvedValue({
+    answer: {
+      ...drafted,
+      revision: '1',
+      points_awarded: 1,
+      analysis: '[AI · 90% · m (service) · overridden] Right.',
+    },
+  });
+  await mount();
+  await act(async () => editor.change({ ...editor.draft, score: '1' }));
+  await act(async () => {
+    await editor.persist(true);
+  });
+  expect(saveAnswerCalls()).toBe(1);
+  expect(confirmAiDraft).not.toHaveBeenCalled();
+  expect(onNext).toHaveBeenCalledTimes(1);
+});
+
+it('stays on the answer when the confirm is refused', async () => {
+  hasNext = true;
+  opened = drafted;
+  vi.mocked(confirmAiDraft).mockRejectedValue(
+    new ApiError(409, { detail: 'This answer changed.' })
+  );
+  await mount();
+  await act(async () => {
+    await editor.persist(true);
+  });
+  expect(onNext).not.toHaveBeenCalled();
+  expect(editor.confirmError).toBe('This answer changed.');
+});

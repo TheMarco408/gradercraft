@@ -32,6 +32,10 @@ import { PageHeading } from './page-heading';
 import { PaneLoading } from './loading';
 import { ErrorAlert } from './error-alert';
 import { RubricEditor } from './rubric-editor';
+import {
+  KEY_INSTRUCTORS_ONLY,
+  useCanChangeKey,
+} from '@/hooks/use-can-change-key';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import {
@@ -333,11 +337,14 @@ function RubricSummary({ row }: { row: KeyRow }) {
 
 function RubricCell({
   row,
+  readOnly,
   saving,
   error,
   note,
   onSave,
 }: Omit<CellProps, 'locked'> & {
+  /** A grader sees the rubric but cannot change it. */
+  readOnly: boolean;
   note?: string;
   onSave: (rubric: RubricItem[]) => void;
 }) {
@@ -346,17 +353,19 @@ function RubricCell({
     return (
       <div className="grid gap-2">
         <RubricSummary row={row} />
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          data-tone="blue"
-          className="justify-self-start"
-          aria-label={`Edit rubric, question ${row.number}`}
-          onClick={() => setDraft(row.rubric)}
-        >
-          Edit rubric
-        </Button>
+        {!readOnly && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-tone="blue"
+            className="justify-self-start"
+            aria-label={`Edit rubric, question ${row.number}`}
+            onClick={() => setDraft(row.rubric)}
+          >
+            Edit rubric
+          </Button>
+        )}
         {note && (
           <p role="status" className="text-muted-foreground">
             {note}
@@ -410,6 +419,8 @@ export function AnswersRubricTable({
   editUnavailableReason?: string;
 }) {
   const client = useQueryClient();
+  // Graders read the key; only instructors change it.
+  const canChange = useCanChangeKey();
   const qa = useQuery({ ...assignmentQAQuery(assignmentId), ...reread });
   const fields = useQuery({ ...answerFieldsQuery(assignmentId), ...reread });
   const check = useQuery({ ...keyCheckQuery(assignmentId), ...reread });
@@ -484,25 +495,32 @@ export function AnswersRubricTable({
         actions={
           // Spaced like every other page's actions; wraps on narrow windows.
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <AddStandardRubricsButton assignmentId={assignmentId} rows={rows} />
-            {!editUnavailableReason && (
+            {canChange && (
+              <AddStandardRubricsButton
+                assignmentId={assignmentId}
+                rows={rows}
+              />
+            )}
+            {canChange && !editUnavailableReason && (
               <ImportAnswersButton assignmentId={assignmentId} />
             )}
             <DuplicateAssignmentButton assignmentId={assignmentId} />
-            <Button
-              variant="outline"
-              data-tone="blue"
-              nativeButton={false}
-              render={
-                <Link
-                  to="/assignments/$assignmentId"
-                  params={{ assignmentId }}
-                  search={{ view: 'editor' }}
-                />
-              }
-            >
-              Edit questions &amp; layout
-            </Button>
+            {canChange && (
+              <Button
+                variant="outline"
+                data-tone="blue"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/assignments/$assignmentId"
+                    params={{ assignmentId }}
+                    search={{ view: 'editor' }}
+                  />
+                }
+              >
+                Edit questions &amp; layout
+              </Button>
+            )}
           </div>
         }
       />
@@ -512,7 +530,12 @@ export function AnswersRubricTable({
         className="min-h-0 flex-1 overflow-y-auto pb-8"
         data-testid="answers-rubric-scroll"
       >
-        {editUnavailableReason && (
+        {!canChange && (
+          <p role="status" className="mb-4 text-muted-foreground">
+            {KEY_INSTRUCTORS_ONLY}
+          </p>
+        )}
+        {canChange && editUnavailableReason && (
           <p role="status" className="mb-4 text-muted-foreground">
             {editUnavailableReason} Points and correct answers are locked; you
             can still edit rubrics.
@@ -569,7 +592,7 @@ export function AnswersRubricTable({
                       // Starts over from the saved value when the key changes.
                       key={row.points}
                       row={row}
-                      locked={!!editUnavailableReason}
+                      locked={!canChange || !!editUnavailableReason}
                       saving={saving === `${row.key}:points`}
                       error={errors[`${row.key}:points`]}
                       onSave={(change) => void saveChange(row, change)}
@@ -579,7 +602,7 @@ export function AnswersRubricTable({
                     <AnswersCell
                       key={JSON.stringify(row.answers)}
                       row={row}
-                      locked={!!editUnavailableReason}
+                      locked={!canChange || !!editUnavailableReason}
                       saving={saving === `${row.key}:answers`}
                       error={errors[`${row.key}:answers`]}
                       onSave={(change) => void saveChange(row, change)}
@@ -589,6 +612,7 @@ export function AnswersRubricTable({
                     <RubricCell
                       key={JSON.stringify(row.rubric)}
                       row={row}
+                      readOnly={!canChange}
                       saving={saving === `${row.key}:rubric`}
                       error={errors[`${row.key}:rubric`]}
                       note={notes[row.key]}

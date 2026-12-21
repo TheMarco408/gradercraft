@@ -1,6 +1,7 @@
 import { errorMessage } from '@/lib/error-message';
 import { useRef, useState } from 'react';
 import { useRouter } from '@tanstack/react-router';
+import { useCanDeleteAssignment } from '@/hooks/use-can-delete-assignment';
 import {
   assignmentSummariesQuery,
   assignmentsQuery,
@@ -42,6 +43,10 @@ export function AssignmentActions({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const canDelete = useCanDeleteAssignment();
+
+  // A grader with nothing else to choose from gets no menu at all.
+  if (!canDelete && !onReplace) return null;
 
   return (
     <>
@@ -63,15 +68,17 @@ export function AssignmentActions({
               <DropdownMenuItem onClick={onReplace}>
                 Replace answer key…
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              {canDelete && <DropdownMenuSeparator />}
             </>
           )}
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setConfirmOpen(true)}
-          >
-            Delete assignment…
-          </DropdownMenuItem>
+          {canDelete && (
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setConfirmOpen(true)}
+            >
+              Delete assignment…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DeleteAssignmentDialog

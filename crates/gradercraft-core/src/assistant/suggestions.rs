@@ -2,7 +2,7 @@
 //! It never changes the key: the teacher accepts or dismisses each one.
 
 use super::folder::Folder;
-use super::{AssistantError, Done, KEY_FILE, refuse, write};
+use super::{AssistantError, Done, KEY_FILE, refuse, safe_folder, write_within};
 use crate::ai_work::Class;
 use crate::answer_key::replace_key;
 use crate::assignments;
@@ -320,7 +320,11 @@ impl Folder {
     fn decide(&self, id: &str, decision: &str) -> Done<()> {
         let mut decisions = self.decisions();
         decisions.insert(id.to_string(), decision.to_string());
-        write(&self.hidden(DECISIONS), super::pretty(&decisions))
+        write_within(
+            self.root(),
+            &self.hidden(DECISIONS),
+            super::pretty(&decisions),
+        )
     }
 
     pub(super) fn dismiss(&self, id: &str) -> Done<()> {
@@ -339,13 +343,17 @@ impl Folder {
         }
         let current = assignments::source(course, assignment_id)?;
         let fixed = found.change.applied(&current)?;
+        // The decision is written into the assistant's folder after the key
+        // changes; check that folder first, so a refusal leaves the key alone.
+        let decisions = self.hidden(DECISIONS);
+        safe_folder(self.root(), decisions.parent().unwrap_or(self.root()))?;
         if fixed != current {
             replace_key(course, assignment_id, &fixed, &current, None)?;
         }
         self.decide(id, ACCEPTED)?;
         let class = Class::of(course, assignment_id)?;
         if super::names_nobody(&class, &fixed).is_ok() {
-            write(&self.root().join(KEY_FILE), &fixed)?;
+            write_within(self.root(), &self.root().join(KEY_FILE), &fixed)?;
         }
         let question = &found.question;
         Ok(if found.change.correct.is_empty() {

@@ -512,12 +512,18 @@ async fn change(
     }
 }
 
-/// `DELETE .../scans/{batch_id}?expected_revision=n`.
+/// `DELETE .../scans/{batch_id}?expected_revision=n`: erase the scan with
+/// every submission and grade made from it. Only an instructor may, because
+/// nothing can bring them back.
 async fn remove_forever(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id, batch_id)): Path<(String, String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor("Only instructors can delete a scan.") {
+        return refusal;
+    }
     let revision = match query.get("expected_revision") {
         None => revision_from(None, "query"),
         Some(text) => text.parse::<i64>().map_err(|_| {

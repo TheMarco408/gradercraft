@@ -2,7 +2,7 @@
 //! never changed: what the assistant reads and grades is added to a list of
 //! its own, which the teacher merges into the course.
 
-use super::{Done, HIDDEN, KEY_FILE, Kind, Marker, PROVIDER, Purpose, refuse, write};
+use super::{Done, HIDDEN, KEY_FILE, Kind, Marker, PROVIDER, Purpose, refuse, write_within};
 use crate::ai_work::tag::AiTag;
 use crate::qa::scoring::{RubricOptionKind, RubricSelectionMode};
 use crate::qa::{QaDocument, format_g, media::image_path_error, parse_qa_markdown};
@@ -293,7 +293,11 @@ impl Folder {
     }
 
     pub(super) fn write_answers(root: &Path, answers: &[KeptAnswer]) -> Done<()> {
-        write(&root.join(HIDDEN).join(ANSWERS), super::pretty(&answers))
+        write_within(
+            root,
+            &root.join(HIDDEN).join(ANSWERS),
+            super::pretty(&answers),
+        )
     }
 
     fn answers(&self) -> Done<Vec<KeptAnswer>> {

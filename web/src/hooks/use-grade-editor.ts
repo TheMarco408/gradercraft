@@ -1,3 +1,8 @@
+/**
+ * The grade being edited on the Grade page: what was saved, what is typed,
+ * and the saving, confirming and moving on between them. The grading panel
+ * draws it; this hook keeps saves in order and never loses typed work.
+ */
 import { errorMessage } from '@/lib/error-message';
 import { useEffect, useRef, useState } from 'react';
 import { useBlocker } from '@tanstack/react-router';
@@ -6,6 +11,7 @@ import { useGradingHotkeys } from '@/hooks/use-grading-hotkeys';
 import { rubricActions, rubricNextActions } from '@/lib/grading-shortcuts';
 import {
   answerQuery,
+  confirmAiDraft,
   saveAnswer,
   submissionsQuery,
   type Answer,
@@ -13,6 +19,7 @@ import {
   type Question,
 } from '@/api/queries';
 import { rubricScore, selectRubric } from '@/lib/grading';
+import { parseAiDraft } from '@/lib/ai-draft';
 
 import {
   GradeDrafts,
@@ -87,6 +94,8 @@ export function useGradeEditor({
   const [error, setError] = useState('');
   const errorRef = useRef('');
   const [leaving, setLeaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
   const dirty = !sameDraft(draft, draftFor(saved));
   const validScore =
     !draft.manual ||
@@ -324,11 +333,44 @@ export function useGradeEditor({
     enableBeforeUnload: () => hasChanges() || flight.current !== null,
   });
 
+  /** Confirm the saved AI grade as it stands, as the Confirm button does.
+   * True when it was confirmed or there was no unreviewed AI grade to
+   * confirm; false, with `confirmError` set, when the server refused. */
+  async function confirmDraft() {
+    const previous = savedRef.current;
+    const draft = parseAiDraft(previous.analysis);
+    if (draft === null || draft.reviewed) return true;
+    setConfirming(true);
+    setConfirmError('');
+    try {
+      const result = await confirmAiDraft(assignmentId, previous);
+      savedRef.current = result.answer;
+      setSaved(result.answer);
+      // The comment now carries the confirmed tag. Typing that arrived
+      // meanwhile is kept; otherwise the box shows the confirmed comment,
+      // so a later save cannot write the unreviewed tag back.
+      if (sameDraft(draftRef.current, draftFor(previous)))
+        replaceDraft(draftFor(result.answer));
+      cache(result.answer);
+      return true;
+    } catch (caught) {
+      setConfirmError(errorMessage(caught));
+      return false;
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  /** Save any change now. With `advance`, also go on to the next answer to
+   * grade: this is save-and-next. On an AI grade nobody reviewed it reads
+   * Confirm & next: once the save is through, a grade the person left as
+   * the AI had it is confirmed before moving on. A changed score or rubric
+   * item needs no confirming; the server marks that save as reviewed. */
   async function persist(advance = false) {
     if (leaving || reloading) return;
     fail('');
     if (advance) setLeaving(true);
-    const ok = await flush();
+    const ok = (await flush()) && (!advance || (await confirmDraft()));
     setLeaving(false);
     if (!advance || !ok) return;
     if (onNext) onNext();
@@ -489,6 +531,9 @@ export function useGradeEditor({
     confirmAssigned,
     declineAssigned,
     persist,
+    confirmDraft,
+    confirming,
+    confirmError,
     saving,
     feedback,
     scoreInput,

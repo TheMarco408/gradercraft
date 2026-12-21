@@ -36,6 +36,7 @@ pub mod key_store;
 pub mod next_term;
 pub mod outline;
 pub mod outline_edit;
+pub mod owner;
 pub mod page_match;
 pub mod pdf;
 pub mod qa;

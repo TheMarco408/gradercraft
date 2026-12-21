@@ -23,7 +23,8 @@ export async function observeWorkspace(queries: QueryClient) {
       void queries.invalidateQueries({ queryKey: rosterQuery.queryKey });
       // Who is on the roster decides which students and papers need a look.
       void queries.invalidateQueries({
-        predicate: ({ queryKey }) => queryKey[2] === 'needs-look',
+        predicate: ({ queryKey }) =>
+          queryKey[2] === 'needs-look' || queryKey[2] === 'hand-back-check',
       });
       return;
     }

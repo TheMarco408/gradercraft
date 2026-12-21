@@ -15,6 +15,20 @@ import {
 
 const state = vi.hoisted(() => ({
   importJob: null as CanvasImportJob | null,
+  aiUnconfirmed: 0,
+}));
+
+vi.mock('@/api/hand-back', () => ({
+  handBackCheckQuery: (id: string) => ({
+    queryKey: ['assignments', id, 'hand-back-check'],
+    queryFn: async () => ({
+      ready: true,
+      papers: 0,
+      graded_answers: 0,
+      total_answers: 0,
+      problems: [],
+    }),
+  }),
 }));
 
 vi.mock('@/api/canvas', () => {
@@ -45,6 +59,7 @@ vi.mock('@/api/canvas', () => {
       queryFn: async () => ({
         ready: 1,
         curved: false,
+        ai_unconfirmed: state.aiUnconfirmed,
         grades: [
           {
             submission_id: 1,
@@ -148,6 +163,7 @@ beforeEach(() => {
   vi.mocked(fillGradebook).mockReset();
   vi.mocked(startCanvasPost).mockReset();
   state.importJob = null;
+  state.aiUnconfirmed = 0;
   URL.createObjectURL = vi.fn(() => 'blob:x');
   URL.revokeObjectURL = vi.fn();
   container = document.createElement('div');
@@ -234,6 +250,7 @@ it('asks before sending grades to Canvas', async () => {
   expect(container.textContent).toContain(
     'Not included: AI analysis, the AI tag'
   );
+  expect(container.textContent).not.toContain('AI scores nobody confirmed');
   expect(startCanvasPost).not.toHaveBeenCalled();
   await click(button('Send to Canvas'));
   expect(startCanvasPost).toHaveBeenCalledWith('a1', {
@@ -246,6 +263,18 @@ it('asks before sending grades to Canvas', async () => {
     resend_unchanged: false,
   });
   expect(container.textContent).toContain('Connecting to Canvas');
+});
+
+it('says how many papers are held back for AI scores nobody confirmed', async () => {
+  state.aiUnconfirmed = 3;
+  await render(<CanvasExport assignmentId="a1" title="Quiz 1" />);
+  await click(button('Canvas'));
+  await choose(container.querySelector('#canvas-course')!, '7');
+  await choose(container.querySelector('#canvas-assignment')!, '70');
+  await click(button('Send 1 grade…'));
+  expect(container.textContent).toContain(
+    '3 papers have AI scores nobody confirmed; they are not sent.'
+  );
 });
 
 it('can send grades only, without comments', async () => {

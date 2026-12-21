@@ -158,6 +158,232 @@ fn a_copy_holds_the_open_answers_and_nothing_about_the_students() {
 }
 
 #[test]
+fn the_folder_settings_keep_the_assistant_off_the_local_server() {
+    let place = place();
+    place.paper("Ann Leeson", "20451133", ["because", "so"]);
+    let home = place.dir.path().join("server home");
+    let serving = program().serving(&home);
+    let made = copies::make(&place.course, &place.id, &MakeCopy::default(), &serving).unwrap();
+    let key = key_folder::make(&place.course, &place.id, None, &serving).unwrap();
+    for folder in [&made.path, &key.path] {
+        let text =
+            std::fs::read_to_string(Path::new(folder).join(".claude/settings.json")).unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let deny: Vec<&str> = settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|rule| rule.as_str())
+            .collect();
+        let home = home.to_string_lossy().replace('\\', "/");
+        let fenced = format!("//{}/**", home.trim_start_matches('/'));
+        for rule in [
+            "WebFetch(domain:127.0.0.1)".to_string(),
+            "WebFetch(domain:localhost)".to_string(),
+            format!("Read({fenced})"),
+            format!("Edit({fenced})"),
+        ] {
+            assert!(deny.contains(&rule.as_str()), "{rule} in {deny:?}");
+        }
+        // The usual server folder is fenced too.
+        let usual = crate::home::resolve_data_home();
+        let usual = usual.to_string_lossy().replace('\\', "/");
+        assert!(
+            deny.iter()
+                .any(|rule| rule.contains(usual.trim_start_matches('/')))
+        );
+        let sandbox = &settings["sandbox"];
+        assert_eq!(sandbox["enabled"], true);
+        assert_eq!(
+            sandbox["network"]["deniedDomains"],
+            serde_json::json!(["127.0.0.1", "localhost", "0.0.0.0", "[::1]", "127.1"])
+        );
+        assert_eq!(sandbox["network"]["allowLocalBinding"], false);
+        // No command outside the sandbox, and no start without it.
+        assert_eq!(sandbox["failIfUnavailable"], true);
+        assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        // No host at all, without asking.
+        assert!(deny.contains(&"WebFetch(domain:*)"));
+        for host in ["0.0.0.0", "[::1]", "127.1"] {
+            assert!(deny.contains(&format!("WebFetch(domain:{host})").as_str()));
+        }
+        let deny_read = sandbox["filesystem"]["denyRead"].as_array().unwrap();
+        assert!(deny_read.contains(&serde_json::json!(home)));
+        assert!(deny_read.contains(&serde_json::json!(usual)));
+        // Its own settings are not its to change.
+        assert!(deny.contains(&"Edit(/.claude/**)"));
+        let deny_write = sandbox["filesystem"]["denyWrite"].as_array().unwrap();
+        assert!(deny_write.contains(&serde_json::json!("./.claude")));
+        assert!(deny_write.contains(&serde_json::json!(home)));
+        // The desktop app's web data.
+        let web_data = format!("Read({}/**)", desktop_web_data(std::env::consts::OS)[0]);
+        assert!(deny.contains(&web_data.as_str()), "{web_data}");
+    }
+}
+
+#[test]
+fn the_server_secrets_are_denied_even_when_the_home_holds_the_folder() {
+    let place = place();
+    place.paper("Ann Leeson", "20451133", ["because", "so"]);
+    // A server home that holds the course, and so the copies beside it.
+    let home = place.dir.path().to_path_buf();
+    let serving = program().serving(&home);
+    let made = copies::make(&place.course, &place.id, &MakeCopy::default(), &serving).unwrap();
+    assert!(lies_in(Path::new(&made.path), &home), "{}", made.path);
+    let text =
+        std::fs::read_to_string(Path::new(&made.path).join(".claude/settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let deny: Vec<&str> = settings["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|rule| rule.as_str())
+        .collect();
+    // The home as a whole is not fenced: the assistant works inside it.
+    for spelling in [home.clone(), std::fs::canonicalize(&home).unwrap()] {
+        let whole = format!(
+            "Read(//{}/**)",
+            spelling.to_string_lossy().trim_start_matches('/')
+        );
+        assert!(!deny.contains(&whole.as_str()), "{whole}");
+        // Its secrets are, by exact path, as written and as resolved.
+        for name in ["secrets.json", "sign-in.json", "registry.sqlite3"] {
+            let file = spelling.join(name).to_string_lossy().into_owned();
+            let rule = format!("Read(//{})", file.trim_start_matches('/'));
+            assert!(deny.contains(&rule.as_str()), "{rule} in {deny:?}");
+            let deny_read = settings["sandbox"]["filesystem"]["denyRead"]
+                .as_array()
+                .unwrap();
+            assert!(deny_read.contains(&serde_json::json!(file)), "{file}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_inside_a_home_is_told_apart_after_resolving() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join("copy")).unwrap();
+    assert!(lies_in(&home.join("copy"), &home));
+    assert!(lies_in(&home.join("copy").join("..").join("copy"), &home));
+    assert!(!lies_in(dir.path(), &home));
+    #[cfg(unix)]
+    {
+        // Through a link to the home.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        assert!(lies_in(&link.join("copy"), &home));
+        assert!(lies_in(&home.join("copy"), &link));
+    }
+}
+
+#[test]
+fn windows_paths_are_written_as_claude_code_reads_them() {
+    assert_eq!(
+        claude_path(r"C:\Users\Ann Lee\.gradercraft", true),
+        "/c/Users/Ann Lee/.gradercraft"
+    );
+    assert_eq!(claude_path(r"\\?\D:\Courses\cs1", true), "/d/Courses/cs1");
+    assert_eq!(claude_path("e:/x", true), "/e/x");
+    assert_eq!(claude_path(r"C:\", true), "/c/");
+    // Elsewhere a path is left as it is.
+    assert_eq!(claude_path("/Users/ann/cs1", false), "/Users/ann/cs1");
+    assert_eq!(claude_path(r"C:\Users", false), r"C:\Users");
+}
+
+#[test]
+fn the_settings_on_windows_use_its_paths_and_leave_the_sandbox_switches_out() {
+    let fence = Fence {
+        folders: vec![r"C:\Users\ann\GraderCraft\cs1".into()],
+        files: vec![r"C:\Users\ann\.gradercraft\secrets.json".into()],
+        from_home: desktop_web_data("windows"),
+        windows: true,
+    };
+    let settings = settings_json("gradercraft", &fence);
+    let deny: Vec<&str> = settings["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|rule| rule.as_str())
+        .collect();
+    for rule in [
+        "Read(//c/Users/ann/GraderCraft/cs1/**)",
+        "Edit(//c/Users/ann/GraderCraft/cs1/**)",
+        "Read(//c/Users/ann/.gradercraft/secrets.json)",
+        "Read(~/AppData/Local/org.gradercraft.desktop/**)",
+        "WebFetch(domain:*)",
+    ] {
+        assert!(deny.contains(&rule), "{rule} in {deny:?}");
+    }
+    assert!(
+        !deny
+            .iter()
+            .any(|rule| rule.contains('\\') || rule.contains("C:"))
+    );
+    // No sandbox on Windows: these would stop the assistant altogether.
+    let sandbox = &settings["sandbox"];
+    assert_eq!(sandbox["failIfUnavailable"], serde_json::Value::Null);
+    assert_eq!(sandbox["allowUnsandboxedCommands"], serde_json::Value::Null);
+    // Elsewhere they are on.
+    let elsewhere = settings_json(
+        "gradercraft",
+        &Fence {
+            windows: false,
+            ..fence
+        },
+    );
+    assert_eq!(elsewhere["sandbox"]["failIfUnavailable"], true);
+    assert_eq!(elsewhere["sandbox"]["allowUnsandboxedCommands"], false);
+}
+
+#[test]
+fn the_desktop_web_data_is_named_for_each_system() {
+    let mac = desktop_web_data("macos");
+    assert!(mac.contains(&"~/Library/WebKit/org.gradercraft.desktop".to_string()));
+    assert!(mac.contains(&"~/Library/HTTPStorages/org.gradercraft.desktop".to_string()));
+    let windows = desktop_web_data("windows");
+    assert!(windows.contains(&"~/AppData/Local/org.gradercraft.desktop".to_string()));
+    let linux = desktop_web_data("linux");
+    assert!(linux.contains(&"~/.local/share/org.gradercraft.desktop".to_string()));
+}
+
+#[test]
+fn the_assistant_is_fenced_everywhere_but_windows() {
+    assert!(is_fenced_on("macos") && is_fenced_on("linux"));
+    assert!(!is_fenced_on("windows"));
+    assert!(check_fence(true, false).is_ok());
+    assert!(check_fence(false, true).is_ok());
+    let refused = check_fence(false, false).unwrap_err().to_string();
+    assert!(
+        refused.contains("Windows") && refused.contains("Confirm"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn no_folder_is_made_where_the_assistant_is_not_fenced_unless_confirmed() {
+    let place = place();
+    place.paper("Ann Leeson", "20451133", ["because", "so"]);
+    let unfenced = program().fenced(false);
+    let shown = copies::overview(&place.course, &place.id, &unfenced).unwrap();
+    assert!(!shown.assistant_fenced);
+    let refused = copies::make(&place.course, &place.id, &MakeCopy::default(), &unfenced);
+    assert!(refused.unwrap_err().to_string().contains("Windows"));
+    assert!(key_folder::make(&place.course, &place.id, None, &unfenced).is_err());
+    let shown = copies::overview(&place.course, &place.id, &unfenced).unwrap();
+    assert!(shown.copies.is_empty() && shown.key_folders.is_empty());
+    // Confirmed: made.
+    let confirmed = unfenced.unfenced_confirmed(true);
+    copies::make(&place.course, &place.id, &MakeCopy::default(), &confirmed).unwrap();
+    key_folder::make(&place.course, &place.id, None, &confirmed).unwrap();
+    assert!(
+        copies::overview(&place.course, &place.id, &program())
+            .unwrap()
+            .assistant_fenced
+    );
+}
+
+#[test]
 fn a_grade_is_checked_against_the_rubric() {
     let place = place();
     place.paper("Ann Leeson", "20451133", ["because", "so"]);
@@ -446,4 +672,99 @@ fn the_assistants_key_is_reviewed_or_stored() {
         key_folder::review(course, id, "other").unwrap_err(),
         AssistantError::NotFound(_)
     ));
+}
+
+/// A copy with one fixable suggestion waiting, and a file outside the copy
+/// that a link could point to.
+#[cfg(unix)]
+fn copy_with_a_suggestion() -> (Place, copies::CopyInfo, Folder, PathBuf) {
+    let place = place();
+    place.paper("Ann Leeson", "20451133", ["because", "so"]);
+    let (made, folder) = place.copy(&MakeCopy::default());
+    let fix = Fix {
+        kind: SuggestionKind::Answer,
+        question: "q2".into(),
+        message: "thus is as right".into(),
+        correct: vec!["so".into(), "thus".into()],
+        ..Fix::default()
+    };
+    folder.suggest(fix).unwrap();
+    let outside = place.dir.path().join("outside.txt");
+    std::fs::write(&outside, "precious").unwrap();
+    (place, made, folder, outside)
+}
+
+#[cfg(unix)]
+#[test]
+fn accepting_replaces_a_link_in_place_of_qa_md_instead_of_following_it() {
+    let (place, made, folder, outside) = copy_with_a_suggestion();
+    let qa = folder.root().join(KEY_FILE);
+    std::fs::remove_file(&qa).unwrap();
+    std::os::unix::fs::symlink(&outside, &qa).unwrap();
+    copies::accept(&place.course, &place.id, &made.name, "s1").unwrap();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "precious");
+    // The link is gone and a plain file holds the new key.
+    assert!(!std::fs::symlink_metadata(&qa).unwrap().is_symlink());
+    assert!(std::fs::read_to_string(&qa).unwrap().contains("thus"));
+}
+
+#[cfg(unix)]
+#[test]
+fn deciding_replaces_a_link_in_place_of_decisions_json_instead_of_following_it() {
+    let (place, made, folder, outside) = copy_with_a_suggestion();
+    let decisions = folder.hidden("decisions.json");
+    let _ = std::fs::remove_file(&decisions);
+    std::os::unix::fs::symlink(&outside, &decisions).unwrap();
+    copies::dismiss(&place.course, &place.id, &made.name, "s1").unwrap();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "precious");
+    assert!(!std::fs::symlink_metadata(&decisions).unwrap().is_symlink());
+    assert_eq!(folder.suggestions()[0].decision, "dismissed");
+}
+
+/// Moves the copy's hidden folder somewhere else and leaves a link in its
+/// place, as an assistant could. The suggestions stay readable through the
+/// link, so a refusal can only come from the link check. Returns where the
+/// folder now really is.
+#[cfg(unix)]
+fn link_the_hidden_folder(place: &Place, folder: &Folder) -> PathBuf {
+    let elsewhere = place.dir.path().join("elsewhere");
+    let hidden = folder.root().join(HIDDEN);
+    std::fs::rename(&hidden, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &hidden).unwrap();
+    elsewhere
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_hidden_folder_is_refused_and_nothing_is_written_outside() {
+    let (place, made, folder, outside) = copy_with_a_suggestion();
+    let elsewhere = link_the_hidden_folder(&place, &folder);
+    let before: Vec<_> = std::fs::read_dir(&elsewhere)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    let refused = copies::dismiss(&place.course, &place.id, &made.name, "s1").unwrap_err();
+    assert!(refused.to_string().contains("is a link"), "{refused}");
+    let after: Vec<_> = std::fs::read_dir(&elsewhere)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(before, after);
+    assert!(!elsewhere.join("decisions.json").exists());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "precious");
+}
+
+#[cfg(unix)]
+#[test]
+fn accepting_with_a_link_in_place_of_the_hidden_folder_leaves_the_key_alone() {
+    let (place, made, folder, _outside) = copy_with_a_suggestion();
+    let key = assignments::source(&place.course, &place.id).unwrap();
+    let elsewhere = link_the_hidden_folder(&place, &folder);
+    let refused = copies::accept(&place.course, &place.id, &made.name, "s1").unwrap_err();
+    assert!(refused.to_string().contains("is a link"), "{refused}");
+    // Refused before anything changed: the course's key and the decisions.
+    assert_eq!(assignments::source(&place.course, &place.id).unwrap(), key);
+    assert!(!elsewhere.join("decisions.json").exists());
 }

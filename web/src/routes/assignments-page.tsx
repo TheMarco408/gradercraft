@@ -22,6 +22,8 @@ import { ErrorAlert } from '@/components/error-alert';
 import { PageHeading } from '@/components/page-heading';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { DeleteAssignmentDialog } from '@/components/assignment-actions';
+import { useCanCreateAssignment } from '@/hooks/use-can-create-assignment';
+import { useCanDeleteAssignment } from '@/hooks/use-can-delete-assignment';
 import {
   DuplicateAssignmentDialog,
   useCanDuplicate,
@@ -66,6 +68,7 @@ export function AssignmentsList({ loaded }: { loaded: AssignmentSummary[] }) {
     initialData: loaded,
   });
   const assignments = query.data;
+  const canCreate = useCanCreateAssignment();
   const router = useRouter();
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const matchRoute = useMatchRoute();
@@ -79,14 +82,16 @@ export function AssignmentsList({ loaded }: { loaded: AssignmentSummary[] }) {
     <>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeading className="mb-0 flex-1" title="Assignments" />
-        <Link
-          to="/assignments/new"
-          className={buttonVariants({
-            className: 'shrink-0 self-start sm:self-auto',
-          })}
-        >
-          Create assignment
-        </Link>
+        {canCreate && (
+          <Link
+            to="/assignments/new"
+            className={buttonVariants({
+              className: 'shrink-0 self-start sm:self-auto',
+            })}
+          >
+            Create assignment
+          </Link>
+        )}
       </div>
       {query.isError && (
         <ErrorAlert
@@ -117,7 +122,9 @@ export function AssignmentsList({ loaded }: { loaded: AssignmentSummary[] }) {
         <div className="min-h-80 space-y-4 border-t py-8">
           <h2 className="text-base font-semibold">No assignments yet</h2>
           <p>
-            Create an assignment from the PDF students write on to get started.
+            {canCreate
+              ? 'Create an assignment from the PDF students write on to get started.'
+              : 'An instructor sets up assignments. Once they have, you will see them here to grade.'}
           </p>
           <Button
             variant="outline"
@@ -351,7 +358,10 @@ function CardMenu({ assignment }: { assignment: AssignmentSummary }) {
   const [duplicateOpen, setDuplicateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const canDuplicate = useCanDuplicate();
+  const canDelete = useCanDeleteAssignment();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // A grader may do neither, so there is nothing to put in the menu.
+  if (!canDuplicate && !canDelete) return null;
   return (
     <>
       <DropdownMenu>
@@ -380,12 +390,14 @@ function CardMenu({ assignment }: { assignment: AssignmentSummary }) {
               Duplicate as new assignment…
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setConfirmOpen(true)}
-          >
-            Delete assignment…
-          </DropdownMenuItem>
+          {canDelete && (
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setConfirmOpen(true)}
+            >
+              Delete assignment…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DeleteAssignmentDialog

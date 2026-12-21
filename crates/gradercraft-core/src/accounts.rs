@@ -172,11 +172,11 @@ fn sha256_hex(text: &str) -> String {
     hex(&Sha256::digest(text.as_bytes()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
     }
@@ -445,12 +445,21 @@ pub fn cleared_session_cookie(secure: bool) -> String {
 
 /// The session cookie's value among `Cookie` header values.
 pub fn session_cookie_value<'a>(headers: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    cookie_value(SESSION_COOKIE, headers)
+}
+
+/// The value of the cookie called `wanted` among `Cookie` header values
+/// (`a=1; b=2`), or `None` when it is missing or empty.
+pub fn cookie_value<'a>(
+    wanted: &str,
+    headers: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
     headers
         .into_iter()
         .flat_map(|header| header.split(';'))
         .find_map(|pair| {
             let (name, value) = pair.trim().split_once('=')?;
-            (name == SESSION_COOKIE && !value.is_empty()).then_some(value)
+            (name == wanted && !value.is_empty()).then_some(value)
         })
 }
 
@@ -747,7 +756,7 @@ mod tests {
         let (_dir, registry) = registry();
         let school = settings(&["school.edu"]);
         let error = registry
-            .create_invite(&school, "bo@gmail.com", "owner", NOW)
+            .create_invite(&school, "bo@example.com", "owner", NOW)
             .unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -768,7 +777,7 @@ mod tests {
         // the invite cannot be used, and a password set before no longer signs in.
         let any = settings(&[]);
         let invite = registry
-            .create_invite(&any, "bo@gmail.com", "owner", NOW)
+            .create_invite(&any, "bo@example.com", "owner", NOW)
             .unwrap();
         assert!(matches!(
             registry.accept_invite(&school, &invite.token, PASSWORD, NOW),
@@ -779,13 +788,13 @@ mod tests {
             .unwrap();
         assert!(
             registry
-                .check_password(&any, "bo@gmail.com", PASSWORD)
+                .check_password(&any, "bo@example.com", PASSWORD)
                 .unwrap()
                 .is_some()
         );
         assert!(
             registry
-                .check_password(&school, "bo@gmail.com", PASSWORD)
+                .check_password(&school, "bo@example.com", PASSWORD)
                 .unwrap()
                 .is_none()
         );

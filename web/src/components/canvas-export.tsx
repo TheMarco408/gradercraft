@@ -19,6 +19,8 @@ import {
   type GradebookResult,
 } from '@/api/canvas';
 import { errorMessage } from '@/lib/error-message';
+import type { Column } from '@/lib/grade-columns';
+import { HandBackCheck } from './hand-back-check';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Input } from './ui/input';
@@ -361,6 +363,9 @@ function SendTab({
   const host = status.data.base_url.replace(/^https?:\/\//, '');
   const ready = grades.data?.ready ?? 0;
   const heldBack = grades.data?.held_back ?? 0;
+  // Papers kept back because the AI or an assistant gave a score that no
+  // person confirmed; the server never sends them.
+  const aiUnconfirmed = grades.data?.ai_unconfirmed ?? 0;
   const alreadySent = grades.data?.already_sent ?? 0;
   const changedSince = grades.data?.changed_since_sent ?? 0;
   const toSend = resend ? ready : ready - alreadySent;
@@ -545,6 +550,15 @@ function SendTab({
               .
             </p>
           )}
+          {aiUnconfirmed > 0 && (
+            <p className="text-muted-foreground">
+              {aiUnconfirmed === 1
+                ? '1 paper has AI scores'
+                : `${aiUnconfirmed} papers have AI scores`}{' '}
+              nobody confirmed; they are not sent. Confirm them on the Grade
+              page first.
+            </p>
+          )}
           {alreadySent > 0 && !resend && (
             <p className="text-muted-foreground">
               {plural(alreadySent, 'student')} already in Canvas will be
@@ -585,9 +599,12 @@ function SendTab({
 export function CanvasExport({
   assignmentId,
   title,
+  columnsOf,
 }: {
   assignmentId: string;
   title: string;
+  /** The questions of a paper, for the numbers printed on it. */
+  columnsOf?: (submissionId: number | null) => Column[];
 }) {
   const [open, setOpen] = useState(false);
   const [partial, setPartial] = useState(false);
@@ -608,6 +625,10 @@ export function CanvasExport({
           </SheetHeader>
           {open && (
             <div className="grid gap-4 px-4 pb-6">
+              <HandBackCheck
+                assignmentId={assignmentId}
+                columnsOf={columnsOf}
+              />
               <GradesSummary assignmentId={assignmentId} partial={partial} />
               <Label className="flex items-center gap-2 text-sm leading-normal font-normal">
                 <Checkbox

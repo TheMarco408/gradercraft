@@ -4,9 +4,12 @@
 //! - `POST /auth/login {email, password, next?}`: password sign-in.
 //! - `POST /auth/invite {token, password}`: set a password with an invite
 //!   link, and sign in.
-//! - `POST /auth/logout`: sign out (ends every session of the account).
+//! - `POST /auth/logout`: sign out (ends every session of the account; for
+//!   the owner, every owner cookie of this run).
 //! - `POST /api/invites {email}`: an admin makes an invite link.
 //! - `GET /auth/login` and `GET /auth/invite`: the web app's pages for them.
+//! - `GET /auth/owner?code=...`: the one-time link that gives the owner's
+//!   browser the owner cookie (see `gradercraft_core::owner`).
 //!
 //! The rules are `gradercraft_core::accounts`; this module only speaks HTTP.
 //! Every POST here passes the guard's check against requests started by
@@ -21,15 +24,17 @@ use crate::{AppState, web};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::State,
+    extract::{RawQuery, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use gradercraft_core::access::is_local;
 use gradercraft_core::accounts::{
     Account, AccountError, cleared_session_cookie, safe_next, seal_session, session_cookie,
     unix_now,
 };
+use gradercraft_core::owner::{cleared_owner_cookie, owner_cookie, owner_cookie_name};
 use gradercraft_core::settings::AuthUser;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +46,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/login", get(web::index).post(login))
         .route("/auth/invite", get(web::index).post(accept_invite))
         .route("/api/invites", post(create_invite))
+        .route("/auth/owner", get(owner_link))
 }
 
 /// The routes a course serves too, under `/courses/{id}/`.
@@ -111,22 +117,78 @@ async fn me(
     })
 }
 
-/// Sign out: every session of the account ends, and the cookie goes.
+/// `GET /auth/owner?code=...`: the one-time link. A good code, from this
+/// computer, sets the owner cookie; a used, expired or wrong one sets
+/// nothing. Either way the browser goes on to `/`, so the code leaves the
+/// address bar and is not kept in the history as the page's address, and the
+/// page there says how to get in when the cookie is missing. The code is
+/// never logged nor put in the answer.
+async fn owner_link(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let code = query
+        .as_deref()
+        .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("code=")));
+    let key = &state.inner.settings.session_key;
+    // The code is checked last, so a request from elsewhere never uses it up.
+    let cookie = code
+        .filter(|_| is_local(&caller.facts))
+        .filter(|code| state.inner.owner_links.redeem(key, code))
+        .and_then(|_| state.owner_cookie_value());
+    let name = owner_cookie_name(caller.facts.host.as_deref());
+    let mut response = (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, "/".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            // The next page must not tell anyone where it was opened from.
+            (header::REFERRER_POLICY, "no-referrer".to_string()),
+        ],
+    )
+        .into_response();
+    if let Some(value) = cookie
+        && let Ok(value) = owner_cookie(&name, &value).parse()
+    {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// Sign out: every session of the account ends, and the cookie goes. For
+/// the owner, every owner cookie of this run ends (the run id is replaced),
+/// in this browser and any other, and this browser's is removed; a new link
+/// from the app or from where the server was started gets back in. A
+/// restart ends them too, as it ends every owner cookie.
 async fn logout(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
     let secure = state.inner.settings.secure_cookie;
-    if let Who::User(user) = caller.who {
-        let ended =
-            tokio::task::spawn_blocking(move || state.inner.registry.end_sessions(&user.email))
-                .await;
-        if !matches!(ended, Ok(Ok(()))) {
-            return detail(StatusCode::SERVICE_UNAVAILABLE, NOT_SAVED);
+    let owner_name = owner_cookie_name(caller.facts.host.as_deref());
+    match caller.who {
+        Who::User(user) => {
+            let ended =
+                tokio::task::spawn_blocking(move || state.inner.registry.end_sessions(&user.email))
+                    .await;
+            if !matches!(ended, Ok(Ok(()))) {
+                return detail(StatusCode::SERVICE_UNAVAILABLE, NOT_SAVED);
+            }
         }
+        Who::Owner => {
+            if !state.inner.owner_run.revoke() {
+                return detail(StatusCode::SERVICE_UNAVAILABLE, NOT_SAVED);
+            }
+        }
+        Who::Nobody => {}
     }
-    (
+    let mut response = (
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, cleared_session_cookie(secure))],
     )
-        .into_response()
+        .into_response();
+    if let Ok(value) = cleared_owner_cookie(&owner_name).parse() {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
 }
 
 /// The contract's `SignedIn`: who signed in, and where to go now.

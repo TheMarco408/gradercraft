@@ -290,6 +290,9 @@ export default function ReviewPage() {
                 <CanvasExport
                   assignmentId={assignment.id}
                   title={assignment.title || 'Assignment'}
+                  columnsOf={(id) =>
+                    rows.find((row) => row.submission.id === id)?.own ?? []
+                  }
                 />
                 <FeedbackDownload
                   assignmentId={assignment.id}
@@ -298,6 +301,9 @@ export default function ReviewPage() {
                     versions.length > 1 && !combined
                       ? `Download version ${view} feedback PDFs`
                       : 'Download feedback PDFs'
+                  }
+                  columnsOf={(id) =>
+                    rows.find((row) => row.submission.id === id)?.own ?? []
                   }
                   rows={versionRows.map((row) => ({
                     submissionId: row.submission.id,

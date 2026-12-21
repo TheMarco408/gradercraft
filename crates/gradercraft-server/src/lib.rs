@@ -42,6 +42,7 @@ use gradercraft_core::ai_setup::{AiSetup, SystemWeb, Web};
 use gradercraft_core::canvas::client::{CanvasWeb, SystemCanvasWeb};
 use gradercraft_core::canvas::setup::CanvasSetup;
 use gradercraft_core::key_store::KeyStore;
+use gradercraft_core::owner::{self, LinkCodes, OwnerRun};
 use gradercraft_core::registry::{Registry, RegistryError};
 use gradercraft_core::settings::ServerSettings;
 use std::sync::Arc;
@@ -91,6 +92,15 @@ pub struct Inner {
     pub canvas: CanvasSetup,
     /// Course copies being saved, and uploaded ones waiting to be opened.
     pub copies: course_copy_routes::CourseCopies,
+    /// The one-time codes already used to get the owner cookie, so each
+    /// works once (see `gradercraft_core::owner`).
+    pub owner_links: LinkCodes,
+    /// This run's owner cookies: their random run id, kept in memory only,
+    /// so a cookie ends when the server stops (see `gradercraft_core::owner`).
+    pub owner_run: OwnerRun,
+    /// Whether an AI assistant is fenced on this system; when it is not,
+    /// the teacher must confirm before a folder is made for one.
+    pub assistant_fenced: bool,
 }
 
 /// What the server uses outside its own folder: tests give stand-ins, so
@@ -99,6 +109,9 @@ pub struct Outside {
     pub keys: Arc<dyn KeyStore>,
     pub web: Box<dyn Web>,
     pub canvas: Box<dyn CanvasWeb>,
+    /// Whether an AI assistant is fenced on this system (see
+    /// `gradercraft_core::assistant::assistant_is_fenced`); tests choose.
+    pub assistant_fenced: bool,
 }
 
 impl Outside {
@@ -108,6 +121,7 @@ impl Outside {
             keys: gradercraft_core::key_store::system().into(),
             web: Box::new(SystemWeb::default()),
             canvas: Box::new(SystemCanvasWeb::default()),
+            assistant_fenced: gradercraft_core::assistant::assistant_is_fenced(),
         }
     }
 }
@@ -145,8 +159,33 @@ impl AppState {
                 keys: outside.keys,
                 copies: course_copy_routes::CourseCopies::new(&home)
                     .map_err(|e| RegistryError::Folder(home, e))?,
+                // Codes made before this moment are refused: they may have
+                // been used on an earlier run.
+                owner_links: LinkCodes::new(owner::unix_now_ms()),
+                // A new random run id: owner cookies of earlier runs fail.
+                owner_run: OwnerRun::new(),
+                assistant_fenced: outside.assistant_fenced,
             }),
         })
+    }
+
+    /// A new one-time link that gives the browser opening it the owner
+    /// cookie, for this server at `origin` (`http://127.0.0.1:8100`). It works
+    /// once, for one minute, by this server's own clock. `None` when the
+    /// server has no usable key.
+    pub fn owner_link(&self, origin: &str) -> Option<String> {
+        let key = &self.inner.settings.session_key;
+        owner::new_link_code(key, self.inner.owner_links.now_ms())
+            .map(|code| owner::link(origin, &code))
+    }
+
+    /// A new owner cookie value for this run, as the one-time link gives
+    /// it. `None` when the server has no usable key.
+    pub fn owner_cookie_value(&self) -> Option<String> {
+        let key = &self.inner.settings.session_key;
+        self.inner
+            .owner_run
+            .seal(key, gradercraft_core::accounts::unix_now())
     }
 }
 
@@ -155,11 +194,15 @@ impl AppState {
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/auth/me"),
     ("POST", "/auth/logout"),
+    // The one-time link that gives the owner's browser the owner cookie.
+    ("GET", "/auth/owner"),
     // Local accounts.
     ("POST", "/auth/login"),
     ("POST", "/auth/invite"),
     ("POST", "/api/invites"),
     ("GET", "/api/server"),
+    // The proof that this server holds its home's key, for the desktop app.
+    ("GET", "/api/server/proof"),
     ("POST", "/api/server/quit"),
     // Folders on this computer.
     ("POST", "/api/folder-intake/browse"),
@@ -279,6 +322,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ),
     // What to look at before handing back.
     ("GET", "/api/assignments/{assignment_id}/needs-look"),
+    // Whether the assignment can be handed back.
+    ("GET", "/api/assignments/{assignment_id}/hand-back-check"),
     // Regrade requests, and changes waiting for an instructor.
     ("GET", "/api/assignments/{assignment_id}/regrade-requests"),
     (
@@ -515,8 +560,22 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/assignments/{assignment_id}/scan-setup"),
 ];
 
+/// Mark every response `X-Content-Type-Options: nosniff`, so the browser
+/// takes each file as the `Content-Type` the server gives (a PDF, a PNG,
+/// JSON) and never guesses another from its content. Without it, a scanned
+/// "PDF" or feedback file that is really an HTML page could be shown as a
+/// page on GraderCraft's own address.
+async fn no_sniffing(mut response: axum::response::Response) -> axum::response::Response {
+    response.headers_mut().insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 /// The whole app: API routes first, then the web app as the fallback, all
-/// behind the guard.
+/// behind the guard. Every response, the guard's refusals too, is marked
+/// `nosniff` ([`no_sniffing`]).
 pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(auth_routes::routes())
@@ -532,5 +591,6 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             guard::guard,
         ))
+        .layer(axum::middleware::map_response(no_sniffing))
         .with_state(state)
 }

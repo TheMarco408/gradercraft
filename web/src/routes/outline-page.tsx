@@ -6,11 +6,16 @@ import { OutlineEditor } from '@/components/outline-editor';
 import { OutlineVersions } from '@/components/outline-versions';
 import { PageHeading } from '@/components/page-heading';
 import { ScanSetupSummary } from '@/components/scan-setup-panel';
+import {
+  KEY_INSTRUCTORS_ONLY,
+  useCanChangeKey,
+} from '@/hooks/use-can-change-key';
 
 export default function OutlinePage() {
   const { assignment, outline } = outlineRoute.useLoaderData();
   const { version, areas } = outlineRoute.useSearch();
   const navigate = outlineRoute.useNavigate();
+  const canChange = useCanChangeKey();
   const [dirty, setDirty] = useState(false);
   const [changingVersions, setChangingVersions] = useState(false);
   const query = useQuery({
@@ -49,18 +54,26 @@ export default function OutlinePage() {
           query.data.template?.sha256 ?? '',
         ].join('|')}
       />
-      <OutlineEditor
-        key={`${assignment.id}:${version ?? ''}`}
-        assignmentId={assignment.id}
-        outline={query.data}
-        settled={!query.isFetching && !query.isError}
-        paused={changingVersions}
-        chooseAreas={areas === 'choose'}
-        onChooseHandled={() =>
-          void navigate({ search: { version }, replace: true })
-        }
-        onDirtyChange={setDirty}
-      />
+      {canChange ? (
+        <OutlineEditor
+          key={`${assignment.id}:${version ?? ''}`}
+          assignmentId={assignment.id}
+          outline={query.data}
+          settled={!query.isFetching && !query.isError}
+          paused={changingVersions}
+          chooseAreas={areas === 'choose'}
+          onChooseHandled={() =>
+            void navigate({ search: { version }, replace: true })
+          }
+          onDirtyChange={setDirty}
+        />
+      ) : (
+        // The outline is only an editor: graders see the page's summary above
+        // and are told who can change it, rather than failing on save.
+        <p role="status" className="text-muted-foreground">
+          {KEY_INSTRUCTORS_ONLY}
+        </p>
+      )}
     </>
   );
 }

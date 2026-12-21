@@ -2,8 +2,17 @@
 //!
 //! - A request started by another website is refused, so a page elsewhere
 //!   cannot use the person's local server, nor sign them in or out (CSRF).
-//! - The person at this computer is the owner and may use everything.
-//! - With sign-in off, nobody else gets in: "Remote access is disabled".
+//! - The person at this computer whose browser holds the owner cookie is the
+//!   owner and may use everything (see `gradercraft_core::owner`).
+//! - Someone at this computer without it is nobody: they may reach the
+//!   sign-in pages under `/auth/` (among them the one-time link that gives
+//!   the cookie), the web app's own files, `GET /api/server`, which the
+//!   desktop app uses to find a running server, and `GET /api/server/proof`,
+//!   with which that server proves it holds the key before the app sends it a
+//!   code. Any other page sends them to
+//!   the sign-in page, which tells them how to get in; the API answers 401.
+//! - With sign-in off, nobody from elsewhere gets in: "Remote access is
+//!   disabled".
 //! - With sign-in on, someone with a valid session gets in (each route and
 //!   each course then decides what they may see); anyone else may reach the
 //!   sign-in pages under `/auth/` and the web app's own files, gets 401 from
@@ -18,11 +27,16 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use gradercraft_core::access::is_untrusted_browser_request;
+use gradercraft_core::access::{is_local, is_untrusted_browser_request};
 use std::net::SocketAddr;
 
 /// What the API says to someone who is not signed in.
 pub const SIGN_IN_FIRST: &str = "Sign in to use this server.";
+
+/// What the API says to someone at this computer without the owner cookie.
+/// The sign-in page says the same.
+pub const OPEN_FROM_THE_APP: &str =
+    "Open GraderCraft from its app, or use the link shown where you started it.";
 
 pub async fn guard(
     State(state): State<AppState>,
@@ -41,17 +55,28 @@ pub async fn guard(
     let caller = session::identify(&state, facts, request.headers()).await;
     let secure = state.inner.settings.secure_cookie;
     let path = request.uri().path().to_string();
+    let local = is_local(&caller.facts);
+    let get = request.method() == Method::GET;
     let admitted = caller.who != Who::Nobody
         || path.starts_with("/auth/")
-        || (state.inner.settings.auth_enabled
-            && request.method() == Method::GET
-            && web::is_public_file(&path));
+        || (local && get && matches!(path.as_str(), "/api/server" | "/api/server/proof"))
+        // The sign-in page needs the app's scripts and styles.
+        || ((state.inner.settings.auth_enabled || local) && get && web::is_public_file(&path));
     if admitted {
         request.extensions_mut().insert(caller.clone());
         let response = next.run(request).await;
         return session::clear_stale(response, &caller, secure);
     }
-    let response = if !state.inner.settings.auth_enabled {
+    let response = if local && is_api(&path) {
+        detail(StatusCode::UNAUTHORIZED, OPEN_FROM_THE_APP)
+    } else if local {
+        let wanted = request
+            .uri()
+            .path_and_query()
+            .map_or("/", |p| p.as_str())
+            .to_string();
+        sign_in_redirect(&wanted)
+    } else if !state.inner.settings.auth_enabled {
         detail(
             StatusCode::FORBIDDEN,
             "Remote access is disabled for this workspace.",

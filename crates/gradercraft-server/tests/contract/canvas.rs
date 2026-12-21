@@ -81,6 +81,7 @@ async fn grades_fill_a_gradebook_export() {
     );
     assert_eq!(shown["grades"][0]["total"], 1.5);
     assert_eq!(shown["grades"][1]["status"], "ungraded");
+    assert_eq!(shown["ai_unconfirmed"], 0);
     let (_, all) = call(
         &scratch,
         "GET",
@@ -140,6 +141,36 @@ async fn grades_fill_a_gradebook_export() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_ai_score_nobody_confirmed_is_counted_and_held_back() {
+    let scratch = Scratch::new(None);
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    let paper = SubmissionDocument {
+        student_name: "Student 1001".into(),
+        student_id: "1001".into(),
+        questions: vec![SubmissionQuestion {
+            question_id: "q1".into(),
+            points_awarded: Some(2.0),
+            analysis: "[AI · 99% · some-model] Full marks.".into(),
+            ..SubmissionQuestion::default()
+        }],
+        ..SubmissionDocument::default()
+    };
+    let course = Course::open(&folder).unwrap();
+    let id = one.rsplit('/').next().unwrap();
+    publish(&course, id, paper, &Default::default(), "s-1001").unwrap();
+
+    let uri = format!("{one}/canvas/grades?partial=true");
+    let (status, shown) = call(&scratch, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(keys(&shown), schema_keys("CanvasGradesPreview"));
+    assert_eq!(
+        (&shown["ready"], &shown["ai_unconfirmed"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(shown["grades"][0]["status"], "ai-unconfirmed");
 }
 
 #[tokio::test]

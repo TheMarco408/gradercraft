@@ -9,6 +9,7 @@
 mod agent;
 mod change_requests;
 mod grading;
+mod hand_back;
 mod key_change;
 mod model;
 mod needs_look;
@@ -24,6 +25,10 @@ pub use change_requests::{ChangeRequest, change_requests, decide_change};
 pub(crate) use grading::points_for;
 pub use grading::{
     GradeEdit, GradeSaveResult, Reading, ScoreMode, save_grade, save_reading, score_marked_choices,
+};
+pub use hand_back::{
+    HandBackCheck, HandBackExample, HandBackProblem, HandBackReason, ProblemKind,
+    ready_to_hand_back,
 };
 pub(crate) use key_change::{UnusableGrade, carry_to_key};
 pub use model::{

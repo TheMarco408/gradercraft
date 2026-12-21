@@ -27,6 +27,8 @@ pub fn request_facts(
             || headers.contains_key("x-forwarded-proto"),
         // Filled in by the guard from the session (`session::identify`).
         signed_in: false,
+        // Filled in by the guard from the owner cookie (`session::identify`).
+        owner_cookie: false,
         // GraderCraft does not share courses with other accounts on this
         // computer; the field is part of the contract.
         shared_account: false,

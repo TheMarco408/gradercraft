@@ -29,10 +29,13 @@ const CARRIED_SETTINGS: [&str; 6] = [
     "target_total",
 ];
 
-/// `assets/<sha-256>.<ext>` as the course database names its files.
-pub(crate) static ASSET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"assets/[0-9a-f]{64}(?:\.[A-Za-z0-9_-]{1,16})?").expect("asset regex")
-});
+/// `assets/<sha-256>.<ext>` as the course database names its files. Only the
+/// kinds of file GraderCraft keeps as assets (PDFs and PNG or JPEG pictures)
+/// match, so a name such as `assets/<hash>.html` that a course copy from
+/// elsewhere could carry is never copied on. The `\b` stops a match inside
+/// a longer word, such as the `.png` of `.pngx`.
+pub(crate) static ASSET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"assets/[0-9a-f]{64}\.(?:pdf|png|jpe?g)\b").expect("asset regex"));
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NextTerm {
@@ -174,7 +177,10 @@ pub(crate) fn files_named(
 }
 
 /// Copy each of `names` (relative to `source`) into `destination`; return
-/// those not found. Names come from [`asset_names`], so they stay inside.
+/// those not found. Names come from [`asset_names`], so they stay inside;
+/// a name not of an asset's shape (see [`crate::course_service::asset_type`])
+/// is skipped all the same, and so is a link, which could point at any file
+/// on the computer.
 pub fn copy_named_files(
     source: &Path,
     destination: &Path,
@@ -182,8 +188,16 @@ pub fn copy_named_files(
 ) -> std::io::Result<Vec<String>> {
     let mut missing = Vec::new();
     for relative in names {
+        let shaped = relative
+            .strip_prefix("assets/")
+            .and_then(crate::course_service::asset_type)
+            .is_some();
+        if !shaped {
+            continue;
+        }
         let origin = source.join(relative);
-        if !origin.is_file() {
+        // `symlink_metadata` looks at the name itself, not where a link leads.
+        if !std::fs::symlink_metadata(&origin).is_ok_and(|meta| meta.is_file()) {
             missing.push(relative.clone());
             continue;
         }
@@ -267,6 +281,53 @@ mod tests {
             ["Quiz 1", "Quiz 2"]
         );
     }
+    #[test]
+    fn only_hash_named_pictures_and_pdfs_are_carried_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Course::create(&dir.path().join("old"), Some("t")).unwrap();
+        let hash = "c".repeat(64);
+        let page = format!("assets/{hash}.html");
+        let drawing = format!("assets/{hash}.svg");
+        let picture = format!("assets/{hash}.jpeg");
+        old.write(|db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('names', ?1)",
+                [format!("{page} {drawing} {picture} assets/{hash}.pngx")],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            asset_names(&old).unwrap(),
+            BTreeSet::from([picture.clone()])
+        );
+
+        // Even when handed such names, only real asset files are copied.
+        let source = old.root().join(".gradercraft");
+        std::fs::create_dir_all(source.join("assets")).unwrap();
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(&secret, b"private").unwrap();
+        let linked = format!("assets/{hash}.png");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, source.join(&linked)).unwrap();
+        for name in [&page, &drawing, &picture] {
+            std::fs::write(source.join(name), b"x").unwrap();
+        }
+        let target = dir.path().join("new");
+        let names = BTreeSet::from([
+            page.clone(),
+            drawing.clone(),
+            picture.clone(),
+            linked.clone(),
+        ]);
+        let missing = copy_named_files(&source, &target, &names).unwrap();
+        assert!(target.join(&picture).is_file());
+        assert!(!target.join(&page).exists());
+        assert!(!target.join(&drawing).exists());
+        assert!(!target.join(&linked).exists());
+        assert_eq!(missing, vec![linked]);
+    }
+
     #[test]
     fn a_failure_part_way_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();

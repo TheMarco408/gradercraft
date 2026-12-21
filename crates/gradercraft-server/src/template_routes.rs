@@ -8,7 +8,9 @@
 //! in `draft_routes`; they share the helpers here.
 
 use crate::assignment_routes::failed;
-use crate::course_routes::{CourseCaller, OpenCourse, course_error};
+use crate::course_routes::{
+    CREATE_FORBIDDEN, CourseCaller, KEY_FORBIDDEN, OpenCourse, course_error,
+};
 use crate::folder_routes::folder_file_request;
 use crate::server_routes::detail;
 use crate::session::Caller;
@@ -195,10 +197,14 @@ async fn get_template(
 /// the PDF in the body, keeping the boxes that still fit.
 async fn put_template(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let mut problems = Vec::new();
     let filename = text_query(&query, "filename", true, (1, 255), &mut problems);
     let (Some(filename), true) = (filename, problems.is_empty()) else {
@@ -265,9 +271,13 @@ fn read_labels(
 /// out, the assignment keeps the style it was last generated with.
 async fn generate(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
+        return refusal;
+    }
     let (version, style) = (query.get("version").cloned(), query.get("style").cloned());
     let course = opened.clone();
     let made = work(move || {
@@ -289,12 +299,16 @@ async fn generate(
 }
 
 /// `POST .../assignments/from-template?title=&filename=`: a new assignment
-/// with no questions yet, drawn on the PDF in the body.
+/// with no questions yet, drawn on the PDF in the body. Only an instructor may.
 async fn from_template(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(who): Extension<CourseCaller>,
     Query(query): Query<HashMap<String, String>>,
     body: Body,
 ) -> Response {
+    if let Err(refusal) = who.require_instructor(CREATE_FORBIDDEN) {
+        return refusal;
+    }
     let mut problems = Vec::new();
     let title = text_query(&query, "title", true, (1, 200), &mut problems);
     let filename = text_query(&query, "filename", true, (1, 255), &mut problems);
@@ -327,12 +341,17 @@ async fn from_template(
 
 /// `POST .../assignments/from-folder-key`: a new assignment from the answer key
 /// `name` in the folder `path`, with the pictures it names. It reads this
-/// computer's disk, so only the person at the computer may ask.
+/// computer's disk, so only the person at the computer may ask, and only as
+/// an instructor.
 async fn from_folder_key(
     Extension(caller): Extension<Caller>,
+    Extension(who): Extension<CourseCaller>,
     Extension(opened): Extension<Arc<OpenCourse>>,
     body: Bytes,
 ) -> Response {
+    if let Err(refusal) = who.require_instructor(CREATE_FORBIDDEN) {
+        return refusal;
+    }
     let (path, name) = match folder_file_request(&caller, &body) {
         Ok(found) => found,
         Err(refusal) => return refusal,

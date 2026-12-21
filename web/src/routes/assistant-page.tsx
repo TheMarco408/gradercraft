@@ -21,6 +21,7 @@ import { ErrorAlert } from '@/components/error-alert';
 import { GradingDoneCopies } from '@/components/grading-done-copies';
 import { PageHeading } from '@/components/page-heading';
 import { SteadyLabel } from '@/components/steady-label';
+import { useUnfencedConfirm } from '@/components/unfenced-confirm';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -431,9 +432,10 @@ function AnswerKeySection({
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ['assignments', assignmentId] });
   const make = useMutation({
-    mutationFn: () => makeKeyFolder(assignmentId),
+    mutationFn: (confirmed: boolean) => makeKeyFolder(assignmentId, confirmed),
     onSuccess: refresh,
   });
+  const fence = useUnfencedConfirm(overview.assistant_fenced);
   const store = useMutation({
     mutationFn: () =>
       storeKeyFolder(assignmentId, folder.name, keyFile, replace),
@@ -495,7 +497,7 @@ function AnswerKeySection({
         <Button
           className="mt-4"
           disabled={make.isPending}
-          onClick={() => make.mutate()}
+          onClick={() => fence.ask((confirmed) => make.mutate(confirmed))}
         >
           <Busy
             busy={make.isPending}
@@ -511,6 +513,7 @@ function AnswerKeySection({
           error={make.error}
         />
       )}
+      {fence.dialog}
     </section>
   );
 }
@@ -527,11 +530,21 @@ export default function AssistantPage() {
   // What a merge or a delete said; a merged copy may be gone by now.
   const [notes, setNotes] = useState<string[]>([]);
   const [confirmingAll, setConfirmingAll] = useState(false);
+  // On a system where the assistant is not fenced, the teacher is warned
+  // and must confirm before a copy is made.
+  const fence = useUnfencedConfirm(overview.assistant_fenced);
+  const prepare = (purpose: 'grading' | 'rubrics') =>
+    fence.ask((confirmed) => make.mutate({ purpose, confirmed }));
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ['assignments', assignment.id] });
   const make = useMutation({
-    mutationFn: (purpose: 'grading' | 'rubrics') =>
-      makeCopy(assignment.id, purpose),
+    mutationFn: ({
+      purpose,
+      confirmed,
+    }: {
+      purpose: 'grading' | 'rubrics';
+      confirmed: boolean;
+    }) => makeCopy(assignment.id, purpose, confirmed),
     onSuccess: () => {
       setNotes([]);
       return queryClient.invalidateQueries({
@@ -570,10 +583,10 @@ export default function AssistantPage() {
           {overview.can_grade && (
             <Button
               disabled={make.isPending}
-              onClick={() => make.mutate('grading')}
+              onClick={() => prepare('grading')}
             >
               <Busy
-                busy={make.isPending && make.variables === 'grading'}
+                busy={make.isPending && make.variables?.purpose === 'grading'}
                 idle="Prepare for your assistant"
                 working="Checking every answer image…"
               />
@@ -583,10 +596,10 @@ export default function AssistantPage() {
             <Button
               variant="outline"
               disabled={make.isPending}
-              onClick={() => make.mutate('rubrics')}
+              onClick={() => prepare('rubrics')}
             >
               <Busy
-                busy={make.isPending && make.variables === 'rubrics'}
+                busy={make.isPending && make.variables?.purpose === 'rubrics'}
                 idle="Also prepare a copy for drafting rubrics"
                 working="Checking every answer image…"
               />
@@ -662,6 +675,7 @@ export default function AssistantPage() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        {fence.dialog}
         <AnswerKeySection
           assignmentId={assignment.id}
           overview={overview}

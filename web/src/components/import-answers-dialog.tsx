@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { assistantQuery } from '@/api/assistant';
 import { ApiError } from '@/api/client';
 import {
   applyAnswerImport,
@@ -33,6 +34,7 @@ import {
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { Textarea } from './ui/textarea';
+import { useUnfencedConfirm } from './unfenced-confirm';
 
 const STATUS_LABEL: Record<ReviewRow['status'], string> = {
   new: 'New',
@@ -232,11 +234,16 @@ function HandwrittenChoices({
   onReview: (review: AnswerImportReview, note: string) => void;
   run: (action: () => Promise<void>) => void;
 }) {
+  // Whether the assistant is fenced on this system: where it is not, the
+  // teacher confirms a warning before the folder is made.
+  const { data: overview } = useQuery(assistantQuery(assignmentId));
+  const fence = useUnfencedConfirm(overview?.assistant_fenced);
   return (
     <div
       className="grid gap-3 border p-3 text-sm"
       aria-label="Handwritten answers"
     >
+      {fence.dialog}
       <p>
         <span className="font-medium">{file.name}</span> is read by your AI
         assistant, since handwriting needs it. What it writes is shown for you
@@ -283,8 +290,16 @@ function HandwrittenChoices({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  run(async () =>
-                    onFolder(await makeHandwrittenKeyFolder(assignmentId, file))
+                  fence.ask((confirmed) =>
+                    run(async () =>
+                      onFolder(
+                        await makeHandwrittenKeyFolder(
+                          assignmentId,
+                          file,
+                          confirmed
+                        )
+                      )
+                    )
                   )
                 }
               >

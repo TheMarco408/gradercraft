@@ -1,13 +1,16 @@
-//! Who a request comes from: the person at this computer, a
-//! signed-in account, or nobody yet. The guard works it out once per request
-//! and hands it to the routes as a [`Caller`] extension.
+//! Who a request comes from: the owner (the person at this computer, with
+//! the owner cookie), a signed-in account, or nobody yet. The guard works it
+//! out once per request and hands it to the routes as a [`Caller`] extension.
 
 use crate::AppState;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
-use gradercraft_core::access::{RequestFacts, is_local};
-use gradercraft_core::accounts::{self, open_session, session_cookie_value, unix_now};
+use gradercraft_core::access::{RequestFacts, is_owner};
+use gradercraft_core::accounts::{
+    self, cookie_value, open_session, session_cookie_value, unix_now,
+};
 use gradercraft_core::course_service;
+use gradercraft_core::owner::owner_cookie_name;
 use gradercraft_core::registry::RegisteredCourse;
 use std::net::IpAddr;
 
@@ -23,7 +26,8 @@ pub struct SignedIn {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
-    /// The person at the server's own computer, not signed in: the owner.
+    /// The person at the server's own computer, not signed in, whose
+    /// browser holds the owner cookie: the owner.
     Owner,
     User(SignedIn),
     /// Nobody known: only sign-in pages and the web app's files.
@@ -70,9 +74,10 @@ pub async fn identify(state: &AppState, mut facts: RequestFacts, headers: &Heade
         stale_cookie = user.is_none();
     }
     facts.signed_in = user.is_some();
+    facts.owner_cookie = has_owner_cookie(state, facts.host.as_deref(), headers);
     let who = match user {
         Some(user) => Who::User(user),
-        None if is_local(&facts) => Who::Owner,
+        None if is_owner(&facts) => Who::Owner,
         None => Who::Nobody,
     };
     Caller {
@@ -80,6 +85,24 @@ pub async fn identify(state: &AppState, mut facts: RequestFacts, headers: &Heade
         who,
         stale_cookie,
     }
+}
+
+/// Whether the request carries an owner cookie for this run, signed with
+/// this server's key, that has not expired. The cookie's name holds the port
+/// of `host`, the address the browser reached (see
+/// `gradercraft_core::owner::owner_cookie_name`). Whether the request also
+/// comes from this computer is checked apart (`access::is_owner`).
+fn has_owner_cookie(state: &AppState, host: Option<&str>, headers: &HeaderMap) -> bool {
+    let cookies = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    cookie_value(&owner_cookie_name(host), cookies).is_some_and(|value| {
+        state
+            .inner
+            .owner_run
+            .is_valid(&state.inner.settings.session_key, value, unix_now())
+    })
 }
 
 /// The account a session cookie stands for, if the cookie is genuine and

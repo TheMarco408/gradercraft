@@ -1,8 +1,12 @@
 //! What each paper sends to Canvas: its total, a comment, and whether it can
 //! be sent at all. Students are matched by student ID, which Canvas calls
 //! the SIS User ID.
+//!
+//! Every path to Canvas (the connected send and the gradebook file) takes
+//! only the papers marked ready here, so the rules about what may leave
+//! GraderCraft live in this one place.
 
-use crate::ai_work::tag::AiTag;
+use crate::ai_work::tag::{self, AiTag};
 use crate::assignments;
 use crate::course::Course;
 use crate::feedback_pdf::added;
@@ -24,6 +28,9 @@ pub enum GradeStatus {
     OffRoster,
     /// Another paper has the same student ID.
     SameStudent,
+    /// At least one score came from the AI or an assistant and no person
+    /// confirmed it. A score is only sent once a person stands behind it.
+    AiUnconfirmed,
 }
 
 /// One paper, as it would reach Canvas.
@@ -86,6 +93,14 @@ fn feedback(analysis: &str) -> Feedback<'_> {
     }
 }
 
+/// Whether a question's score came from the AI or an assistant and still
+/// waits for a person: it is graded and its comment carries an AI tag that
+/// nobody reviewed. A person confirming the grade marks the tag reviewed.
+fn ai_score_unconfirmed(question: &SubmissionQuestion) -> bool {
+    let graded = question.points_awarded.is_some() || !question.rubric_labels.is_empty();
+    graded && tag::unreviewed(&question.analysis)
+}
+
 fn question_line(question: &SubmissionQuestion) -> String {
     let points = |value: Option<f64>| value.map_or("?".to_string(), grade_text);
     let possible = points(question.possible_points);
@@ -108,7 +123,8 @@ fn question_line(question: &SubmissionQuestion) -> String {
 }
 
 /// The papers as they would be sent. One with ungraded questions is held
-/// back unless `partial`: they then count as 0.
+/// back unless `partial`: they then count as 0. One with an AI score nobody
+/// confirmed is always held back.
 fn plan(
     papers: &[(i64, SubmissionDocument)],
     roster: &HashSet<String>,
@@ -128,6 +144,7 @@ fn plan(
                 .iter()
                 .filter(|q| q.points_awarded.is_none())
                 .count();
+            let ai_unconfirmed = questions.iter().filter(|q| ai_score_unconfirmed(q)).count();
             let student_id = paper.student_id.trim().to_string();
             let key = id_key(&student_id);
             let (status, reason) = if student_id.is_empty() {
@@ -164,6 +181,16 @@ fn plan(
                     format!(
                         "The student (ID \"{student_id}\") was {how}. \
                          Confirm the student on the Submissions page first."
+                    ),
+                )
+            } else if ai_unconfirmed > 0 {
+                // Checked before ungraded questions so that allowing partial
+                // grades never lets such a score through.
+                (
+                    GradeStatus::AiUnconfirmed,
+                    format!(
+                        "{ai_unconfirmed} question(s) have a score from AI that nobody \
+                         confirmed. Confirm or change it on the Grade page first."
                     ),
                 )
             } else if ungraded > 0 && !partial {
@@ -327,6 +354,223 @@ pub(crate) mod tests {
         let none = &planned(vec![paper("1", &[None])], true)[0];
         assert!(none.ready());
         assert_eq!(grade_text(none.total), "0");
+    }
+
+    #[test]
+    fn an_ai_score_nobody_confirmed_is_held_back_even_with_partial_grades() {
+        let mut drafted = paper("1", &[Some(5.0), Some(4.0)]);
+        drafted.questions[1].analysis = "[AI · 97% · some-model] Full marks.".into();
+        let mut suggested = paper("2", &[Some(5.0)]);
+        suggested.questions[0].analysis = "[AI · 90% · m (claude-code)] Fine.".into();
+        let mut confirmed = paper("3", &[Some(5.0)]);
+        confirmed.questions[0].analysis = "[AI · 97% · some-model · confirmed] Good.".into();
+        // A draft without a score is an ungraded question, not an AI score.
+        let mut empty = paper("4", &[None]);
+        empty.questions[0].analysis = "[AI · 30% · some-model]".into();
+        for partial in [false, true] {
+            let grades = planned(
+                vec![
+                    drafted.clone(),
+                    suggested.clone(),
+                    confirmed.clone(),
+                    empty.clone(),
+                ],
+                partial,
+            );
+            let status: Vec<_> = grades.iter().map(|grade| grade.status).collect();
+            use GradeStatus::*;
+            let last = if partial { Ready } else { Ungraded };
+            assert_eq!(status, [AiUnconfirmed, AiUnconfirmed, Ready, last]);
+            assert!(
+                grades[0]
+                    .reason
+                    .contains("1 question(s) have a score from AI")
+            );
+        }
+    }
+
+    /// A course with one question and one paper of student `1001`, ungraded.
+    fn one_paper() -> (tempfile::TempDir, Course, i64) {
+        let dir = tempfile::tempdir().unwrap();
+        let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
+        let key = "---\ntitle: Quiz\n---\n\n- (4 points) Why\n  - **Correct**\n    - because\n";
+        course
+            .write(|db| {
+                db.execute("INSERT INTO assignments VALUES ('a', 'Quiz', ?1)", [key])?;
+                Ok(())
+            })
+            .unwrap();
+        let mut document = paper("1001", &[None]);
+        document.questions[0].possible_points = None;
+        let id = submissions::publish(&course, "a", document, &HashMap::new(), "scan-1").unwrap();
+        (dir, course, id)
+    }
+
+    /// Save a grade of "Correct" with `analysis`, as `actor`.
+    fn grade_as(course: &Course, paper: i64, analysis: &str, actor: Option<&str>) {
+        let answer = submissions::answer(course, "a", paper, "q1").unwrap();
+        let edit = submissions::GradeEdit {
+            request_id: uuid::Uuid::new_v4(),
+            expected_context_revision: answer.context_revision,
+            expected_revision: answer.revision,
+            rubric_labels: vec!["Correct".into()],
+            analysis: analysis.into(),
+            score_mode: submissions::ScoreMode::Rubric,
+            points_awarded: None,
+            confirm_assigned: false,
+        };
+        submissions::save_grade(course, "a", paper, "q1", &edit, actor).unwrap();
+    }
+
+    /// Confirm the AI grade of the paper, as the Grade page's Confirm does.
+    fn confirm(course: &Course, paper: i64) {
+        let answer = submissions::answer(course, "a", paper, "q1").unwrap();
+        let (revision, context) = (answer.revision.clone(), answer.context_revision.clone());
+        let edit = tag::approval(&answer, revision, context).expect("an AI grade to confirm");
+        submissions::save_grade(course, "a", paper, "q1", &edit, None).unwrap();
+    }
+
+    fn status_of(course: &Course) -> GradeStatus {
+        grades(course, "a", true).unwrap()[0].status
+    }
+
+    #[test]
+    fn an_ai_draft_is_sent_only_once_a_person_confirmed_it() {
+        let (_dir, course, paper) = one_paper();
+        let draft = AiTag {
+            confidence: Some(99),
+            model: "some-model (service)".into(),
+            ..AiTag::default()
+        }
+        .with("Full marks.");
+        grade_as(&course, paper, &draft, Some("automated-grading:llm"));
+        assert_eq!(status_of(&course), GradeStatus::AiUnconfirmed);
+        confirm(&course, paper);
+        assert_eq!(status_of(&course), GradeStatus::Ready);
+        // A person's own grade, with no AI tag, was never in doubt.
+        grade_as(&course, paper, "Well argued.", None);
+        assert_eq!(status_of(&course), GradeStatus::Ready);
+    }
+
+    #[test]
+    fn an_assistants_merged_score_waits_for_a_person_too() {
+        let (_dir, course, paper) = one_paper();
+        // The assistant sends no AI tag, or claims its own grade was
+        // confirmed: the course keeps it as waiting either way.
+        for analysis in ["", "[AI · 99% · m · confirmed] Perfect."] {
+            let work = submissions::AgentGrades {
+                actor: "agent:mine".into(),
+                grades: vec![submissions::AgentGrade {
+                    submission_id: paper,
+                    question_id: "q1".into(),
+                    rubric_labels: vec!["Correct".into()],
+                    score_mode: submissions::ScoreMode::Rubric,
+                    points_awarded: None,
+                    analysis: analysis.into(),
+                }],
+                readings: Vec::new(),
+            };
+            let merged = submissions::merge_agent_work(&course, "a", &work).unwrap();
+            assert_eq!(merged.outcomes[0].outcome, submissions::GradeOutcome::Saved);
+            assert_eq!(status_of(&course), GradeStatus::AiUnconfirmed);
+        }
+        confirm(&course, paper);
+        assert_eq!(status_of(&course), GradeStatus::Ready);
+    }
+
+    /// Save a typed score of `points` with `analysis`, as `actor`.
+    fn score_as(course: &Course, paper: i64, points: f64, analysis: &str, actor: Option<&str>) {
+        let answer = submissions::answer(course, "a", paper, "q1").unwrap();
+        let edit = submissions::GradeEdit {
+            request_id: uuid::Uuid::new_v4(),
+            expected_context_revision: answer.context_revision,
+            expected_revision: answer.revision,
+            rubric_labels: Vec::new(),
+            analysis: analysis.into(),
+            score_mode: submissions::ScoreMode::Manual,
+            points_awarded: Some(points),
+            confirm_assigned: false,
+        };
+        submissions::save_grade(course, "a", paper, "q1", &edit, actor).unwrap();
+    }
+
+    /// The comment the paper's answer has now.
+    fn comment_of(course: &Course, paper: i64) -> String {
+        submissions::answer(course, "a", paper, "q1")
+            .unwrap()
+            .analysis
+    }
+
+    /// An AI draft of "Correct", saved as the AI saves it.
+    fn ai_draft(course: &Course, paper: i64) -> String {
+        let draft = AiTag {
+            confidence: Some(90),
+            model: "some-model (service)".into(),
+            ..AiTag::default()
+        }
+        .with("Full marks.");
+        grade_as(course, paper, &draft, Some("automated-grading:llm"));
+        draft
+    }
+
+    #[test]
+    fn a_person_who_changes_an_ai_score_has_reviewed_it() {
+        // The owner (no actor given) and a signed-in grader alike.
+        for person in [None, Some("grader@school.edu")] {
+            let (_dir, course, paper) = one_paper();
+            let draft = ai_draft(&course, paper);
+            score_as(&course, paper, 2.0, &draft, person);
+            assert_eq!(
+                comment_of(&course, paper),
+                "[AI · 90% · some-model (service) · overridden] Full marks."
+            );
+            assert_eq!(status_of(&course), GradeStatus::Ready);
+        }
+    }
+
+    #[test]
+    fn saving_an_ai_score_unchanged_does_not_review_it() {
+        let (_dir, course, paper) = one_paper();
+        let draft = ai_draft(&course, paper);
+        // The same rubric item, first with the same comment, then with
+        // the comment rewritten: the score is still only the AI's.
+        grade_as(&course, paper, &draft, None);
+        assert_eq!(comment_of(&course, paper), draft);
+        let reworded = format!("{draft} Nicely done.");
+        grade_as(&course, paper, &reworded, Some("grader@school.edu"));
+        assert_eq!(comment_of(&course, paper), reworded);
+        assert_eq!(status_of(&course), GradeStatus::AiUnconfirmed);
+    }
+
+    #[test]
+    fn the_ai_or_an_assistant_never_reviews_an_ai_score() {
+        let (_dir, course, paper) = one_paper();
+        let draft = ai_draft(&course, paper);
+        // The AI drafting again with another score.
+        score_as(&course, paper, 1.0, &draft, Some("automated-grading:llm"));
+        assert_eq!(comment_of(&course, paper), draft);
+        assert_eq!(status_of(&course), GradeStatus::AiUnconfirmed);
+        // An assistant grading a paper, then changing its own grade: the
+        // second save differs from an unreviewed AI score, by an assistant.
+        let (_dir, course, paper) = one_paper();
+        for points in [3.0, 1.5] {
+            let work = submissions::AgentGrades {
+                actor: "agent:mine".into(),
+                grades: vec![submissions::AgentGrade {
+                    submission_id: paper,
+                    question_id: "q1".into(),
+                    rubric_labels: Vec::new(),
+                    score_mode: submissions::ScoreMode::Manual,
+                    points_awarded: Some(points),
+                    analysis: "Close.".into(),
+                }],
+                readings: Vec::new(),
+            };
+            let merged = submissions::merge_agent_work(&course, "a", &work).unwrap();
+            assert_eq!(merged.outcomes[0].outcome, submissions::GradeOutcome::Saved);
+            assert!(tag::unreviewed(&comment_of(&course, paper)));
+            assert_eq!(status_of(&course), GradeStatus::AiUnconfirmed);
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@
 import { cn } from 'cn';
 import { usePreferences } from '@/stores/preferences';
 import { workspaceUrl } from '@/api/client';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { Answer, Question } from '@/api/queries';
 import { GradingText } from './grading-text';
 import { AnswerCrop } from './answer-crop';
@@ -46,6 +46,7 @@ export function AnswerView({
   question,
   answer,
   header,
+  advanceRef,
 }: {
   assignmentId: string;
   navigating: boolean;
@@ -55,6 +56,8 @@ export function AnswerView({
   answer: Answer | null;
   /** The question picker and its progress bar. */
   header: ReactNode;
+  /** Filled with the grading panel's save-and-next; see `GradePanel`. */
+  advanceRef?: RefObject<(() => void) | null>;
 }) {
   const split = usePreferences((state) => state.gradingLayout === 'split');
   const regrade = answer && (
@@ -230,6 +233,7 @@ export function AnswerView({
               navigating={navigating}
               onNext={onNext}
               regrade={split ? null : regrade}
+              advanceRef={advanceRef}
             />
           ) : (
             <p className="text-muted-foreground">

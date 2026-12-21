@@ -8,20 +8,20 @@ use crate::submissions::{
 };
 
 /// Two written questions, then one with choices; ids q1, q2 and q3.
-const KEY: &str = "---\ntitle: Quiz\n---\n\n\
+pub(in crate::submissions) const KEY: &str = "---\ntitle: Quiz\n---\n\n\
     - (4 points) Why\n  - **Correct**\n    - because\n\n\
     - (6 points) How\n  - **Correct**\n    - so\n\n\
     - (2 points) Pick one\n  - **Choices**\n    - A) Red\n    - B) Blue\n  - **Correct**\n    - B\n";
 
 /// A course with one assignment `a`, its outline (q1 on page 1, q2 on page 2,
 /// q3 on page 3) and two students.
-struct Class {
-    _dir: tempfile::TempDir,
-    course: Course,
+pub(in crate::submissions) struct Class {
+    pub(in crate::submissions) _dir: tempfile::TempDir,
+    pub(in crate::submissions) course: Course,
 }
 
 impl Class {
-    fn new(key: &str) -> Self {
+    pub(in crate::submissions) fn new(key: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
         let class = Self { _dir: dir, course };
@@ -41,7 +41,7 @@ impl Class {
         class
     }
 
-    fn run(&self, sql: &str, values: &[&str]) {
+    pub(in crate::submissions) fn run(&self, sql: &str, values: &[&str]) {
         self.course
             .write(|db| {
                 db.execute(sql, rusqlite::params_from_iter(values))?;
@@ -50,20 +50,20 @@ impl Class {
             .unwrap();
     }
 
-    fn student(&self, sid: &str, first: &str, last: &str) {
+    pub(in crate::submissions) fn student(&self, sid: &str, first: &str, last: &str) {
         self.run(
             "INSERT INTO students VALUES (?1, ?1, ?2, ?3, NULL, 0)",
             &[sid, first, last],
         );
     }
 
-    fn add(&self, paper: SubmissionDocument) -> i64 {
+    pub(in crate::submissions) fn add(&self, paper: SubmissionDocument) -> i64 {
         let source = format!("scan-{}", uuid::Uuid::new_v4());
         publish(&self.course, "a", paper, &HashMap::new(), &source).unwrap()
     }
 
     /// Both students' papers, complete and graded.
-    fn graded() -> (Self, i64, i64) {
+    pub(in crate::submissions) fn graded() -> (Self, i64, i64) {
         let class = Self::new(KEY);
         let ann = class.add(paper("Ann Li", "10001"));
         let bo = class.add(paper("Bo Diaz", "10002"));
@@ -85,7 +85,7 @@ impl Class {
 }
 
 /// A complete paper of one student, every answer graded with full points.
-fn paper(name: &str, id: &str) -> SubmissionDocument {
+pub(in crate::submissions) fn paper(name: &str, id: &str) -> SubmissionDocument {
     let question = |(question, page, points): (&str, i64, f64)| SubmissionQuestion {
         question_id: question.into(),
         points_awarded: Some(points),
@@ -116,7 +116,7 @@ fn with(change: impl FnOnce(&mut SubmissionDocument)) -> Vec<LookReason> {
 }
 
 /// Make the first answer read by AI as `text`, `percent` sure.
-fn read_as(paper: &mut SubmissionDocument, text: &str, percent: f64) {
+pub(in crate::submissions) fn read_as(paper: &mut SubmissionDocument, text: &str, percent: f64) {
     let question = &mut paper.questions[0];
     question.points_awarded = None;
     question.response_text = text.into();

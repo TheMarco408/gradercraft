@@ -25,7 +25,8 @@ fn place() -> Place {
         year: Some(2026),
     };
     let course = Course::open(&registry.create(&details, None).unwrap().path).unwrap();
-    let picture = format!("assets/{}.png", "a".repeat(64));
+    // Assets are named by their content's SHA-256, as the app names them.
+    let picture = format!("assets/{}.png", crate::template::sha256_hex(b"picture"));
     let gone = format!("assets/{}.png", "b".repeat(64));
     let state = course.root().join(OWN_FOLDER);
     let scan = "assignments/quiz/.gradercraft/scans/one";
@@ -103,7 +104,11 @@ fn a_locked_copy_opens_as_a_new_course_with_everything() {
     let state = opened.path.join(OWN_FOLDER);
     let read = |name: &str| std::fs::read_to_string(state.join(name)).ok();
     assert_eq!(
-        read(&format!("assets/{}.png", "a".repeat(64))).as_deref(),
+        read(&format!(
+            "assets/{}.png",
+            crate::template::sha256_hex(b"picture")
+        ))
+        .as_deref(),
         Some("picture")
     );
     assert_eq!(read("feedback/quiz/1/2.pdf").as_deref(), Some("feedback"));
@@ -246,6 +251,132 @@ fn a_changed_unsafe_or_newer_copy_is_refused_and_leaves_nothing() {
         );
         assert_eq!(courses(&place), 1, "case {number}");
     }
+}
+
+/// Add `name` with `bytes` to a copy's files and its manifest, as a copy
+/// made elsewhere could.
+fn planted(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    manifest: &mut serde_json::Value,
+    name: &str,
+    bytes: &[u8],
+) {
+    let record = copy_measured(&mut &bytes[..], &mut std::io::sink()).unwrap();
+    manifest["files"][name] = serde_json::to_value(record).unwrap();
+    files.insert(name.into(), bytes.to_vec());
+}
+
+#[test]
+fn a_copy_with_a_file_the_app_does_not_make_is_refused_and_leaves_nothing() {
+    let place = place();
+    let copy = saved(&place, None);
+    let page = b"<script>alert(1)</script>".as_slice();
+    let hash = crate::template::sha256_hex(page);
+    let not_made = "does not make";
+    let cases: Vec<(&str, String, &str)> = vec![
+        (
+            "an HTML page",
+            format!("{STATE}assets/{hash}.html"),
+            not_made,
+        ),
+        (
+            "an SVG drawing",
+            format!("{STATE}assets/{hash}.svg"),
+            not_made,
+        ),
+        (
+            "a hand-named file",
+            format!("{STATE}assets/x.html"),
+            not_made,
+        ),
+        (
+            "a PDF named by another file's hash",
+            format!("{STATE}assets/{}.pdf", "a".repeat(64)),
+            "does not match its name",
+        ),
+        (
+            "a file beside the assets",
+            format!("{STATE}page.html"),
+            not_made,
+        ),
+        (
+            "a file outside the course",
+            "Readable/page.html".into(),
+            not_made,
+        ),
+        (
+            "a name that climbs out",
+            format!("{STATE}assets/../{hash}.png"),
+            "NotACopy",
+        ),
+        (
+            "an extra scan file",
+            format!("{STATE}assignments/quiz/.gradercraft/scans/one/page.html"),
+            not_made,
+        ),
+    ];
+    for (what, name, expected) in cases {
+        let bytes = changed(&copy, |files, manifest| {
+            planted(files, manifest, &name, page);
+        });
+        let path = place.out.join("planted");
+        std::fs::write(&path, bytes).unwrap();
+        let e = open_as_course(&place.registry, &path, "x", None).unwrap_err();
+        assert!(format!("{e:?} {e}").contains(expected), "{what}: {e:?}");
+        assert_eq!(courses(&place), 1, "{what}");
+    }
+
+    // A PDF whose name is its own hash, as the app makes them, opens.
+    let bytes = changed(&copy, |files, manifest| {
+        planted(files, manifest, &format!("{STATE}assets/{hash}.pdf"), page);
+    });
+    let path = place.out.join("named");
+    std::fs::write(&path, bytes).unwrap();
+    let opened = open_as_course(&place.registry, &path, "x", None).unwrap();
+    assert!(
+        opened
+            .path
+            .join(OWN_FOLDER)
+            .join(format!("assets/{hash}.pdf"))
+            .is_file()
+    );
+}
+
+#[test]
+fn a_copy_holding_a_link_is_refused() {
+    let place = place();
+    let copy = saved(&place, None);
+    let mut zip = ZipArchive::new(File::open(&copy.path).unwrap()).unwrap();
+    let mut text = Vec::new();
+    zip.by_name(MANIFEST)
+        .unwrap()
+        .read_to_end(&mut text)
+        .unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&text).unwrap();
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..zip.len() {
+        let entry = zip.by_index_raw(index).unwrap();
+        if entry.name().unwrap() != MANIFEST {
+            out.raw_copy_file(entry).unwrap();
+        }
+    }
+    // A link named as an asset, listed in the manifest with the size and
+    // hash of what it holds (its target), so only its kind gives it away.
+    let target = b"/etc/passwd";
+    let record = copy_measured(&mut &target[..], &mut std::io::sink()).unwrap();
+    let name = format!("{STATE}assets/{}.png", record.sha256);
+    manifest["files"][&name] = serde_json::to_value(record).unwrap();
+    out.add_symlink(&name, "/etc/passwd", SimpleFileOptions::default())
+        .unwrap();
+    out.start_file(MANIFEST, SimpleFileOptions::default())
+        .unwrap();
+    out.write_all(&serde_json::to_vec(&manifest).unwrap())
+        .unwrap();
+    let path = place.out.join("linked");
+    std::fs::write(&path, out.finish().unwrap().into_inner()).unwrap();
+    let e = open_as_course(&place.registry, &path, "x", None).unwrap_err();
+    assert!(e.to_string().contains("link or folder"), "{e:?}");
+    assert_eq!(courses(&place), 1);
 }
 
 #[test]
