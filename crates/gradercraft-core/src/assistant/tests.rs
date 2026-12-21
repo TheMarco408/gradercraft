@@ -111,7 +111,7 @@ fn everything(folder: &Path) -> String {
 /// `path` as the settings written on this system spell it: in the Unix
 /// style on Windows (`C:\Users` becomes `/c/Users`), as it is elsewhere.
 fn as_the_settings_spell(path: &Path) -> String {
-    unix_style_path(&path.to_string_lossy(), cfg!(windows))
+    claude_path(&path.to_string_lossy(), cfg!(windows))
 }
 
 fn task_of(folder: &Folder, question: &str, text: &str) -> String {
@@ -301,18 +301,15 @@ fn a_folder_inside_a_home_is_told_apart_after_resolving() {
 #[test]
 fn windows_paths_are_written_in_unix_style() {
     assert_eq!(
-        unix_style_path(r"C:\Users\Ann Lee\.gradercraft", true),
+        claude_path(r"C:\Users\Ann Lee\.gradercraft", true),
         "/c/Users/Ann Lee/.gradercraft"
     );
-    assert_eq!(
-        unix_style_path(r"\\?\D:\Courses\cs1", true),
-        "/d/Courses/cs1"
-    );
-    assert_eq!(unix_style_path("e:/x", true), "/e/x");
-    assert_eq!(unix_style_path(r"C:\", true), "/c/");
+    assert_eq!(claude_path(r"\\?\D:\Courses\cs1", true), "/d/Courses/cs1");
+    assert_eq!(claude_path("e:/x", true), "/e/x");
+    assert_eq!(claude_path(r"C:\", true), "/c/");
     // Elsewhere a path is left as it is.
-    assert_eq!(unix_style_path("/Users/ann/cs1", false), "/Users/ann/cs1");
-    assert_eq!(unix_style_path(r"C:\Users", false), r"C:\Users");
+    assert_eq!(claude_path("/Users/ann/cs1", false), "/Users/ann/cs1");
+    assert_eq!(claude_path(r"C:\Users", false), r"C:\Users");
 }
 
 #[test]
