@@ -1,5 +1,8 @@
 # GraderCraft
 
+[![CI](https://github.com/TheMarco408/gradercraft/actions/workflows/ci.yml/badge.svg)](https://github.com/TheMarco408/gradercraft/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/TheMarco408/gradercraft)](https://github.com/TheMarco408/gradercraft/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/TheMarco408/gradercraft/total)](https://github.com/TheMarco408/gradercraft/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Grade paper assignments faster, right on your own computer.
@@ -28,6 +31,15 @@ warns you the first time:
 
 No button working? There may be no release yet: see
 [all releases](https://github.com/TheMarco408/gradercraft/releases).
+
+To check that a download was built by GitHub from this source and not changed
+since, install the [GitHub command line](https://cli.github.com) and run:
+
+```sh
+gh attestation verify GraderCraft-Mac.dmg --repo TheMarco408/gradercraft
+```
+
+This works for every release after 0.1.0.
 
 ## Build it yourself
 

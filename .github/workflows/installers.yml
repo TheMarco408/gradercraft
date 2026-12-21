@@ -7,9 +7,9 @@
 # - Push a version tag such as v0.1.0: they are also put on a draft release.
 #   Nobody sees a draft until a person presses Publish.
 #
-# An ordinary push runs nothing. GitHub gives a private repository a limited
-# number of minutes a month and counts each Windows minute twice and each Mac
-# minute ten times, so build one system at a time while trying things out.
+# An ordinary push runs nothing here; the CI workflow checks it instead. Mac
+# and Windows builds are slow, so build one system at a time while trying
+# things out.
 name: Installers
 
 on:
@@ -174,11 +174,24 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # For the attestation below: GitHub signs it with a short-lived
+      # identity of this workflow run (id-token) and stores it with the
+      # repository (attestations).
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: installers
           merge-multiple: true
+      # A signed record that these exact files were built by this workflow
+      # from this commit. Anyone can check a download with
+      # `gh attestation verify <file> --repo <owner>/<repository>`. It does not
+      # replace code signing: the computer still warns about an unsigned app.
+      - name: Attest where the installers come from
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: installers/*
       # File names carry no version, so the README's buttons always give the
       # newest release.
       - name: Put the installers on a draft release

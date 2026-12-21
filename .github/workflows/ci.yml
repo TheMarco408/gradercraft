@@ -1,0 +1,112 @@
+# Checks every change before it reaches a release: the web app's format, lint,
+# types and tests, and the Rust code's format, lint and tests on Linux, macOS
+# and Windows. The README's "CI" badge shows the result of the latest run on
+# main.
+#
+# Runs on every push to main, on every pull request, and by hand
+# (Actions > CI > Run workflow). It builds no installers: that is the
+# Installers workflow, which runs on a version tag.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless, so it is
+# stopped.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Format (oxfmt)
+        run: npm run format:check
+      - name: Lint (oxlint)
+        run: npm run lint
+      - name: Types
+        run: npm run typecheck
+      # The web app's API types are generated from contract/openapi.json;
+      # this fails when someone changed one without the other.
+      - name: API types match the contract
+        run: npm run check:api
+      - name: Tests
+        run: npx vitest run
+      - name: Build
+        run: npm run build
+      # The licence script reads the Rust dependencies too, through Cargo.
+      - name: The licence notices are up to date
+        working-directory: .
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          node packaging/third-party-licenses.mjs --check
+
+  rust:
+    name: Rust (${{ matrix.name }})
+    strategy:
+      # One system failing must not hide whether the others pass.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: Mac, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # Git on Windows turns line endings into CRLF when it checks files out
+      # by default. Tests compare files byte for byte, so keep them as stored.
+      - name: Keep line endings as stored
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Get Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      # Keeps the compiled dependencies, which take most of the time, until
+      # one of them changes.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ci-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-${{ runner.os }}-
+      # The server embeds web/dist when it compiles, so the folder must exist.
+      - name: Build the web app
+        shell: bash
+        run: npm --prefix web ci && npm --prefix web run build
+      # Formatting is the same on every system, so it is checked once.
+      - name: Format (rustfmt)
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      # Some code only compiles on one system, so lint runs on all three.
+      - name: Lint (clippy)
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
