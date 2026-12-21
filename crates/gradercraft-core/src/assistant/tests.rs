@@ -20,8 +20,11 @@ struct Place {
     id: String,
 }
 
+/// The program the tests make folders for, on a system where the assistant
+/// is fenced: on Windows it is not, and every folder would first need the
+/// teacher's confirmation. The test of that warning says unfenced itself.
 fn program() -> Program {
-    Program::at("/apps/Grader Craft/gradercraft")
+    Program::at("/apps/Grader Craft/gradercraft").fenced(true)
 }
 
 fn place() -> Place {

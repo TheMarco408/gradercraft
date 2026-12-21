@@ -250,8 +250,8 @@ pub fn freed_bytes(root: &Path) -> u64 {
 }
 
 /// The first step of deleting the course `id` in `root`: rename its own
-/// folder aside under the service lock, so no server can open it again, and
-/// return where it went. Pass the lock if this process holds it already
+/// folder aside under the service lock (on Windows, held until just before
+/// the rename), so no server can open it again, and return where it went. Pass the lock if this process holds it already
 /// (the course is open); else it is taken here. [`discard`] removes the
 /// result.
 pub fn set_aside(root: &Path, id: &str, lock: Option<ServiceLock>) -> Result<PathBuf, DeleteError> {
@@ -274,7 +274,16 @@ pub fn set_aside(root: &Path, id: &str, lock: Option<ServiceLock>) -> Result<Pat
         "{OWN_FOLDER}-deleted-{}",
         uuid::Uuid::new_v4().simple()
     ));
+    // Windows refuses to rename a folder while any file inside it is open,
+    // and the lock is a file held open inside this very folder, so there it
+    // is let go just before the rename. Another server that takes the lock in
+    // that moment holds the file open in turn, and the rename is refused:
+    // the delete fails and nothing is lost. Elsewhere the lock is held until
+    // the folder is gone.
+    #[cfg(windows)]
+    drop(lock);
     retry_while_busy(|| std::fs::rename(root.join(OWN_FOLDER), &trash))?;
+    #[cfg(not(windows))]
     drop(lock);
     Ok(trash)
 }

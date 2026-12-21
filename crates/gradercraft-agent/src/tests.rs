@@ -31,7 +31,10 @@ fn copy() -> (tempfile::TempDir, PathBuf) {
         ..SubmissionDocument::default()
     };
     publish(&course, &id, paper, &Default::default(), "1").unwrap();
-    let made = copies::make(&course, &id, &MakeCopy::default(), &Program::this()).unwrap();
+    // Fenced, as on macOS and Linux: on Windows the folder would otherwise
+    // wait for the teacher's confirmation, which these tests do not exercise.
+    let program = Program::this().fenced(true);
+    let made = copies::make(&course, &id, &MakeCopy::default(), &program).unwrap();
     (dir, made.path.into())
 }
 
