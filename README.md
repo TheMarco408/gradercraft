@@ -69,6 +69,12 @@ cargo test -p gradercraft-core
 cargo test -p gradercraft-server
 ```
 
+## Contributing
+
+Contributions are welcome: bug reports, fixes, documentation and new features.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up a branch, the checks to
+run, and the rules for AI-assisted contributions.
+
 ## License
 
 MIT. See [LICENSE](LICENSE) and [AUTHORS](AUTHORS). The software GraderCraft is

@@ -108,6 +108,12 @@ fn everything(folder: &Path) -> String {
     all
 }
 
+/// `path` as the settings written on this system spell it: in the Unix
+/// style on Windows (`C:\Users` becomes `/c/Users`), as it is elsewhere.
+fn as_the_settings_spell(path: &Path) -> String {
+    unix_style_path(&path.to_string_lossy(), cfg!(windows))
+}
+
 fn task_of(folder: &Folder, question: &str, text: &str) -> String {
     let tasks = folder.tasks().unwrap();
     let found = tasks
@@ -138,7 +144,13 @@ fn a_copy_holds_the_open_answers_and_nothing_about_the_students() {
         assert!(!all.contains(private), "{private}");
     }
     let guide = std::fs::read_to_string(folder.root().join("AGENTS.md")).unwrap();
-    assert!(guide.contains("'/apps/Grader Craft/gradercraft'") && guide.contains("Quiz 1"));
+    // The program is quoted as the system's own terminal quotes it.
+    let typed = if cfg!(windows) {
+        "\"/apps/Grader Craft/gradercraft\""
+    } else {
+        "'/apps/Grader Craft/gradercraft'"
+    };
+    assert!(guide.contains(typed) && guide.contains("Quiz 1"), "{typed}");
     assert!(!guide.contains("{og}") && !guide.contains("{students}"));
     let settings = std::fs::read_to_string(folder.root().join(".claude/settings.json")).unwrap();
     assert!(settings.contains("/cs1/**"));
@@ -178,7 +190,7 @@ fn the_folder_settings_keep_the_assistant_off_the_local_server() {
             .iter()
             .filter_map(|rule| rule.as_str())
             .collect();
-        let home = home.to_string_lossy().replace('\\', "/");
+        let home = as_the_settings_spell(&home);
         let fenced = format!("//{}/**", home.trim_start_matches('/'));
         for rule in [
             "WebFetch(domain:127.0.0.1)".to_string(),
@@ -190,7 +202,7 @@ fn the_folder_settings_keep_the_assistant_off_the_local_server() {
         }
         // The usual server folder is fenced too.
         let usual = crate::home::resolve_data_home();
-        let usual = usual.to_string_lossy().replace('\\', "/");
+        let usual = as_the_settings_spell(&usual);
         assert!(
             deny.iter()
                 .any(|rule| rule.contains(usual.trim_start_matches('/')))
@@ -202,9 +214,15 @@ fn the_folder_settings_keep_the_assistant_off_the_local_server() {
             serde_json::json!(["127.0.0.1", "localhost", "0.0.0.0", "[::1]", "127.1"])
         );
         assert_eq!(sandbox["network"]["allowLocalBinding"], false);
-        // No command outside the sandbox, and no start without it.
-        assert_eq!(sandbox["failIfUnavailable"], true);
-        assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        // No command outside the sandbox, and no start without it; on
+        // Windows, which has no sandbox, both are left out.
+        if cfg!(windows) {
+            assert_eq!(sandbox["failIfUnavailable"], serde_json::Value::Null);
+            assert_eq!(sandbox["allowUnsandboxedCommands"], serde_json::Value::Null);
+        } else {
+            assert_eq!(sandbox["failIfUnavailable"], true);
+            assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        }
         // No host at all, without asking.
         assert!(deny.contains(&"WebFetch(domain:*)"));
         for host in ["0.0.0.0", "[::1]", "127.1"] {
@@ -246,12 +264,12 @@ fn the_server_secrets_are_denied_even_when_the_home_holds_the_folder() {
     for spelling in [home.clone(), std::fs::canonicalize(&home).unwrap()] {
         let whole = format!(
             "Read(//{}/**)",
-            spelling.to_string_lossy().trim_start_matches('/')
+            as_the_settings_spell(&spelling).trim_start_matches('/')
         );
         assert!(!deny.contains(&whole.as_str()), "{whole}");
         // Its secrets are, by exact path, as written and as resolved.
         for name in ["secrets.json", "sign-in.json", "registry.sqlite3"] {
-            let file = spelling.join(name).to_string_lossy().into_owned();
+            let file = as_the_settings_spell(&spelling.join(name));
             let rule = format!("Read(//{})", file.trim_start_matches('/'));
             assert!(deny.contains(&rule.as_str()), "{rule} in {deny:?}");
             let deny_read = settings["sandbox"]["filesystem"]["denyRead"]
@@ -281,17 +299,20 @@ fn a_folder_inside_a_home_is_told_apart_after_resolving() {
 }
 
 #[test]
-fn windows_paths_are_written_as_claude_code_reads_them() {
+fn windows_paths_are_written_in_unix_style() {
     assert_eq!(
-        claude_path(r"C:\Users\Ann Lee\.gradercraft", true),
+        unix_style_path(r"C:\Users\Ann Lee\.gradercraft", true),
         "/c/Users/Ann Lee/.gradercraft"
     );
-    assert_eq!(claude_path(r"\\?\D:\Courses\cs1", true), "/d/Courses/cs1");
-    assert_eq!(claude_path("e:/x", true), "/e/x");
-    assert_eq!(claude_path(r"C:\", true), "/c/");
+    assert_eq!(
+        unix_style_path(r"\\?\D:\Courses\cs1", true),
+        "/d/Courses/cs1"
+    );
+    assert_eq!(unix_style_path("e:/x", true), "/e/x");
+    assert_eq!(unix_style_path(r"C:\", true), "/c/");
     // Elsewhere a path is left as it is.
-    assert_eq!(claude_path("/Users/ann/cs1", false), "/Users/ann/cs1");
-    assert_eq!(claude_path(r"C:\Users", false), r"C:\Users");
+    assert_eq!(unix_style_path("/Users/ann/cs1", false), "/Users/ann/cs1");
+    assert_eq!(unix_style_path(r"C:\Users", false), r"C:\Users");
 }
 
 #[test]
