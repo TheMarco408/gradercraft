@@ -5301,10 +5301,16 @@ async fn wrong_passwords_are_refused_alike_and_then_slowed_down() {
         );
         assert!(!reply.headers.contains_key("set-cookie"));
     }
-    // Past the free tries the wait doubles each time: after 9 failures it
-    // is 16 seconds, long enough not to pass during the test.
-    for _ in 1..gradercraft_core::accounts::ACCOUNT_FREE_TRIES + 4 {
-        remote(
+    // Past the free tries each counted failure doubles the wait (1 s, 2 s,
+    // 4 s...), but a try refused during a wait is not counted. How far the
+    // wait grows therefore depends on how long each password check takes,
+    // which is much longer on a slow computer. So keep failing until the
+    // server asks for a wait of at least 2 seconds. The throttle counts
+    // whole seconds, so a stated wait of 2 leaves at least 1 real second,
+    // plenty for the single quick request below.
+    let started = std::time::Instant::now();
+    loop {
+        let reply = remote(
             &scratch,
             "POST",
             "/auth/login",
@@ -5312,6 +5318,22 @@ async fn wrong_passwords_are_refused_alike_and_then_slowed_down() {
             Some(serde_json::json!({"email": "ta@school.edu", "password": "not the password"})),
         )
         .await;
+        let retry_after: u64 = reply
+            .headers
+            .get("retry-after")
+            .map_or(0, |value| value.to_str().unwrap().parse().unwrap());
+        if retry_after >= 2 {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the sign-in wait never reached 2 seconds"
+        );
+        if retry_after > 0 {
+            // Refused during a 1-second wait: let it pass instead of
+            // flooding the server.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
     // Now even the right password waits.
     let slowed = remote(
