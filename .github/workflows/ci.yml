@@ -108,5 +108,7 @@ jobs:
       # Some code only compiles on one system, so lint runs on all three.
       - name: Lint (clippy)
         run: cargo clippy --all-targets --locked -- -D warnings
+      # Without --no-fail-fast, the first crate with a failing test hides
+      # the results of every crate after it.
       - name: Tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast

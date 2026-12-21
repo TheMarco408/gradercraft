@@ -1121,8 +1121,14 @@ pub fn add_pdf_asset(course: &Course, bytes: &[u8]) -> Result<String, StyleError
     let destination = folder.join(&name);
     if !destination.exists() {
         let staging = folder.join(format!(".{name}.{}.part", uuid::Uuid::new_v4()));
-        std::fs::write(&staging, bytes)?;
-        std::fs::File::open(&staging)?.sync_all()?;
+        // Write and flush to disk through the same handle. Windows refuses to
+        // flush a file that was opened only for reading ("Access is denied"),
+        // so the file must not be opened again just to flush it.
+        let mut file = std::fs::File::create(&staging)?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        // Close it first: Windows cannot rename a file that is still open.
+        drop(file);
         std::fs::rename(&staging, &destination)?;
     }
     Ok(format!("assets/{name}"))
