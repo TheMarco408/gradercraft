@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import {
   formatForDisplay,
   useHotkeyRecorder,
-  type Hotkey,
+  type HotkeyChord,
 } from '@tanstack/react-hotkeys';
 import { Keyboard } from 'lucide-react';
 import {
@@ -85,8 +85,17 @@ export function GradingShortcuts() {
     onClear: () => {
       if (recording !== null) assign(recording, null);
     },
+    // A rejection has a message when our own check refused the key. The
+    // recorder also refuses on its own, for example a key that needs AltGr,
+    // and then gives no message, so the general advice is shown instead.
     onReject: ({ message }) => {
-      if (recording !== null) setError({ action: recording, message });
+      if (recording !== null)
+        setError({
+          action: recording,
+          message:
+            message ??
+            'Choose a letter, number, arrow, or function key, with optional modifiers.',
+        });
     },
     onCancel: stopRecording,
   });
@@ -100,7 +109,7 @@ export function GradingShortcuts() {
     setError(null);
   }
 
-  function assign(action: GradingAction, value: Hotkey | null) {
+  function assign(action: GradingAction, value: HotkeyChord | null) {
     setPreference('gradingBindings', { ...bindings, [action]: value });
     stopRecording();
     const label = gradingActions[action].label;
