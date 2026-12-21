@@ -9,7 +9,9 @@
 # `node packaging/third-party-licenses.mjs` on its branch.
 version: 2
 updates:
-  # The web app's npm packages.
+  # The web app's npm packages. Minor and patch updates come together in one
+  # pull request; each major update comes in a pull request of its own, so a
+  # break is easy to trace to the package that caused it.
   - package-ecosystem: npm
     directory: /web
     schedule:
@@ -17,6 +19,15 @@ updates:
     groups:
       web:
         patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      # Type definitions for the Node version CI runs (24), not the newest.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # TypeScript 5, kept only for the API type generator, whose library
+      # needs TypeScript 5's JavaScript API (see web/scripts/generate-api.mjs).
+      - dependency-name: typescript-5
+        update-types: ['version-update:semver-major']
 
   # The Rust crates: the main workspace and the desktop app, which is a Cargo
   # workspace of its own with its own Cargo.lock.
