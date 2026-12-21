@@ -1,0 +1,38 @@
+# Dependabot version updates: once a month, one pull request per kind of
+# dependency, with every update of that kind in it.
+#
+# Security updates are separate: they come as soon as an advisory is
+# published, whatever this file says (Settings → Code security).
+#
+# A pull request from here changes dependencies, so the CI check of the
+# licence notices fails until THIRD_PARTY_LICENSES is regenerated with
+# `node packaging/third-party-licenses.mjs` on its branch.
+version: 2
+updates:
+  # The web app's npm packages.
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: monthly
+    groups:
+      web:
+        patterns: ['*']
+
+  # The Rust crates: the main workspace and the desktop app, which is a Cargo
+  # workspace of its own with its own Cargo.lock.
+  - package-ecosystem: cargo
+    directories: ['/', '/apps/desktop']
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        patterns: ['*']
+
+  # The actions the CI and installer workflows use.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']

@@ -274,7 +274,7 @@ pub fn set_aside(root: &Path, id: &str, lock: Option<ServiceLock>) -> Result<Pat
         "{OWN_FOLDER}-deleted-{}",
         uuid::Uuid::new_v4().simple()
     ));
-    std::fs::rename(root.join(OWN_FOLDER), &trash)?;
+    retry_while_busy(|| std::fs::rename(root.join(OWN_FOLDER), &trash))?;
     drop(lock);
     Ok(trash)
 }
@@ -283,11 +283,37 @@ pub fn set_aside(root: &Path, id: &str, lock: Option<ServiceLock>) -> Result<Pat
 /// empty. Returns the error if the files could not all be removed: the course
 /// is already gone from the list, so the caller only reports it.
 pub fn discard(trash: &Path) -> std::io::Result<()> {
-    std::fs::remove_dir_all(trash)?;
+    retry_while_busy(|| std::fs::remove_dir_all(trash))?;
     if let Some(parent) = trash.parent() {
         let _ = std::fs::remove_dir(parent);
     }
     Ok(())
+}
+
+/// Run a rename or removal of course files, trying again for a moment when
+/// Windows refuses it with "Access is denied", and return its last result.
+///
+/// On Windows a folder cannot be renamed or removed while any program holds a
+/// file inside it open. A virus scanner or the search indexer often opens a
+/// file for a moment just after GraderCraft writes it, such as the course
+/// database, so the first try can fail even though nothing in GraderCraft
+/// still uses the folder. Other systems do not refuse for that reason, so
+/// there the action runs once and a refusal is a real one.
+pub fn retry_while_busy(mut action: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Up to 20 tries 100 ms apart: about two seconds, enough for a scan of
+        // a few small files and short enough not to leave a teacher waiting.
+        for _ in 1..20 {
+            match action() {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                done => return done,
+            }
+        }
+    }
+    action()
 }
 
 #[cfg(test)]

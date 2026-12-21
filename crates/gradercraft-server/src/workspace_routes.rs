@@ -253,7 +253,9 @@ async fn delete(
             let trash = course_service::set_aside(&item.path, &item.id, lock)?;
             if let Err(e) = state.inner.registry.remove(&item.id) {
                 // Put the files back, so the course is not half deleted.
-                let _ = std::fs::rename(&trash, item.path.join(course_service::OWN_FOLDER));
+                let _ = course_service::retry_while_busy(|| {
+                    std::fs::rename(&trash, item.path.join(course_service::OWN_FOLDER))
+                });
                 return Err(match e {
                     RegistryError::Database(e) => DeleteError::Io(std::io::Error::other(e)),
                     other => DeleteError::Io(std::io::Error::other(other.to_string())),
@@ -276,10 +278,17 @@ async fn delete(
         Ok(Err(e @ (DeleteError::Unavailable | DeleteError::Changed))) => {
             detail(StatusCode::CONFLICT, &e.to_string())
         }
-        _ => detail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The course could not be deleted. Check that its folder is available and writable.",
-        ),
+        failed => {
+            // The teacher gets a plain message; the exact cause, such as the
+            // system's error for a refused rename, goes to the server log.
+            if let Ok(Err(e)) = &failed {
+                eprintln!("A course could not be deleted: {e}");
+            }
+            detail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The course could not be deleted. Check that its folder is available and writable.",
+            )
+        }
     }
 }
 
