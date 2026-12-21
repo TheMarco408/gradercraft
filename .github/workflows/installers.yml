@@ -189,7 +189,7 @@ jobs:
       # `gh attestation verify <file> --repo <owner>/<repository>`. It does not
       # replace code signing: the computer still warns about an unsigned app.
       - name: Attest where the installers come from
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: installers/*
       # File names carry no version, so the README's buttons always give the
