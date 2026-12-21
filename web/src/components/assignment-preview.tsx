@@ -71,6 +71,9 @@ export function AssignmentPreview({
   const [refreshAfterEdit, setRefreshAfterEdit] = useState(false);
   useEffect(() => {
     if (!refreshAfterEdit || !valid || busy || current) return;
+    // Clearing the flag here is intended: this effect starts outside work
+    // (drawing the PDF) once it is allowed, and must start it only once.
+    // oxlint-disable-next-line react/set-state-in-effect
     setRefreshAfterEdit(false);
     void update();
     // eslint-disable-next-line react-hooks/exhaustive-deps
