@@ -100,13 +100,8 @@ vi.mock('@/api/assistant', () => ({
 vi.mock('@/components/ui/alert-dialog', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
-    AlertDialog: ({
-      open,
-      children,
-    }: {
-      open: boolean;
-      children: ReactNode;
-    }) => (open ? <div role="dialog">{children}</div> : null),
+    AlertDialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
+      open ? <div role="dialog">{children}</div> : null,
     AlertDialogContent: Box,
     AlertDialogHeader: Box,
     AlertDialogTitle: Box,

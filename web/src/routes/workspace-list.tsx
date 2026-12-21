@@ -341,21 +341,20 @@ function CourseCard({
             reconnect it.
           </p>
         )}
-        {course.available &&
-          canRemove && (
-            // Above the card's link, which covers the whole card.
-            <div className="relative z-10 mt-3">
-              <DeleteCourseButton
-                size="sm"
-                course={course}
-                onDeleted={() =>
-                  queryClient.invalidateQueries({
-                    queryKey: coursesQuery.queryKey,
-                  })
-                }
-              />
-            </div>
-          )}
+        {course.available && canRemove && (
+          // Above the card's link, which covers the whole card.
+          <div className="relative z-10 mt-3">
+            <DeleteCourseButton
+              size="sm"
+              course={course}
+              onDeleted={() =>
+                queryClient.invalidateQueries({
+                  queryKey: coursesQuery.queryKey,
+                })
+              }
+            />
+          </div>
+        )}
         {!course.available && canRemove && (
           <RemoveCourseButton
             size="sm"
