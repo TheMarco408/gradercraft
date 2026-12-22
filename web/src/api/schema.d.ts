@@ -2425,6 +2425,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paper Boxes */
+        get: operations["paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get"];
+        /** Save Paper Boxes */
+        put: operations["save_paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/submissions/{submission_id}/pdf": {
         parameters: {
             query?: never;
@@ -4564,6 +4582,12 @@ export interface components {
              * @default 60
              */
             width: number;
+            /**
+             * Draw
+             * @description Students draw on this picture (for example blank axes to sketch on), so the answer box includes it and the drawing reaches the grader. Only for a question's pictures; false when left out.
+             * @default false
+             */
+            draw: boolean;
         };
         /** QALineNote */
         QALineNote: {
@@ -5711,6 +5735,11 @@ export interface components {
             key_changed?: string[];
             /** Regrades Open */
             regrades_open?: string[];
+            /**
+             * Own Paper
+             * @description The student wrote on their own paper: unchecked while only GraderCraft says so.
+             */
+            own_paper?: ("unchecked" | "checked") | null;
         };
         /** TemplateInfo */
         TemplateInfo: {
@@ -6284,7 +6313,7 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "pages-missing" | "version-unknown" | "no-student-id" | "off-roster" | "regrade-open" | "unreadable" | "ai-unconfirmed" | "odd-student-id" | "no-name" | "identity-unsure" | "reading-unsure" | "all-zero" | "key-changed" | "page-moved" | "no-paper" | "empty-answer" | "no-place" | "ungraded";
+            reason: "own-paper" | "pages-missing" | "version-unknown" | "no-student-id" | "off-roster" | "regrade-open" | "unreadable" | "ai-unconfirmed" | "odd-student-id" | "no-name" | "identity-unsure" | "reading-unsure" | "all-zero" | "key-changed" | "page-moved" | "no-paper" | "empty-answer" | "no-place" | "ungraded";
             /**
              * Severity
              * @enum {string}
@@ -6410,6 +6439,59 @@ export interface components {
              * @default false
              */
             confirm_unfenced: boolean;
+        };
+        /** QuestionBoxes */
+        QuestionBoxes: {
+            /** Question Id */
+            question_id: string;
+            /** Boxes */
+            boxes: components["schemas"]["RegionBox"][];
+        };
+        /**
+         * PaperBoxes
+         * @description Where one paper's answers are, when the outline alone does not say it.
+         */
+        PaperBoxes: {
+            /**
+             * Unchecked
+             * @description GraderCraft thinks this is the student's own paper and nobody confirmed it.
+             */
+            unchecked: boolean;
+            /** Own Paper */
+            own_paper: boolean;
+            /**
+             * No Name
+             * @description A person said that no name is written on the pages.
+             */
+            no_name: boolean;
+            name_box: components["schemas"]["RegionBox"] | null;
+            id_box: components["schemas"]["RegionBox"] | null;
+            /**
+             * Questions
+             * @description Every question of the paper; without boxes when none is drawn on this paper.
+             */
+            questions: components["schemas"]["QuestionBoxes"][];
+            /** Revision */
+            revision: string;
+        };
+        /** PaperBoxesUpdate */
+        PaperBoxesUpdate: {
+            /** Revision */
+            revision: string;
+            /** Own Paper */
+            own_paper: boolean;
+            /**
+             * No Name
+             * @default false
+             */
+            no_name: boolean;
+            name_box?: components["schemas"]["RegionBox"] | null;
+            id_box?: components["schemas"]["RegionBox"] | null;
+            /**
+             * Questions
+             * @default []
+             */
+            questions: components["schemas"]["QuestionBoxes"][];
         };
     };
     responses: never;
@@ -11306,6 +11388,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Submission"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperBoxes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperBoxesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperBoxes"];
                 };
             };
             /** @description Validation Error */

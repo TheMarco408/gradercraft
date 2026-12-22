@@ -478,6 +478,17 @@ pub struct Submission {
     pub key_changed: Vec<String>,
     /// Questions with an open regrade request.
     pub regrades_open: Vec<String>,
+    /// The student wrote on their own paper: `unchecked` while only
+    /// GraderCraft says so, `checked` once a person did.
+    pub own_paper: Option<OwnPaper>,
+}
+
+/// How sure it is that a paper is the student's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OwnPaper {
+    Unchecked,
+    Checked,
 }
 
 /// A roster student the paper's name or ID could belong to.
@@ -790,7 +801,9 @@ impl Course {
                  json_extract(original, '$.id_image_path'),
                  json_extract(original, '$.name_confidence'),
                  json_extract(original, '$.id_candidates'),
-                 coalesce(json_extract(original, '$.identity_read'), 0)
+                 coalesce(json_extract(original, '$.identity_read'), 0),
+                 coalesce(json_extract(original, '$.paper_boxes.own_paper'), 0),
+                 coalesce(json_extract(original, '$.paper_boxes.unchecked'), 0)
                  FROM submissions WHERE assignment_id=?1 ORDER BY id",
             )?;
             let rows = statement.query_map([assignment_id], |row| {
@@ -815,6 +828,11 @@ impl Course {
                         pages_changed: changed.remove(&id).unwrap_or_default(),
                         key_changed: key_changed.remove(&id).unwrap_or_default(),
                         regrades_open: regrades.remove(&id).unwrap_or_default(),
+                        own_paper: match (row.get(9)?, row.get(10)?) {
+                            (false, _) => None,
+                            (true, true) => Some(OwnPaper::Unchecked),
+                            (true, false) => Some(OwnPaper::Checked),
+                        },
                     },
                     candidates,
                 ))

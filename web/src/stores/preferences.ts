@@ -10,6 +10,12 @@ export type Preferences = {
   gradingShortcuts: boolean;
   gradingStart: GradingStart;
   gradingLayout: GradingLayout;
+  /** Split layout: the question's share of the width, in percent. */
+  gradingSplitColumn: number;
+  /** Split layout: the top half's share of the height, in percent. */
+  gradingSplitRow: number;
+  /** Side layout: the width of the grading panel, in pixels. */
+  gradingSideWidth: number;
   gradingBindings: GradingBindings;
   editorWidth: number;
   editorMode: 'visual' | 'markdown';
@@ -44,12 +50,35 @@ export type InterfaceStyle = (typeof interfaceStyles)[number];
 
 export const sidebarWidthBounds = { min: 224, max: 400, default: 256 } as const;
 
+/** How far the borders between the parts of the Grade page can be moved. */
+export const gradingPaneBounds = {
+  gradingSplitColumn: { min: 25, max: 75, default: 50 },
+  gradingSplitRow: { min: 20, max: 80, default: 50 },
+  gradingSideWidth: { min: 320, max: 800, default: 416 },
+} as const;
+
 type Definition<T> = {
   storageKey: string;
   defaultValue: T;
   parse: (value: string) => T | undefined;
   serialize: (value: T) => string;
 };
+
+/** A Grade page size, kept in this browser; one outside its bounds is ignored. */
+function paneSize(
+  storageKey: string,
+  bounds: { min: number; max: number; default: number }
+): Definition<number> {
+  return {
+    storageKey,
+    defaultValue: bounds.default,
+    parse: (value) => {
+      const size = Number(value);
+      return size >= bounds.min && size <= bounds.max ? size : undefined;
+    },
+    serialize: String,
+  };
+}
 
 const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
   anonymousGrading: {
@@ -94,6 +123,18 @@ const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
       value === 'side' || value === 'split' ? value : undefined,
     serialize: (value) => value,
   },
+  gradingSplitColumn: paneSize(
+    'gradercraft.grading-split-column',
+    gradingPaneBounds.gradingSplitColumn
+  ),
+  gradingSplitRow: paneSize(
+    'gradercraft.grading-split-row',
+    gradingPaneBounds.gradingSplitRow
+  ),
+  gradingSideWidth: paneSize(
+    'gradercraft.grading-side-width',
+    gradingPaneBounds.gradingSideWidth
+  ),
   sidebarExpanded: {
     storageKey: 'gradercraft.sidebar-expanded',
     defaultValue: true,

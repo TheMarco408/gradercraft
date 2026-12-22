@@ -400,6 +400,7 @@ function QuestionPanel({
             src: uploaded.src,
             alt: defaultImageAlt(file.name),
             width: DEFAULT_IMAGE_WIDTH,
+            draw: false,
           },
         ]);
       } catch (cause) {

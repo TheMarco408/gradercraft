@@ -1,6 +1,6 @@
 //! What is kept of a paper and of each answer.
 
-use super::ScoreMode;
+use super::{PaperBoxes, ScoreMode};
 use crate::course::IdentityCandidate;
 use crate::qa::{
     QaCode, QaImage, QaItem, QaQuestion, flatten_rubric_options, qa_question_type,
@@ -124,6 +124,10 @@ pub struct SubmissionDocument {
     /// The printed page of each PDF page, when they are not simply 1, 2, 3.
     #[serde(default)]
     pub printed_pages: Vec<u32>,
+    /// Boxes of this paper alone, which win over the outline's: for a student
+    /// who answered on their own paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_boxes: Option<PaperBoxes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

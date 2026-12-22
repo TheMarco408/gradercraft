@@ -17,7 +17,7 @@ mod sift;
 
 pub use align::{Alignment, MIN_INLIERS, PageFeatures, align, page_features};
 pub use gray::{Gray, Rgb};
-pub use marks::{MARKS_DPI, Marked, laid_on, marked_choice};
+pub use marks::{MARKS_DPI, Marked, laid_on, laid_on_rgb, marked_choice};
 pub use overlay::{Marks, OVERLAY_WIDTH, overlay, writing};
 pub use read::{ReadError, ReadLine, ReadWord, TextBox, read_both_ways, read_text};
 pub use shapes::{PixelBox, Shapes, shapes};

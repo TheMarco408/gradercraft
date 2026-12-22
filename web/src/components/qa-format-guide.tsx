@@ -74,7 +74,10 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
         Put code between <Code>```</Code> lines under <Code>**Code**</Code>; it
         prints exactly as written. List pictures under <Code>**Image**</Code>{' '}
         with a printed width: 35% small, 60% medium, 100% full, or any size from
-        10% to 100%. Paste or drop a picture on a question to add it.
+        10% to 100%. Add <Code>draw</Code>, as in{' '}
+        <Code>{'{width=60% draw}'}</Code>, for a picture students draw on, such
+        as blank axes: it is cut out with the answer. Paste or drop a picture on
+        a question to add it.
       </>
     ),
     example: media,

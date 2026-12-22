@@ -10,7 +10,8 @@ use gradercraft_vision::{PageFeatures, Rgb, align, page_features};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-const MATCH_DPI: u32 = 100;
+/// The resolution pages are drawn at to find their features.
+pub(crate) const MATCH_DPI: u32 = 100;
 const MIN_SCORE: i64 = 25;
 const MIN_LEAD: f64 = 1.4;
 
@@ -164,6 +165,23 @@ pub fn page_version(page: u32, scores: &TemplateScores) -> Option<String> {
 /// The template page (from 1) a scanned page clearly matches.
 pub fn printed_page(page: u32, version: &str, scores: &TemplateScores) -> Option<u32> {
     leader((1..).zip(scores.get(&page)?.get(version)?.iter().copied()))
+}
+
+/// Whether none of these pages looks like any page of the printed assignment,
+/// in any version. A page that was not compared proves nothing.
+///
+/// Handwriting on lined or blank paper scores 0 to a few; a page of the
+/// assignment about 100 or more, even when it is mostly filled in.
+pub fn nothing_recognised(pages: &[u32], scores: &TemplateScores) -> bool {
+    !pages.is_empty()
+        && pages.iter().all(|page| {
+            scores.get(page).is_some_and(|by_version| {
+                !by_version.is_empty()
+                    && by_version
+                        .values()
+                        .all(|by_page| highest(by_page) < MIN_SCORE)
+            })
+        })
 }
 
 /// The contract's `PageMatch`: what a scanned page was recognised as.
@@ -657,6 +675,15 @@ mod tests {
                 "No scan page looks like page 2 of Version A.",
             ]
         );
+    }
+
+    #[test]
+    fn own_paper_is_a_paper_where_no_page_is_recognised() {
+        assert!(nothing_recognised(&[1, 2], &scores(&[None, None], 3)));
+        assert!(!nothing_recognised(&[1, 2], &scores(&[None, Some(2)], 3)));
+        // Never compared, for example because the assignment has no template.
+        assert!(!nothing_recognised(&[1], &TemplateScores::new()));
+        assert!(!nothing_recognised(&[], &TemplateScores::new()));
     }
 
     #[test]

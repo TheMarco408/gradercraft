@@ -433,6 +433,14 @@ pub const ROUTES: &[(&str, &str)] = &[
         "PUT",
         "/api/assignments/{assignment_id}/submissions/{submission_id}/student",
     ),
+    (
+        "GET",
+        "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes",
+    ),
+    (
+        "PUT",
+        "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes",
+    ),
     ("POST", "/api/assignments/{assignment_id}/submissions/match"),
     (
         "GET",

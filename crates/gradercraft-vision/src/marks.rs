@@ -7,7 +7,7 @@
 //! reading.
 
 use crate::mask::{Mask, Rectangle};
-use crate::{Alignment, Gray};
+use crate::{Alignment, Gray, Rgb};
 
 /// The resolution the sizes below are for.
 pub const MARKS_DPI: u32 = 120;
@@ -66,6 +66,45 @@ struct Mark {
     /// The pen's pixels, and where they are in the part looked at.
     pen: Mask,
     at: (usize, usize),
+}
+
+/// A colour page laid on its reference's pixels, `width` by `height`, white
+/// where it has none: the page straightened, turned and scaled so each point
+/// sits where the same point of the reference is.
+///
+/// Each new pixel is a blend of the four page pixels around the point it
+/// comes from (bilinear interpolation), so lines stay smooth but get a little
+/// softer. Callers redraw a page only when it is clearly off.
+pub fn laid_on_rgb(page: &Rgb, alignment: &Alignment, width: usize, height: usize) -> Rgb {
+    let on_page = alignment.page_mapping();
+    // One channel of the page pixel at (x, y); white outside the page.
+    let pixel = |x: i64, y: i64, channel: usize| {
+        if x < 0 || y < 0 || x >= page.width as i64 || y >= page.height as i64 {
+            255.0
+        } else {
+            f64::from(page.data[(y as usize * page.width + x as usize) * 3 + channel])
+        }
+    };
+    let mut out = Rgb::filled(width, height, [255; 3]);
+    for y in 0..height {
+        for x in 0..width {
+            let [u, v] = on_page([x as f64 / width as f64, y as f64 / height as f64]);
+            let (u, v) = (u * page.width as f64, v * page.height as f64);
+            let (left, top) = (u.floor(), v.floor());
+            let (a, b) = (u - left, v - top);
+            let (left, top) = (left as i64, top as i64);
+            for channel in 0..3 {
+                let value = (pixel(left, top, channel) * (1.0 - a)
+                    + pixel(left + 1, top, channel) * a)
+                    * (1.0 - b)
+                    + (pixel(left, top + 1, channel) * (1.0 - a)
+                        + pixel(left + 1, top + 1, channel) * a)
+                        * b;
+                out.data[(y * width + x) * 3 + channel] = value.round() as u8;
+            }
+        }
+    }
+    out
 }
 
 /// A page laid on its reference's pixels, white where it has none.

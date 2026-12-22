@@ -10,6 +10,7 @@
 //! student itself, and leaves them out while grading is anonymous.
 
 use super::key_change::{graded_by_key, saved_answers};
+use super::paper_boxes::{Source, source};
 use super::{
     Answer, MARKED_CHOICE, READ_ROUGHLY, SourceSegment, SubmissionDocument, SubmissionError,
     corrupt, read,
@@ -49,6 +50,7 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LookReason {
+    OwnPaper,
     PagesMissing,
     VersionUnknown,
     NoStudentId,
@@ -73,7 +75,8 @@ impl LookReason {
     /// How serious this reason is.
     pub fn severity(self) -> Severity {
         match self {
-            Self::PagesMissing
+            Self::OwnPaper
+            | Self::PagesMissing
             | Self::VersionUnknown
             | Self::NoStudentId
             | Self::OffRoster
@@ -165,7 +168,12 @@ fn answers_are(count: usize) -> String {
 /// A paper whose last page is missing and has no box on it is not noticed:
 /// nothing that is stored tells it from a complete one.
 fn missing_pages(paper: &Paper<'_>) -> BTreeSet<i64> {
-    let Some(regions) = paper.regions else {
+    // The student's own sheets are none of the printed pages.
+    let own_paper = paper.document.paper_boxes.as_ref();
+    let Some(regions) = paper
+        .regions
+        .filter(|_| !own_paper.is_some_and(|boxes| boxes.own_paper))
+    else {
         return BTreeSet::new();
     };
     let printed = &paper.document.printed_pages;
@@ -183,6 +191,8 @@ fn missing_pages(paper: &Paper<'_>) -> BTreeSet<i64> {
     regions
         .questions
         .iter()
+        // A box drawn on this paper replaces the printed ones.
+        .filter(|(question, _)| source(own_paper, question) == Source::Printed)
         .flat_map(|(question, boxes)| {
             let cut = segments.get(question.as_str()).copied().unwrap_or_default();
             boxes
@@ -214,6 +224,15 @@ fn check_paper(paper: &Paper<'_>, checks: &Checks<'_>) -> Vec<NeedsLook> {
         paper,
         entries: Vec::new(),
     };
+    if let Some(boxes) = &paper.document.paper_boxes
+        && boxes.unchecked
+    {
+        found.add(
+            LookReason::OwnPaper,
+            &[],
+            "This paper does not look like the printed assignment. Show where its answers are.",
+        );
+    }
     let missing: Vec<String> = missing_pages(paper).iter().map(i64::to_string).collect();
     match missing.as_slice() {
         [] => {}

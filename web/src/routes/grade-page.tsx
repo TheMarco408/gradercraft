@@ -33,6 +33,7 @@ import { gradeRoute } from '@/router';
 import { AnswerView } from '@/components/answer-view';
 import { GradeNextButton } from '@/components/grade-next-button';
 import { AiDrafts, QuestionAiStatus } from '@/components/ai-drafts';
+import { MarkAnswers, OwnPaperNotice } from '@/components/paper-boxes';
 import { questionAiLabel } from '@/lib/ai-draft';
 import { GradingShortcuts } from '@/components/grading-shortcuts';
 import { AnonymousGrading } from '@/components/anonymous-grading';
@@ -457,6 +458,14 @@ export default function GradePage({
           <div className="flex flex-wrap items-center justify-end gap-2">
             <AnonymousGrading />
             <AssignGraders assignmentId={assignment.id} />
+            {submission && (
+              <MarkAnswers
+                key={submission.id}
+                assignmentId={assignment.id}
+                submissionId={submission.id}
+                questionId={question?.id}
+              />
+            )}
             <AiDrafts assignmentId={assignment.id} />
             <GradingShortcuts />
           </div>
@@ -464,6 +473,14 @@ export default function GradePage({
       />
       {submission ? (
         <>
+          {submissions[index]?.own_paper === 'unchecked' && (
+            <OwnPaperNotice
+              key={submission.id}
+              assignmentId={assignment.id}
+              submissionId={submission.id}
+              questionId={question?.id}
+            />
+          )}
           {question ? (
             <AnswerView
               key={`${submission.id}/${question.id}`}

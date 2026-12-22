@@ -904,7 +904,9 @@ function Handwriting({ submission }: { submission: Submission }) {
   if (crops.length === 0) {
     return (
       <div className="grid h-[4.625rem] w-full max-w-72 place-items-center border border-dashed px-2 text-center text-xs text-muted-foreground @xl:w-40 @2xl:w-56">
-        The outline has no name box
+        {submission.own_paper
+          ? 'No name marked on this paper'
+          : 'The outline has no name box'}
       </div>
     );
   }
@@ -1106,6 +1108,7 @@ function StudentCell({
         !draft && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <StatusLine submission={submission} problem={problem} />
+            <OwnPaperNote assignmentId={assignmentId} submission={submission} />
             {unconfirmed(submission) &&
               (!problem || problem.kind === 'read') && (
                 <ConfirmMatches
@@ -1120,6 +1123,32 @@ function StudentCell({
         )
       )}
     </div>
+  );
+}
+
+/** Says that the student wrote on their own paper, with a link to mark where
+ * the answers are while nobody has. */
+function OwnPaperNote({
+  assignmentId,
+  submission,
+}: {
+  assignmentId: string;
+  submission: Submission;
+}) {
+  if (submission.own_paper === 'checked')
+    return <p className="text-xs text-muted-foreground">Own paper</p>;
+  if (submission.own_paper !== 'unchecked') return null;
+  return (
+    <Link
+      to="/assignments/$assignmentId/grade"
+      params={{ assignmentId }}
+      search={{ submission: submission.id }}
+      title="This paper does not look like the printed assignment. Open it to mark where the answers are."
+      className="flex items-center gap-1 text-xs text-amber-700 underline-offset-4 hover:underline dark:text-amber-500"
+    >
+      <TriangleAlert aria-hidden="true" className="size-3.5" />
+      Own paper?
+    </Link>
   );
 }
 

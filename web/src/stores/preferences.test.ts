@@ -34,6 +34,8 @@ it('reads saved preferences and falls back to defaults for invalid values', asyn
   stored.set('gradercraft.interface-style', 'fancy');
   stored.set('gradercraft.grading-layout', 'diagonal');
   stored.set('gradercraft.skip-start-page', 'always');
+  stored.set('gradercraft.grading-split-row', '95');
+  stored.set('gradercraft.grading-side-width', 'wide');
   const { usePreferences } = await load();
   expect(usePreferences.getState()).toEqual({
     anonymousGrading: false,
@@ -41,6 +43,9 @@ it('reads saved preferences and falls back to defaults for invalid values', asyn
     gradingShortcuts: true,
     gradingStart: 'first',
     gradingLayout: 'side',
+    gradingSplitColumn: 50,
+    gradingSplitRow: 50,
+    gradingSideWidth: 416,
     gradingBindings: {},
     editorWidth: 50,
     editorMode: 'visual',

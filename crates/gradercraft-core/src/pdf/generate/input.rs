@@ -100,6 +100,7 @@ fn load_media(
                 picture,
                 aspect,
                 width_percent: f64::from(image.width),
+                draw: image.draw,
             });
         }
     }

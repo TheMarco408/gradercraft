@@ -25,6 +25,7 @@ import {
   imageSize,
 } from '@/lib/image-sizes';
 import { Button } from './ui/button';
+import { Checkbox } from './ui/checkbox';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
@@ -78,6 +79,7 @@ export function QuestionMediaEditor({
           src: uploaded.src,
           alt: defaultImageAlt(file.name),
           width: DEFAULT_IMAGE_WIDTH,
+          draw: false,
         };
         latest.current = [...latest.current, image];
         onChange({ [imagesKey]: latest.current });
@@ -144,6 +146,7 @@ export function QuestionMediaEditor({
               image={image}
               index={index}
               disabled={disabled}
+              drawable={!answer}
               onChange={(change) => update(index, change)}
               onRemove={() =>
                 onChange({ [imagesKey]: images.filter((_, i) => i !== index) })
@@ -226,16 +229,25 @@ export function QuestionMediaEditor({
   );
 }
 
+/**
+ * One picture: a preview, its description, its printed size and, for a
+ * question's picture (`drawable`), whether students draw on it. A picture
+ * students draw on goes inside the answer box cut from each paper, so their
+ * drawing reaches the grader; other pictures are left out of the box.
+ */
 function ImageRow({
   image,
   index,
   disabled,
+  drawable,
   onChange,
   onRemove,
 }: {
   image: QAImage;
   index: number;
   disabled: boolean;
+  /** Printed for students, so they may draw on it: not an answer picture. */
+  drawable: boolean;
   onChange: (change: Partial<QAImage>) => void;
   onRemove: () => void;
 }) {
@@ -357,6 +369,26 @@ function ImageRow({
             to fit the page.
           </p>
         </fieldset>
+        {drawable && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id={`${id}-draw`}
+                checked={!!image.draw}
+                disabled={disabled}
+                onCheckedChange={(checked) => onChange({ draw: checked })}
+              />
+              <Label htmlFor={`${id}-draw`} className="text-sm">
+                Students draw on this
+              </Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              For blank axes or a diagram to label: the picture is cut out with
+              the answer, so graders see the drawing. Takes effect the next time
+              the assignment is printed.
+            </p>
+          </div>
+        )}
       </div>
     </li>
   );

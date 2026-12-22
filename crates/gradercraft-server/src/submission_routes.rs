@@ -23,7 +23,7 @@ use gradercraft_core::feedback_jobs;
 use gradercraft_core::identity;
 use gradercraft_core::scans::{ScanError, removal};
 use gradercraft_core::submissions::{
-    self, GradeEdit, GradeSaveResult, RegradeDecision, SubmissionError,
+    self, GradeEdit, GradeSaveResult, PaperBoxesUpdate, RegradeDecision, SubmissionError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -79,6 +79,7 @@ pub fn routes() -> Router<crate::AppState> {
         .route(&paper("/document"), get(document))
         .route(&paper("/pdf"), get(pdf))
         .route(&paper("/student"), put(set_student))
+        .route(&paper("/boxes"), get(paper_boxes).put(save_paper_boxes))
         .route(&paper("/removal"), get(removal_info))
         .route(&paper("/remove"), post(remove))
         .route(&paper("/feedback"), get(feedback))
@@ -543,6 +544,47 @@ async fn set_student(
             &update.student_name,
             &update.student_id,
         )
+    })
+    .await;
+    saved(&opened, done)
+}
+
+/// `GET .../boxes`: the boxes drawn on this paper alone.
+async fn paper_boxes(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Path((_, assignment, paper)): PaperPath,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let found = run(&opened, move |course| {
+        known(course, &assignment)?;
+        submissions::paper_boxes(course, &assignment, paper)
+    });
+    shown(found.await)
+}
+
+/// `PUT .../boxes`: save them and cut the changed answers. Graders may too:
+/// it is part of reading one paper, and touches no other.
+async fn save_paper_boxes(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    Path((_, assignment, paper)): PaperPath,
+    body: Bytes,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let update: PaperBoxesUpdate = match parse_body(&body) {
+        Ok(update) => update,
+        Err(response) => return response,
+    };
+    let done = run(&opened, move |course| {
+        known(course, &assignment)?;
+        let by = actor(&caller);
+        submissions::save_paper_boxes(course, &assignment, paper, &update, by.as_deref())
     })
     .await;
     saved(&opened, done)

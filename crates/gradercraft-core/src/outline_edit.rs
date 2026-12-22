@@ -132,22 +132,34 @@ pub fn check_boxes(outline: &OutlineInput, pages: i64) -> Result<(), String> {
         }
     }
     for (label, region) in named {
-        let [x, y, width, height] = region.bbox;
-        if !region.bbox.iter().all(|v| v.is_finite()) {
-            return Err(format!("{label} has a box with an invalid position."));
-        }
-        if !(1..=pages).contains(&region.page) {
-            return Err(format!(
-                "{label} is on page {}, but the template has {pages}.",
-                region.page
-            ));
-        }
-        if width < MIN_BOX_SIZE || height < MIN_BOX_SIZE {
-            return Err(format!("{label} has a box too small to cut out."));
-        }
-        if x < 0.0 || y < 0.0 || x + width > 1.0001 || y + height > 1.0001 {
-            return Err(format!("{label} has a box outside its page."));
-        }
+        check_box(&label, region, pages, "template")?;
+    }
+    Ok(())
+}
+
+/// Refuse one box that cannot be cut out of a PDF of `pages` pages. `label`
+/// says whose box it is and `document` what the PDF is, for the message.
+pub(crate) fn check_box(
+    label: &str,
+    region: &RegionBox,
+    pages: i64,
+    document: &str,
+) -> Result<(), String> {
+    let [x, y, width, height] = region.bbox;
+    if !region.bbox.iter().all(|v| v.is_finite()) {
+        return Err(format!("{label} has a box with an invalid position."));
+    }
+    if !(1..=pages).contains(&region.page) {
+        return Err(format!(
+            "{label} is on page {}, but the {document} has {pages}.",
+            region.page
+        ));
+    }
+    if width < MIN_BOX_SIZE || height < MIN_BOX_SIZE {
+        return Err(format!("{label} has a box too small to cut out."));
+    }
+    if x < 0.0 || y < 0.0 || x + width > 1.0001 || y + height > 1.0001 {
+        return Err(format!("{label} has a box outside its page."));
     }
     Ok(())
 }

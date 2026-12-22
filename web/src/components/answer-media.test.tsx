@@ -93,3 +93,35 @@ it('graders see answer code as a code block and answer pictures', async () => {
   expect(container.querySelector('code')?.textContent).toContain('x = 1');
   expect(container.querySelector('img')?.getAttribute('alt')).toBe('Parabola');
 });
+
+it('a question picture can be marked as one students draw on; an answer picture cannot', async () => {
+  const onChange = vi.fn();
+  const axes = { src: 'assets/axes.png', alt: 'Axes', width: 60, draw: false };
+  await act(async () =>
+    root.render(
+      <QuestionMediaEditor
+        edit={edit({ images: [axes] })}
+        disabled={false}
+        onChange={onChange}
+      />
+    )
+  );
+  const box = container.querySelector('[role="checkbox"]') as HTMLElement;
+  expect(box.getAttribute('aria-checked')).toBe('false');
+  expect(container.textContent).toContain('Students draw on this');
+  await act(async () => box.click());
+  expect(onChange).toHaveBeenCalledWith({ images: [{ ...axes, draw: true }] });
+
+  await act(async () =>
+    root.render(
+      <QuestionMediaEditor
+        answer
+        edit={edit({ answer_images: [axes] })}
+        disabled={false}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(container.querySelector('[role="checkbox"]')).toBeNull();
+  expect(container.textContent).not.toContain('Students draw on this');
+});

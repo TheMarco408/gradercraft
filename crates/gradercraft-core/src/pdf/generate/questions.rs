@@ -766,9 +766,12 @@ fn draw_question_box(
             points: sub.points,
             prompt: sub.prompt.clone(),
             space: sub.space.map(Space::Lines),
-            // Cut out only what students write, not the code or image.
-            region_rect: (!part.media.is_empty())
-                .then(|| Rect::new(sub_rect.x0, sub_y0 + part.header, sub_rect.x1, sub_y1)),
+            // Cut out only what students write, not the code or image,
+            // unless they draw on a picture: then from that picture down.
+            region_rect: (!part.media.is_empty()).then(|| {
+                let top = sub_y0 + part.header - part.media.height() + part.media.writing_from();
+                Rect::new(sub_rect.x0, top, sub_rect.x1, sub_y1)
+            }),
             answer_rect: None,
         };
         if !sub.choices.is_empty() {
@@ -928,8 +931,14 @@ pub fn draw_questions_on_page(
         } else {
             None
         };
-        let region_rect = (question.subquestions.is_empty() && !measured.media.is_empty())
-            .then(|| Rect::new(content_x0, y0 + measured.header, content_x1, y1));
+        // As for a part: below the printed material, or from the first
+        // picture students draw on.
+        let region_rect =
+            (question.subquestions.is_empty() && !measured.media.is_empty()).then(|| {
+                let media = &measured.media;
+                let top = y0 + measured.header - media.height() + media.writing_from();
+                Rect::new(content_x0, top, content_x1, y1)
+            });
         drawn_meta.push(DrawnQuestion {
             id: question.id.clone(),
             rect,

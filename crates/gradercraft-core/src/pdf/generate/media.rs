@@ -33,14 +33,25 @@ pub struct LoadedImage {
     pub aspect: f64,
     /// Share of the question's width, in percent.
     pub width_percent: f64,
+    /// Students draw on it, so it belongs in the answer box.
+    pub draw: bool,
+}
+
+/// An image as printed: its picture, size in points, and whether students
+/// draw on it.
+#[derive(Debug, Clone)]
+pub struct SizedImage {
+    pub picture: Picture,
+    pub width: f64,
+    pub height: f64,
+    pub draw: bool,
 }
 
 /// What a question or part prints above its writing space.
 #[derive(Debug, Clone, Default)]
 pub struct PrintedMedia {
     pub code_lines: Vec<String>,
-    /// The picture, its width and its height in points.
-    pub images: Vec<(Picture, f64, f64)>,
+    pub images: Vec<SizedImage>,
 }
 
 impl PrintedMedia {
@@ -49,15 +60,36 @@ impl PrintedMedia {
     }
 
     pub fn height(&self) -> f64 {
-        let mut height = 0.0;
-        if !self.code_lines.is_empty() {
-            height +=
-                self.code_lines.len() as f64 * CODE_LINE_HEIGHT + 2.0 * CODE_PADDING + MEDIA_GAP;
+        self.code_height()
+            + self
+                .images
+                .iter()
+                .map(|i| i.height + MEDIA_GAP)
+                .sum::<f64>()
+    }
+
+    /// The height the code takes, with the gap below it; 0 without code.
+    fn code_height(&self) -> f64 {
+        if self.code_lines.is_empty() {
+            return 0.0;
         }
-        for (_, _, image_height) in &self.images {
-            height += image_height + MEDIA_GAP;
+        self.code_lines.len() as f64 * CODE_LINE_HEIGHT + 2.0 * CODE_PADDING + MEDIA_GAP
+    }
+
+    /// Where students start writing, measured down from the top of the
+    /// printed material: the top of the first picture they draw on, or below
+    /// everything when there is none. The answer box starts here, so a
+    /// drawing on blank axes reaches the grader while printed code and other
+    /// pictures stay out of the box.
+    pub fn writing_from(&self) -> f64 {
+        let mut top = self.code_height();
+        for image in &self.images {
+            if image.draw {
+                return top;
+            }
+            top += image.height + MEDIA_GAP;
         }
-        height
+        top
     }
 }
 
@@ -123,7 +155,12 @@ pub fn measure_media(
                 image_height = max_height;
                 image_width = image_height / image.aspect;
             }
-            (image.picture.clone(), image_width, image_height)
+            SizedImage {
+                picture: image.picture.clone(),
+                width: image_width,
+                height: image_height,
+                draw: image.draw,
+            }
         })
         .collect();
     PrintedMedia {
@@ -162,12 +199,12 @@ pub fn draw_media(page: &mut PageOps, media: &PrintedMedia, x0: f64, y0: f64, wi
         }
         y += height + MEDIA_GAP;
     }
-    for (picture, image_width, image_height) in &media.images {
+    for image in &media.images {
         page.ops.push(Op::Image {
-            rect: Rect::new(x0, y, x0 + image_width, y + image_height),
-            picture: picture.clone(),
+            rect: Rect::new(x0, y, x0 + image.width, y + image.height),
+            picture: image.picture.clone(),
         });
-        y += image_height + MEDIA_GAP;
+        y += image.height + MEDIA_GAP;
     }
     y
 }

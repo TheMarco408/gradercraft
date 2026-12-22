@@ -244,7 +244,7 @@ export const helpTopics: HelpTopic[] = [
     id: 'grade',
     title: 'Grade question by question',
     description:
-      'Score one question across the whole class with your rubric; press ? there for its keys, and V to put the student response across the bottom half of the screen.',
+      'Score one question across the whole class with your rubric; press ? there for its keys, and V to put the student response across the bottom half of the screen. On a wide window, drag the borders between the parts to resize them; double-click a border to reset it.',
     where: 'An assignment → Grade',
     keywords: [
       'score',
@@ -254,6 +254,7 @@ export const helpTopics: HelpTopic[] = [
       'comment',
       'layout',
       'view',
+      'resize',
     ],
     destination: { assignment: '/assignments/$assignmentId/grade' },
   },
@@ -401,6 +402,25 @@ export const helpTopics: HelpTopic[] = [
     keywords: ['header', 'name line', 'footer', 'page number'],
     destination: { course: '/settings/styles/new' },
     instructor: true,
+  },
+  {
+    id: 'own-paper',
+    title: 'Answers on the student’s own paper',
+    description:
+      'When a student answered on lined or blank paper, or outside the printed box, draw boxes on that one paper to show where each answer is. Questions without a box show the whole pages. The boxes stay when the class outline changes. AI only gets pictures from such a paper once you mark the name or say there is none.',
+    where: 'Grade → Mark answers',
+    keywords: [
+      'own paper',
+      'lined',
+      'blank',
+      'loose leaf',
+      'notebook',
+      'box',
+      'crop',
+      'outline',
+      'whole page',
+    ],
+    destination: { assignment: '/assignments/$assignmentId/grade' },
   },
   {
     id: 'setup-ai',

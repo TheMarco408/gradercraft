@@ -480,6 +480,7 @@ mod tests {
             pages_changed: Vec::new(),
             key_changed: Vec::new(),
             regrades_open: Vec::new(),
+            own_paper: None,
         }
     }
 

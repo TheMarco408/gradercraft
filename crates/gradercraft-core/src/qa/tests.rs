@@ -795,12 +795,14 @@ fn code_is_kept_exactly_and_images_have_sizes() {
             QaImage {
                 src: "assets/graph.png".into(),
                 alt: "Graph of f".into(),
-                width: 35
+                width: 35,
+                draw: false,
             },
             QaImage {
                 src: "assets/table.jpg".into(),
                 alt: "Table".into(),
-                width: 60
+                width: 60,
+                draw: false,
             },
         ]
     );
@@ -815,7 +817,8 @@ fn code_is_kept_exactly_and_images_have_sizes() {
         [QaImage {
             src: "assets/detail.png".into(),
             alt: "Detail".into(),
-            width: 100
+            width: 100,
+            draw: false,
         }]
     );
 }

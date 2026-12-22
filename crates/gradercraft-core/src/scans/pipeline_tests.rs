@@ -11,7 +11,10 @@ use crate::assignments;
 use crate::outline::RegionBox;
 use crate::outline_edit;
 use crate::pdf::{PageSource, split_range};
-use crate::submissions::{self, GradeEdit, ScoreMode, graded_questions};
+use crate::submissions::{
+    self, GradeEdit, LookReason, PaperBoxesUpdate, QuestionBoxes, ScoreMode, SubmissionError,
+    graded_questions,
+};
 use crate::template::{add_asset, upsert_outline};
 use serde_json::json;
 
@@ -545,4 +548,181 @@ fn found_areas_names_and_marked_choices_need_no_hand_work() {
     );
     let unsure: Vec<bool> = papers.iter().map(|p| p.read_from_page).collect();
     assert_eq!(unsure, [false, false, false, true, false]);
+}
+
+/// Two sheets of white paper with strokes on them, as a scanner makes them.
+/// The second is darker, so a picture tells which one it came from.
+fn own_sheets() -> Vec<u8> {
+    let sheets = [70u8, 20].map(|ink| {
+        let mut sheet = gradercraft_vision::Rgb::filled(850, 1100, [255; 3]);
+        for line in 0..9 {
+            for stroke in 0..12 {
+                let mark = gradercraft_vision::Rgb::filled(9, 24, [ink; 3]);
+                sheet.paste(&mark, 110 + stroke * 41 + line * 3, 100 + line * 90);
+            }
+        }
+        let image = image::RgbImage::from_raw(850, 1100, sheet.data).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        crate::canvas::photos::photo_page(&png.into_inner(), None)
+            .unwrap()
+            .0
+    });
+    crate::pdf::merge_pdfs(&[&sheets[0], &sheets[1]]).unwrap()
+}
+
+/// A paper on the student's own sheets, from being recognised to its boxes
+/// staying put when the class's outline changes.
+#[test]
+fn a_paper_on_own_sheets_gets_boxes_of_its_own() {
+    let (_dir, course, places) = sample_course();
+    let upload = received(&course, &own_sheets());
+    let (batch, job) = accept_paper(&course, "a", upload, "own.pdf", Whose::Unknown, None).unwrap();
+    work(&course, &job);
+    let batch = get(&course, "a", &batch.id).unwrap();
+    let paper = batch.groups[0].submission_id.expect(&batch.message);
+
+    // Every question shows both whole pages, nothing was read, and the paper
+    // asks for a look.
+    let answers = submissions::answers(&course, "a", paper).unwrap();
+    assert_eq!(answers.len(), places.len());
+    for answer in &answers {
+        assert_eq!(answer.response_image_url, answers[0].response_image_url);
+        assert!(answer.response_image_height > answer.response_image_width);
+        assert!(answer.response_text.is_empty() && answer.points_awarded.is_none());
+    }
+    let looks = || -> Vec<LookReason> {
+        submissions::needs_look(&course, "a")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.reason)
+            .collect()
+    };
+    assert!(looks().contains(&LookReason::OwnPaper));
+    assert!(!looks().contains(&LookReason::PagesMissing));
+
+    let (first, second) = (places[0].0.clone(), places[1].0.clone());
+    submissions::save_grade(
+        &course,
+        "a",
+        paper,
+        &first,
+        &GradeEdit {
+            request_id: uuid::Uuid::new_v4(),
+            expected_context_revision: answers[0].context_revision.clone(),
+            expected_revision: answers[0].revision.clone(),
+            rubric_labels: vec![],
+            analysis: "Good".into(),
+            score_mode: ScoreMode::Manual,
+            points_awarded: Some(1.0),
+            confirm_assigned: false,
+        },
+        None,
+    )
+    .unwrap();
+
+    // ----- Boxes drawn on this paper -----
+    let shown = submissions::paper_boxes(&course, "a", paper).unwrap();
+    assert!(shown.unchecked && shown.own_paper);
+    let region = |page, y| RegionBox {
+        page,
+        bbox: [0.1, y, 0.5, 0.1],
+    };
+    let mut update = PaperBoxesUpdate {
+        revision: shown.revision.clone(),
+        own_paper: true,
+        no_name: false,
+        name_box: Some(region(1, 0.0)),
+        id_box: None,
+        questions: vec![QuestionBoxes {
+            question_id: first.clone(),
+            boxes: vec![region(1, 0.2), region(2, 0.3)],
+        }],
+    };
+    let saved = submissions::save_paper_boxes(&course, "a", paper, &update, None).unwrap();
+    assert!(!saved.unchecked);
+    assert_ne!(saved.revision, shown.revision);
+    let boxed = submissions::answer(&course, "a", paper, &first).unwrap();
+    // Two pieces, one under the other, at 200 dots per inch.
+    assert_eq!(
+        (boxed.response_image_width, boxed.response_image_height),
+        (Some(850), Some(440))
+    );
+    assert_eq!(boxed.points_awarded, Some(1.0));
+    assert!(boxed.page_changed, "a grade given before is to be checked");
+    let other = submissions::answer(&course, "a", paper, &second).unwrap();
+    assert_eq!(other, answers[1], "a question without a box is untouched");
+    assert!(!looks().contains(&LookReason::OwnPaper));
+    let listed = &course.submissions("a").unwrap()[0];
+    assert_eq!(listed.own_paper, Some(crate::course::OwnPaper::Checked));
+    assert!(listed.name_image_url.is_some());
+
+    // Drawn on an older state, or wrongly: nothing changes.
+    assert!(matches!(
+        submissions::save_paper_boxes(&course, "a", paper, &update, None),
+        Err(SubmissionError::Conflict(_))
+    ));
+    update.revision = saved.revision.clone();
+    update.questions[0].boxes[0].page = 3;
+    assert!(matches!(
+        submissions::save_paper_boxes(&course, "a", paper, &update, None),
+        Err(SubmissionError::Invalid(message)) if message.contains("the paper has 2")
+    ));
+
+    // ----- The class's outline changes -----
+    let outline = crate::outline::assignment_outline(&course, "a", None).unwrap();
+    let mut value = serde_json::to_value(&outline.outline).unwrap();
+    for question in value["questions"].as_array_mut().unwrap() {
+        for part in question["parts"].as_array_mut().unwrap() {
+            part["boxes"][0]["bbox"] = json!([0.2, 0.6, 0.3, 0.1]);
+        }
+        if let Some(bbox) = question["boxes"].get_mut(0) {
+            bbox["bbox"] = json!([0.2, 0.6, 0.3, 0.1]);
+        }
+    }
+    let moved: outline_edit::OutlineUpdate = serde_json::from_value(json!({
+        "version": outline.version, "revision": outline.revision, "outline": value,
+    }))
+    .unwrap();
+    outline_edit::save_outline(&course, "a", &moved).unwrap();
+    work(&course, &ScanJob::recut("a"));
+    assert!(unfinished(&course).unwrap().is_empty());
+    let now = submissions::answers(&course, "a", paper).unwrap();
+    assert_eq!(now[0].response_image_url, boxed.response_image_url);
+    assert_eq!(now[1].response_image_url, other.response_image_url);
+
+    // ----- The two sheets change places: the boxes go with them -----
+    let groups = vec![ArrangeGroup {
+        key: batch.groups[0].key.clone(),
+        pages: batch.groups[0].pages.iter().rev().cloned().collect(),
+    }];
+    let arranged = ArrangeScan {
+        expected_revision: get(&course, "a", &batch.id).unwrap().revision,
+        groups,
+        excluded_pages: vec![],
+    };
+    let (_, job) = arrange(&course, "a", &batch.id, &arranged).unwrap();
+    work(&course, &job);
+    let turned = submissions::paper_boxes(&course, "a", paper).unwrap();
+    assert_eq!(turned.questions[0].boxes, [region(2, 0.2), region(1, 0.3)]);
+    let same = submissions::answer(&course, "a", paper, &first).unwrap();
+    assert_eq!(same.response_image_url, boxed.response_image_url);
+
+    // ----- "It is the printed assignment" puts the printed boxes back -----
+    let printed = PaperBoxesUpdate {
+        revision: turned.revision,
+        own_paper: false,
+        no_name: false,
+        name_box: None,
+        id_box: None,
+        questions: vec![],
+    };
+    submissions::save_paper_boxes(&course, "a", paper, &printed, None).unwrap();
+    let back = submissions::answer(&course, "a", paper, &first).unwrap();
+    // 0.3 by 0.1 of a Letter page, as the outline has it now.
+    assert_eq!(
+        (back.response_image_width, back.response_image_height),
+        (Some(510), Some(220))
+    );
+    assert_eq!(course.submissions("a").unwrap()[0].own_paper, None);
 }

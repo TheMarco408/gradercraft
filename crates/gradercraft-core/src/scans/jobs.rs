@@ -11,21 +11,23 @@ use super::{
     get_batch, paper_key, save_changed,
 };
 use crate::assignments;
+use crate::blank_pages::BlankPages;
 use crate::choice_reading::{ChoiceReader, ChoiceReading};
 use crate::course::{Course, CourseError, asset_url};
 use crate::crop::{self, CropInputs, PictureSizes, Regions};
 use crate::identity;
 use crate::outline::outline_versions;
 use crate::page_match::{
-    in_parallel, printed_page, score_pages, starts_by_printed_page, template_features, threads,
+    in_parallel, nothing_recognised, printed_page, score_pages, starts_by_printed_page,
+    template_features, threads,
 };
 use crate::pdf::{PageSource, PdfDocument};
 use crate::qa::parse_qa_markdown;
 use crate::qa::question_types::QuestionType;
 use crate::scan_setup::not_whole_number;
 use crate::submissions::{
-    self, MARKED_CHOICE, SubmissionDocument, SubmissionError, asset_path, refresh_feedback,
-    submission_event,
+    self, MARKED_CHOICE, PaperBoxes, SubmissionDocument, SubmissionError, SubmissionQuestion,
+    asset_path, paper_boxes, paper_boxes::CutPlan, refresh_feedback, submission_event,
 };
 use crate::template::stored_outline;
 use rusqlite::OptionalExtension;
@@ -409,6 +411,7 @@ impl Worker<'_> {
             Some(PageSource::open(&self.original(batch)?).map_err(pdf_failed)?)
         };
         let readers = ChoiceReaders::default();
+        let blanks = Blanks::default();
         let count = batch.groups.len();
         for group in &mut batch.groups {
             group.error.clear();
@@ -424,7 +427,7 @@ impl Worker<'_> {
             self.save(batch)?;
             let Some(source) = &source else { break };
             let papers = in_parallel(indexes, |&index| {
-                guarded(|| self.read_paper(source, batch, index, &readers))
+                guarded(|| self.read_paper(source, batch, index, &readers, &blanks))
             });
             for (&index, paper) in indexes.iter().zip(papers) {
                 let published =
@@ -465,6 +468,7 @@ impl Worker<'_> {
         batch: &ScanBatch,
         index: usize,
         readers: &ChoiceReaders,
+        blanks: &Blanks,
     ) -> Result<ReadPaper, Stop> {
         if (self.context.stopped)() {
             return Err(Stop::Cancelled);
@@ -485,7 +489,21 @@ impl Worker<'_> {
                 )
             })
             .collect();
-        let paper = crop::cut_paper(&pdf, &inputs.regions, &printed).map_err(pdf_failed)?;
+        // Nothing on it looks like the assignment, so the printed boxes would
+        // cut pieces at random. Its whole pages are kept instead, no name or
+        // circled choice is read, and a person is asked to look.
+        let own_paper = nothing_recognised(&group.numbers(), &batch.template_scores)
+            && blanks.with(self.course(), &inputs.template, |blank| {
+                blank.is_some_and(BlankPages::recognisable)
+            });
+        if own_paper {
+            return self.own_paper(&pdf, inputs, group.student_matched);
+        }
+        let paper = blanks
+            .with(self.course(), &inputs.template, |blank| {
+                crop::cut_paper(&pdf, &inputs.regions, &printed, blank)
+            })
+            .map_err(pdf_failed)?;
         // A name or a mark that cannot be read is left for a person.
         let identity = inputs.student.is_none().then(|| {
             let picture = |crop: &Option<crop::Crop>| crop.as_ref().map(|crop| crop.image.clone());
@@ -510,6 +528,53 @@ impl Worker<'_> {
                 question.response_confidence = Some(choice.confidence);
                 question.response_source = Some(MARKED_CHOICE.into());
             }
+        }
+        Ok(ReadPaper {
+            document,
+            sizes,
+            student: inputs.student,
+        })
+    }
+
+    /// A paper the student wrote on their own sheets: every question shows
+    /// its whole pages until someone draws where the answers are.
+    fn own_paper(
+        &self,
+        pdf: &[u8],
+        inputs: CropInputs,
+        student_matched: bool,
+    ) -> Result<ReadPaper, Stop> {
+        let boxes = PaperBoxes::suspected();
+        let plan = CutPlan {
+            boxes: Some(&boxes),
+            regions: None,
+            printed: &[],
+            blank: None,
+        };
+        let questions = inputs.question_ids.iter().cloned().collect();
+        let mut cuts = paper_boxes::cut(self.course(), pdf, &plan, &questions, false)?;
+        let nothing_cut = crop::CutPaper {
+            name: None,
+            student_id: None,
+            answers: Vec::new(),
+            printed_pages: Vec::new(),
+            extra_pages: Vec::new(),
+        };
+        let (mut document, mut sizes) = crop::keep_paper(self.course(), pdf, &inputs, nothing_cut)?;
+        for question_id in inputs.question_ids {
+            let picture = cuts.answers.remove(&question_id).unwrap_or_default();
+            sizes.extend(picture.size.map(|size| (question_id.clone(), size)));
+            document.questions.push(SubmissionQuestion {
+                question_id,
+                response_image_path: picture.path,
+                source_segments: picture.segments,
+                ..SubmissionQuestion::default()
+            });
+        }
+        document.paper_boxes = Some(boxes);
+        if student_matched {
+            // As with a name on the page that is exactly a student's.
+            document.name_confidence = Some(100.0);
         }
         Ok(ReadPaper {
             document,
@@ -586,6 +651,40 @@ impl ChoiceReaders {
     }
 }
 
+/// Each version's blank assignment, read once by the first paper that needs
+/// it: a crooked page is laid on it before its answers are cut. Kept by the
+/// blank PDF's place in the course, so versions sharing one read it once.
+#[derive(Default)]
+struct Blanks(Mutex<BTreeMap<String, BlankSlot>>);
+
+/// Filled once; `None` inside when the blank PDF is missing or unreadable,
+/// and pages are then cut by position.
+type BlankSlot = Arc<OnceLock<Option<BlankPages>>>;
+
+impl Blanks {
+    /// Run `work` with the blank assignment kept at `template` (an asset
+    /// path), reading it first if no paper has yet.
+    fn with<R>(
+        &self,
+        course: &Course,
+        template: &str,
+        work: impl FnOnce(Option<&BlankPages>) -> R,
+    ) -> R {
+        let slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(template.to_string())
+            .or_default()
+            .clone();
+        let blank = slot.get_or_init(|| {
+            let pdf = std::fs::read(asset_path(course, template)?).ok()?;
+            BlankPages::new(pdf).ok()
+        });
+        work(blank.as_ref())
+    }
+}
+
 pub(super) fn page_turns(group: &ScanGroup) -> Vec<(usize, u32)> {
     group
         .pages
@@ -614,6 +713,8 @@ struct Recut {
     identity: bool,
     source_pdf: String,
     printed_pages: Vec<u32>,
+    /// The paper's own boxes, which win over the outline's.
+    boxes: Option<PaperBoxes>,
 }
 
 fn next_recut(course: &Course, assignment_id: &str) -> Result<Option<Recut>, CourseError> {
@@ -651,15 +752,18 @@ fn next_recut(course: &Course, assignment_id: &str) -> Result<Option<Recut>, Cou
         identity,
         source_pdf: original.source_pdf,
         printed_pages: original.printed_pages,
+        boxes: original.paper_boxes,
     }))
 }
 
 fn recut(context: &JobContext<'_>, assignment_id: &str) -> Result<(), Stop> {
+    // Cut again as the first time: crooked pages straightened the same way.
+    let blanks = Blanks::default();
     while !(context.stopped)() {
         let Some(recut) = next_recut(context.course, assignment_id)? else {
             return Ok(());
         };
-        match guarded(|| cut_again(context, assignment_id, &recut)) {
+        match guarded(|| cut_again(context, assignment_id, &recut, &blanks)) {
             Ok(()) => {}
             Err(Stop::Cancelled) => return Err(Stop::Cancelled),
             Err(Stop::Failed(e)) => {
@@ -679,34 +783,32 @@ fn recut(context: &JobContext<'_>, assignment_id: &str) -> Result<(), Stop> {
     Ok(())
 }
 
-fn cut_again(context: &JobContext<'_>, assignment_id: &str, recut: &Recut) -> Result<(), Stop> {
+fn cut_again(
+    context: &JobContext<'_>,
+    assignment_id: &str,
+    recut: &Recut,
+    blanks: &Blanks,
+) -> Result<(), Stop> {
     let course = context.course;
     let refuse = |message: &str| ScanError::Invalid(message.into());
     let path = asset_path(course, &recut.source_pdf)
         .ok_or_else(|| refuse("This submission has no scanned PDF."))?;
-    let (_, regions) = stored_outline(course, assignment_id, &recut.version)
+    let (template, regions) = stored_outline(course, assignment_id, &recut.version)
         .map_err(SubmissionError::from)?
         .ok_or_else(|| refuse("This submission's version has no outline."))?;
-    let mut regions = Regions::from_json(&regions);
-    regions
-        .questions
-        .retain(|(question, _)| recut.questions.contains(question));
-    if !recut.identity {
-        regions.name = None;
-        regions.student_id = None;
-    }
-    let inputs = CropInputs {
-        regions,
-        title: String::new(),
-        version: None,
-        student: None,
-        template: String::new(),
-        choice_questions: Vec::new(),
-    };
+    let regions = Regions::from_json(&regions);
     let pdf = std::fs::read(path).map_err(ScanError::from)?;
     let printed: Vec<Option<u32>> = recut.printed_pages.iter().copied().map(Some).collect();
-    let paper = crop::cut_paper(&pdf, &inputs.regions, &printed).map_err(pdf_failed)?;
-    let (cut, sizes) = crop::keep_paper(course, &pdf, &inputs, paper)?;
+    let questions = recut.questions.iter().cloned().collect();
+    let cut = blanks.with(course, &template, |blank| {
+        let plan = CutPlan {
+            boxes: recut.boxes.as_ref(),
+            regions: Some(&regions),
+            printed: &printed,
+            blank,
+        };
+        paper_boxes::cut(course, &pdf, &plan, &questions, recut.identity)
+    })?;
     let _guard = coordinate();
     if (context.stopped)() {
         return Err(Stop::Cancelled);
@@ -726,19 +828,23 @@ fn cut_again(context: &JobContext<'_>, assignment_id: &str, recut: &Recut) -> Re
         };
         let corrupt = |e: serde_json::Error| CourseError::Corrupt(e.to_string());
         let mut original: SubmissionDocument = serde_json::from_str(&original).map_err(corrupt)?;
+        // Someone drew on this paper, or moved its pages, while it was being
+        // cut. It stays in the queue and is cut again by what holds now.
+        if original.paper_boxes != recut.boxes || original.source_pdf != recut.source_pdf {
+            return Ok(());
+        }
         for question_id in &recut.questions {
-            let crop = cut.questions.iter().find(|q| q.question_id == *question_id);
-            let picture = crop.and_then(|crop| crop.response_image_path.clone());
-            let size = sizes.get(question_id);
+            let crop = cut.answers.get(question_id);
+            let picture = crop.and_then(|crop| crop.path.clone());
+            let size = crop.and_then(|crop| crop.size);
             if let Some(question) = original
                 .questions
                 .iter_mut()
                 .find(|q| q.question_id == *question_id)
             {
                 question.response_image_path = picture.clone();
-                question.source_segments = crop
-                    .map(|crop| crop.source_segments.clone())
-                    .unwrap_or_default();
+                question.source_segments =
+                    crop.map(|crop| crop.segments.clone()).unwrap_or_default();
             }
             db.execute(
                 "UPDATE answers SET value=json_set(value, '$.response_image_url', ?4,
@@ -749,14 +855,14 @@ fn cut_again(context: &JobContext<'_>, assignment_id: &str, recut: &Recut) -> Re
                     recut.submission_id,
                     question_id,
                     asset_url(picture.as_deref()),
-                    size.map(|(width, _)| *width),
-                    size.map(|(_, height)| *height),
+                    size.map(|(width, _)| width),
+                    size.map(|(_, height)| height),
                 ),
             )?;
         }
         if recut.identity {
-            original.name_image_path = cut.name_image_path.clone();
-            original.id_image_path = cut.id_image_path.clone();
+            original.name_image_path = cut.name.clone();
+            original.id_image_path = cut.student_id.clone();
         }
         db.execute(
             "UPDATE submissions SET original=?3 WHERE assignment_id=?1 AND id=?2",

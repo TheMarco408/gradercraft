@@ -42,7 +42,7 @@ export type Row = {
 
 const newKey = () => crypto.randomUUID();
 
-const fromRegion = (box: RegionBox): Box => ({
+export const fromRegion = (box: RegionBox): Box => ({
   page: box.page,
   x: box.bbox[0],
   y: box.bbox[1],
@@ -50,7 +50,7 @@ const fromRegion = (box: RegionBox): Box => ({
   height: box.bbox[3],
 });
 
-const toRegion = (box: Box): RegionBox => ({
+export const toRegion = (box: Box): RegionBox => ({
   page: box.page,
   bbox: [box.x, box.y, box.width, box.height].map(
     (value) => Math.round(value * 10000) / 10000
