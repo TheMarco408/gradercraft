@@ -91,3 +91,17 @@ it('validates saved keys before normalization and checks conflicts after loading
     focusScore: 'Mod+K',
   });
 });
+
+it('accepts only keys that a keyboard has', () => {
+  for (const key of ['PageDown', 'Home', 'F13', 'J'] as const)
+    expect(shortcutError('nextSubmission', key, {})).toBeUndefined();
+  // A letter outside the English alphabet is on some keyboards.
+  expect(parseGradingBindings('{"nextSubmission":"É"}')).toEqual({
+    nextSubmission: 'É',
+  });
+  // Capitalized words pass the hotkeys library's own check.
+  expect(parseGradingBindings('{"nextSubmission":"Teleport"}')).toBeUndefined();
+  expect(
+    parseGradingBindings('{"nextSubmission":"Mod+Teleport"}')
+  ).toBeUndefined();
+});

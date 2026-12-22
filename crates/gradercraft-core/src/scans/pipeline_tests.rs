@@ -104,6 +104,8 @@ fn a_class_scan_becomes_one_submission_per_student() {
     assert!(batch.groups[1..].iter().all(|g| g.scan_warnings.is_empty()));
     let recognised = page_matches(&batch.template_scores);
     assert_eq!(recognised.len(), 39);
+    // The pages themselves are fine; one is missing.
+    assert_eq!(found(&batch), [("page_count", vec![])]);
 
     let request = |revision, acknowledge_findings| ProcessScan {
         expected_revision: revision,
@@ -725,4 +727,72 @@ fn a_paper_on_own_sheets_gets_boxes_of_its_own() {
         (Some(510), Some(220))
     );
     assert_eq!(course.submissions("a").unwrap()[0].own_paper, None);
+}
+
+/// What the scan check says of a scan: each finding's kind and pages.
+fn found(batch: &ScanBatch) -> Vec<(&str, Vec<u32>)> {
+    let findings = batch.findings.iter();
+    findings
+        .map(|finding| (finding.kind.as_str(), finding.pages.clone()))
+        .collect()
+}
+
+#[test]
+fn an_upside_down_page_is_one_problem_until_it_is_turned() {
+    let (_dir, course, _) = sample_course();
+    // The second student's paper, its third page fed in the wrong way round.
+    let paper = split_range(&sample(SCAN), 7..15).unwrap();
+    let scan = crate::pdf::rotate_page(&paper, 2, 180).unwrap();
+    let (batch, job) = accept(&course, "a", received(&course, &scan), "one.pdf").unwrap();
+    work(&course, &job.unwrap());
+    let batch = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(found(&batch), [("turned", vec![3])]);
+    assert_eq!(batch.findings[0].turn, Some(180));
+
+    // Apply makes the same edit as turning the page by hand.
+    let mut pages = batch.groups[0].pages.clone();
+    pages[2].rotation = 180;
+    let edit = |revision, pages| ReviewScan {
+        expected_revision: revision,
+        groups: vec![pages],
+        excluded_pages: vec![],
+    };
+    let turned = review(&course, "a", &batch.id, &edit(batch.revision, pages)).unwrap();
+    assert!(turned.findings.is_empty());
+    // Undoing it brings the problem back.
+    let before = batch.groups[0].pages.clone();
+    let undone = review(&course, "a", &batch.id, &edit(turned.revision, before)).unwrap();
+    assert_eq!(found(&undone), [("turned", vec![3])]);
+}
+
+#[test]
+fn a_scan_without_a_template_is_checked_by_its_text_and_only_once() {
+    let (_dir, course, _) = sample_course();
+    course
+        .write(|db| Ok(db.execute("DELETE FROM outlines", []).map(|_| ())?))
+        .unwrap();
+    let pages = split_range(&sample(SCAN), 7..9).unwrap();
+    let scan = crate::pdf::rotate_page(&pages, 1, 90).unwrap();
+    let (batch, job) = accept(&course, "a", received(&course, &scan), "two.pdf").unwrap();
+    assert!(job.is_none());
+    let split = |revision, count| AnalyzeScan {
+        expected_revision: revision,
+        mode: SplitMode::Fixed,
+        pages_per_submission: Some(count),
+    };
+    let (_, job) = analyze(&course, "a", &batch.id, &split(batch.revision, 2)).unwrap();
+    work(&course, &job);
+    let first = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(found(&first), [("turned", vec![2])]);
+    assert_eq!(first.findings[0].turn, Some(270));
+
+    // Splitting again uses what was found: a mark left in the record stays.
+    let mut marked = first;
+    marked.page_checks.get_mut(&1).unwrap().blank = true;
+    save_changed(&course, "a", &mut marked).unwrap();
+    let (_, job) = analyze(&course, "a", &batch.id, &split(marked.revision, 1)).unwrap();
+    work(&course, &job);
+    let again = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(again.groups.len(), 2);
+    assert_eq!(found(&again), [("turned", vec![2]), ("blank", vec![1])]);
 }

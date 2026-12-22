@@ -5,6 +5,7 @@
 //! A job changes a scan only through its record, so a page opened later (or
 //! after a restart) sees where it is.
 
+use super::checks::{check_page, report};
 use super::split::{check_new_group, pages_text, queue, why_review};
 use super::{
     ScanBatch, ScanError, ScanGroup, ScanMode, ScanStatus, ScanStudent, coordinate, directory,
@@ -18,8 +19,8 @@ use crate::crop::{self, CropInputs, PictureSizes, Regions};
 use crate::identity;
 use crate::outline::outline_versions;
 use crate::page_match::{
-    in_parallel, nothing_recognised, printed_page, score_pages, starts_by_printed_page,
-    template_features, threads,
+    in_parallel, nothing_recognised, printed_page, starts_by_printed_page, template_features,
+    threads,
 };
 use crate::pdf::{PageSource, PdfDocument};
 use crate::qa::parse_qa_markdown;
@@ -268,33 +269,40 @@ impl Worker<'_> {
         Ok(std::fs::read(folder.join("original.pdf"))?)
     }
 
-    /// Score pages against each version's template: which version a paper
-    /// is, and which printed page each scanned page is. Without a match the
-    /// pages simply stay unknown, so a failure here does not stop the job.
-    fn match_pages(&self, batch: &mut ScanBatch, pages: &[u32]) -> Result<(), Stop> {
+    /// Look at pages: check each one, and score it against each version's
+    /// template, which says which version a paper is and which printed page
+    /// each scanned page is. Without an answer the pages simply stay unknown,
+    /// so a failure here does not stop the job.
+    fn look_at_pages(&self, batch: &mut ScanBatch, pages: &[u32]) -> Result<(), Stop> {
         if pages.is_empty() {
             return Ok(());
         }
-        let matched = guarded(|| {
+        // A template that cannot be read still leaves the pages to check.
+        let references = guarded(|| {
             let templates = version_templates(self.course(), self.assignment_id)?;
-            if templates.is_empty() {
-                return Ok(());
-            }
-            let references = template_features(&templates).map_err(pdf_failed)?;
+            Ok(template_features(&templates).map_err(pdf_failed)?)
+        })
+        .unwrap_or_default();
+        let looked = guarded(|| {
             let scan = PdfDocument::open(self.original(batch)?).map_err(pdf_failed)?;
             for (done, chunk) in pages.chunks(20).enumerate() {
-                batch.message = format!(
-                    "Matching pages to the printed assignment: {} of {}.",
-                    done * 20,
-                    pages.len()
-                );
+                batch.message = format!("Checking pages: {} of {}.", done * 20, pages.len());
                 self.save(batch)?;
-                let scores = score_pages(&scan, chunk, &references).map_err(pdf_failed)?;
-                batch.template_scores.extend(scores);
+                let checks = &batch.page_checks;
+                let found = in_parallel(chunk, |&page| {
+                    check_page(&scan, page, &references, checks.get(&page))
+                });
+                for (&page, found) in chunk.iter().zip(found) {
+                    let (scores, check) = found.map_err(pdf_failed)?;
+                    if !references.is_empty() {
+                        batch.template_scores.insert(page, scores);
+                    }
+                    batch.page_checks.insert(page, check);
+                }
             }
             Ok(())
         });
-        match matched {
+        match looked {
             Err(Stop::Failed(_)) => {
                 for page in pages {
                     batch.template_scores.remove(page);
@@ -310,7 +318,7 @@ impl Worker<'_> {
     fn analyze(&self, batch: &mut ScanBatch) -> Result<bool, Stop> {
         batch.template_scores.clear();
         let every_page: Vec<u32> = (1..=batch.page_count as u32).collect();
-        self.match_pages(batch, &every_page)?;
+        self.look_at_pages(batch, &every_page)?;
         let per_student = batch
             .pages_per_submission
             .filter(|_| matches!(batch.mode, ScanMode::Fixed | ScanMode::Printed))
@@ -358,7 +366,7 @@ impl Worker<'_> {
         }
         batch.groups = groups;
         batch.excluded_pages.clear();
-        batch.findings.clear();
+        batch.findings = report(batch);
         {
             let _guard = coordinate();
             self.check_running(batch)?;
@@ -404,7 +412,11 @@ impl Worker<'_> {
             .filter(|page| !batch.template_scores.contains_key(page))
             .collect();
         unmatched.sort_unstable();
-        self.match_pages(batch, &unmatched)?;
+        self.look_at_pages(batch, &unmatched)?;
+        if batch.mode == ScanMode::Individual {
+            // It was never reviewed, so this is the first anyone hears of it.
+            batch.findings = report(batch);
+        }
         let source = if waiting.is_empty() {
             None
         } else {

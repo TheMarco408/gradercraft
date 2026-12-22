@@ -6,7 +6,7 @@
 //! ([`gradercraft_vision::align`]), kept in the scan's record.
 
 use crate::pdf::{PdfDocument, PdfError};
-use gradercraft_vision::{PageFeatures, Rgb, align, page_features};
+use gradercraft_vision::{Alignment, PageFeatures, Rgb, align, page_features};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,28 +95,48 @@ pub fn template_features(
         .collect()
 }
 
-/// Score scanned pages (from 1) against every template page.
-pub fn score_pages(
-    scan: &PdfDocument,
-    pages: &[u32],
+/// Score one scanned page's features against every template page. Also says
+/// how far to turn the page clockwise (0, 90, 180 or 270) so that it lies as
+/// the page it matches best; `None` when it matches none.
+pub fn score_page(
+    page: &PageFeatures,
     references: &TemplateFeatures,
-) -> Result<TemplateScores, PdfError> {
-    in_parallel(pages, |&number| {
-        let page = features_of(scan, number as usize - 1)?;
-        let scores = references
-            .iter()
-            .map(|(version, templates)| {
-                let scores = templates
-                    .iter()
-                    .map(|template| align(&page, template).map_or(0, |a| a.inliers as i64))
-                    .collect();
-                (version.clone(), scores)
-            })
-            .collect();
-        Ok((number, scores))
-    })
-    .into_iter()
-    .collect()
+) -> (BTreeMap<String, Vec<i64>>, Option<u16>) {
+    let mut best: Option<Alignment> = None;
+    let scores = references
+        .iter()
+        .map(|(version, templates)| {
+            let scores = templates
+                .iter()
+                .map(|template| {
+                    let Some(found) = align(page, template) else {
+                        return 0;
+                    };
+                    let score = found.inliers;
+                    if best.as_ref().is_none_or(|best| score > best.inliers) {
+                        best = Some(found);
+                    }
+                    score as i64
+                })
+                .collect();
+            (version.clone(), scores)
+        })
+        .collect();
+    (scores, best.map(|alignment| turn_of(&alignment)))
+}
+
+/// Which quarter turn brings a page onto its reference: where a step to the
+/// right on the page goes on the reference.
+fn turn_of(alignment: &Alignment) -> u16 {
+    let from = alignment.to_reference([0.4, 0.5]);
+    let to = alignment.to_reference([0.6, 0.5]);
+    let (right, down) = (to[0] - from[0], to[1] - from[1]);
+    match (right.abs() >= down.abs(), right > 0.0, down > 0.0) {
+        (true, true, _) => 0,
+        (true, false, _) => 180,
+        (false, _, true) => 90,
+        (false, _, false) => 270,
+    }
 }
 
 /// The one that clearly leads, if any.
@@ -220,9 +240,12 @@ pub struct GroupCheck {
     pub pages: Vec<u32>,
     pub version: Option<String>,
     pub warnings: Vec<String>,
+    /// The pages are there but not in their printed order, and were left so.
+    /// The scan check says so, with the right order when it is known.
+    pub out_of_order: bool,
 }
 
-fn listed(numbers: &[u32]) -> String {
+pub(crate) fn listed(numbers: &[u32]) -> String {
     let texts: Vec<String> = numbers.iter().map(u32::to_string).collect();
     match texts.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -237,6 +260,7 @@ pub fn check_group(pages: &[u32], scores: &TemplateScores, reorder: bool) -> Gro
         pages: pages.to_vec(),
         version: group_version(pages, scores),
         warnings: Vec::new(),
+        out_of_order: false,
     };
     let Some(version) = check.version.clone() else {
         let versions: Vec<(u32, String)> = pages
@@ -323,9 +347,7 @@ pub fn check_group(pages: &[u32], scores: &TemplateScores, reorder: bool) -> Gro
                 .warnings
                 .push(format!("Pages were reordered to match {label}."));
         } else {
-            check
-                .warnings
-                .push(format!("Scan pages are out of order for {label}."));
+            check.out_of_order = true;
         }
     }
     check
@@ -628,10 +650,7 @@ mod tests {
         );
         let check = check_group(&[1, 2], &swapped, false);
         assert_eq!(check.pages, vec![1, 2]);
-        assert_eq!(
-            check.warnings,
-            vec!["Scan pages are out of order for the assignment."]
-        );
+        assert!(check.out_of_order && check.warnings.is_empty());
 
         let twice = scores(&[Some(1), Some(1)], 2);
         assert_eq!(

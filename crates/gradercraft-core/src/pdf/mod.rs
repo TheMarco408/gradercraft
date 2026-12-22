@@ -8,6 +8,7 @@
 mod annotate;
 mod edit;
 pub mod generate;
+mod images;
 mod text;
 
 pub use annotate::{Note, add_notes};

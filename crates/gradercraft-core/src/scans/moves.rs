@@ -5,6 +5,7 @@
 //! cut again. An answer already graded keeps its grade and is flagged until
 //! someone saves it again.
 
+use super::checks::report;
 use super::jobs::{ScanJob, page_turns};
 use super::split::check_plan;
 use super::{
@@ -333,6 +334,7 @@ fn apply(
         group.pages = groups[&group.key].clone();
     }
     batch.excluded_pages = excluded.to_vec();
+    batch.findings = report(batch);
     if batch
         .groups
         .iter()

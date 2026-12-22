@@ -107,6 +107,129 @@ fn reader() -> Result<&'static Reader, ReadError> {
         .map_err(Clone::clone)
 }
 
+/// How many of a page's longest lines are read to tell which way up it is.
+const TURN_LINES: usize = 8;
+/// How many lines near the top and bottom edge are read.
+const MARGIN_LINES: usize = 8;
+/// How far from the top or bottom edge a page number is looked for, as a share
+/// of the page.
+const MARGIN: f64 = 0.12;
+/// The fewest characters, each counted by how surely it was read, that say
+/// which way up a page is.
+const TURN_EVIDENCE: f32 = 12.0;
+/// How many times more than the other way up the best way must read.
+const TURN_LEAD: f32 = 1.5;
+
+/// What a page's text says about how it lies.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PageText {
+    /// How far to turn the page clockwise to read it: 0, 90, 180 or 270.
+    /// `None` when too little could be read to say.
+    pub turn: Option<u16>,
+    /// The lines near its top and bottom edge once turned, where page numbers
+    /// are printed.
+    pub margins: Vec<String>,
+}
+
+/// Tell which way up a page is, and read the lines at its top and bottom.
+/// Only a few lines are read, so this is much faster than [`read_text`].
+pub fn page_text(image: &Rgb) -> Result<PageText, ReadError> {
+    let mut found = PageText::default();
+    if image.width == 0 || image.height == 0 {
+        return Ok(found);
+    }
+    let reader = reader()?;
+    let smaller =
+        fitted(image.width, image.height).map(|(width, height)| resized(image, width, height));
+    let work = smaller.as_ref().unwrap_or(image);
+    let quads = reader.detect(work)?;
+    let sides = |quad: &Quad| (length(quad[0], quad[1]), length(quad[0], quad[3]));
+    // A short word may be as tall as it is wide: only clear lines say which
+    // way the text runs.
+    let mut long: Vec<&Quad> = quads
+        .iter()
+        .filter(|quad| {
+            let (across, down) = sides(quad);
+            across.max(down) >= 2.0 * across.min(down)
+        })
+        .collect();
+    long.sort_by(|a, b| {
+        let longest = |quad: &Quad| sides(quad).0.max(sides(quad).1);
+        longest(b).total_cmp(&longest(a))
+    });
+    long.truncate(TURN_LINES);
+    let (lying, standing): (Vec<Quad>, Vec<Quad>) = long
+        .into_iter()
+        .partition(|quad| sides(quad).0 > sides(quad).1);
+    let sideways = standing.len() > lying.len();
+    let chosen = if sideways { standing } else { lying };
+    if chosen.is_empty() {
+        return Ok(found);
+    }
+    let (right, bottom) = (work.width as f64 - 1.0, work.height as f64 - 1.0);
+    let flipped = |quads: &[Quad]| -> Vec<Quad> {
+        quads
+            .iter()
+            .map(|quad| clockwise(quad.map(|[x, y]| [right - x, bottom - y])))
+            .collect()
+    };
+    let turned_around = work.upside_down();
+    let evidence = |lines: Vec<ReadLine>| -> f32 {
+        lines
+            .iter()
+            .map(|line| {
+                line.text.chars().filter(|c| c.is_alphanumeric()).count() as f32 * line.score
+            })
+            .sum()
+    };
+    let as_is = evidence(reader.lines(work, &chosen, [1.0; 2])?);
+    let around = evidence(reader.lines(&turned_around, &flipped(&chosen), [1.0; 2])?);
+    if as_is.max(around) < TURN_EVIDENCE || as_is.max(around) < TURN_LEAD * as_is.min(around) {
+        return Ok(found);
+    }
+    let upright = as_is > around;
+    // The recognizer gets a standing line turned a quarter to the left, so
+    // one that reads as it is needs that turn: 270 degrees clockwise.
+    let turn = match (sideways, upright) {
+        (false, true) => 0,
+        (false, false) => 180,
+        (true, true) => 270,
+        (true, false) => 90,
+    };
+    found.turn = Some(turn);
+    // How far down the turned page a line is, from 0 to 1.
+    let down = |quad: &Quad| {
+        let (x, y) = (
+            quad.iter().map(|corner| corner[0]).sum::<f64>() / 4.0 / work.width as f64,
+            quad.iter().map(|corner| corner[1]).sum::<f64>() / 4.0 / work.height as f64,
+        );
+        match turn {
+            90 => x,
+            180 => 1.0 - y,
+            270 => 1.0 - x,
+            _ => y,
+        }
+    };
+    let mut edge: Vec<Quad> = quads
+        .iter()
+        .filter(|quad| !(MARGIN..=1.0 - MARGIN).contains(&down(quad)))
+        .copied()
+        .collect();
+    // The lines nearest an edge first: that is where a page number is.
+    edge.sort_by(|a, b| {
+        let near = |quad: &Quad| down(quad).min(1.0 - down(quad));
+        near(a).total_cmp(&near(b))
+    });
+    edge.truncate(MARGIN_LINES);
+    let lines = if upright {
+        reader.lines(work, &edge, [1.0; 2])?
+    } else {
+        reader.lines(&turned_around, &flipped(&edge), [1.0; 2])?
+    };
+    found.margins = lines.into_iter().map(|line| line.text).collect();
+    Ok(found)
+}
+
 /// Read the lines of text in a picture, from the top, left to right.
 pub fn read_text(image: &Rgb) -> Result<Vec<ReadLine>, ReadError> {
     let [upright, _] = read(image, false)?;
@@ -650,6 +773,8 @@ mod tests {
 
     #[test]
     fn a_blank_picture_has_no_text() {
-        assert_eq!(read_text(&Rgb::filled(200, 60, [255; 3])), Ok(Vec::new()));
+        let blank = Rgb::filled(200, 60, [255; 3]);
+        assert_eq!(read_text(&blank), Ok(Vec::new()));
+        assert_eq!(page_text(&blank), Ok(PageText::default()));
     }
 }

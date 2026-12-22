@@ -462,14 +462,21 @@ fn a_stored_record_reads_and_shows_every_field() {
             "matched_version": "A", "student": {"student_id": "1001", "name": "Ada Lovelace"},
             "removed_submission": null,
         }],
-        "excluded_pages": [2], "findings": [{"page": null, "severity": "warning", "detail": "Blank."}],
+        "excluded_pages": [2], "findings": [{
+            "kind": "turned", "severity": "high", "detail": "Upside down.", "pages": [1],
+            "turn": 180, "order": [], "must_check": true,
+        }],
         "message": "Review.", "started": false, "assignment_version": null,
         "template_scores": {"1": {"A": [3, 4]}},
         "undo_arrangements": [{"groups": {"g1": [{"number": 1, "rotation": 0}]}, "excluded_pages": []}],
     });
     let path = scans_root(&course, "a").join(&batch.id).join("batch.json");
-    std::fs::write(&path, json.to_string()).unwrap();
+    // What looking at the pages found is kept, but not shown.
+    let mut stored = json.clone();
+    stored["page_checks"] = serde_json::json!({"1": {"turn": 180, "dpi": 300}});
+    std::fs::write(&path, stored.to_string()).unwrap();
     let read = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(read.page_checks[&1].turn, Some(180));
     assert_eq!(read.status, ScanStatus::Review);
     assert_eq!(read.groups[0].pages[0].rotation, 90);
     assert_eq!(read.template_scores[&1]["A"], vec![3, 4]);

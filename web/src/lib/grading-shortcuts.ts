@@ -154,13 +154,36 @@ const browserKeys = {
   always: ['F1', 'F3', 'F5', 'F6', 'F7', 'F11', 'F12'],
 };
 
+/** The keys with a name, rather than a character, that a shortcut may use.
+ * Enter to Escape are listed so `keyError` can give its more exact reason. */
+const namedKeys = new Set(
+  (
+    'ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Insert ' +
+    'Enter Space Backspace Delete Tab Escape'
+  ).split(' ')
+);
+
+/** Whether a keyboard has this key: one character, F1 to F24, or a name in
+ * `namedKeys`. The hotkeys library accepts any capitalized word, so a saved
+ * shortcut such as `Teleport`, which no key press matches, would be kept. */
+function isRealKey(key: string) {
+  // Spread counts characters, so one outside the basic Unicode range is one.
+  return (
+    [...key].length === 1 ||
+    /^F([1-9]|1\d|2[0-4])$/.test(key) ||
+    namedKeys.has(key)
+  );
+}
+
+/** Why a key cannot be a grading shortcut, or undefined when it can. */
 function keyError(key: string, event?: KeyboardEvent) {
   const validation = validateHotkey(key);
   const parsed = parseHotkey(key);
   if (
     !validation.valid ||
     validation.warnings.length ||
-    parsed.key === undefined
+    parsed.key === undefined ||
+    !isRealKey(parsed.key)
   )
     return 'Choose a letter, number, arrow, or function key, with optional modifiers.';
   if (

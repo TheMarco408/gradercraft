@@ -5389,14 +5389,31 @@ export interface components {
                 [key: string]: components["schemas"]["PageMatch"];
             };
         };
-        /** ScanFinding */
+        /**
+         * ScanFinding
+         * @description Something the scan check found. `pages` is empty when it is about the whole scan. `turn` is the rotation that puts turned pages right; `order` is a paper's pages in their right order, empty when that is not certain. `must_check` findings are confirmed before submissions are made.
+         */
         ScanFinding: {
-            /** Page */
-            page: number | null;
-            /** Severity */
-            severity: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "turned" | "page_order" | "coarse" | "cut_off" | "page_count" | "blank";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
             /** Detail */
             detail: string;
+            /** Pages */
+            pages: number[];
+            /** Turn */
+            turn: (0 | 90 | 180 | 270) | null;
+            /** Order */
+            order: number[];
+            /** Must Check */
+            must_check: boolean;
         };
         /** ScanGroup */
         ScanGroup: {
