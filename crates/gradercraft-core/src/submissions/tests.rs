@@ -162,25 +162,207 @@ fn a_grade_is_saved_once_and_refused_when_the_answer_changed() {
 }
 
 #[test]
-fn a_marked_choice_is_scored_by_the_key_and_typed_text_is_not() {
+fn a_marked_choice_is_right_or_wrong_and_a_typed_one_only_right() {
     let (_dir, course) = course_with_key(KEY);
     let ids = ids(&course, KEY);
     for (text, source, points) in [
         ("b)", Some(MARKED_CHOICE), Some(4.0)),
         ("A", Some(MARKED_CHOICE), Some(0.0)),
-        ("B", Some("typed"), None),
+        (" B. ", Some("typed"), Some(4.0)),
+        ("a", Some("typed"), None),
     ] {
         let paper = paper("Ann", &[(&ids[0], text, source)]);
         let id = publish(&course, "a", paper, &HashMap::new(), text).unwrap();
-        let scored = score_marked_choices(&course, "a", id).unwrap();
+        let scored = score_by_key(&course, "a", id).unwrap();
         assert_eq!(scored, usize::from(points.is_some()));
         assert_eq!(
             answer(&course, "a", id, &ids[0]).unwrap().points_awarded,
             points
         );
         // Again: a graded answer is left alone.
-        assert_eq!(score_marked_choices(&course, "a", id).unwrap(), 0);
+        assert_eq!(score_by_key(&course, "a", id).unwrap(), 0);
     }
+}
+
+/// The points the key gives `text` for a 4-point question with these bullets
+/// under it, read `sure` percent well.
+fn typed(question: &str, text: &str, sure: Option<f64>) -> Option<f64> {
+    let key = format!("---\ntitle: Quiz\n---\n\n- (4 points) Q\n{question}");
+    let (_dir, course) = course_with_key(&key);
+    let ids = ids(&course, &key);
+    let mut paper = paper("Ann", &[(&ids[0], text, Some(READ_BY_AI))]);
+    paper.questions[0].response_confidence = sure;
+    let id = publish(&course, "a", paper, &HashMap::new(), "k").unwrap();
+    score_by_key(&course, "a", id).unwrap();
+    answer(&course, "a", id, &ids[0]).unwrap().points_awarded
+}
+
+#[test]
+fn typed_answers_that_match_the_key_get_full_points_and_others_none() {
+    let truth = "  - **Correct**\n    - True\n";
+    let several = "  - **Choices**\n    - A) Red\n    - B) Blue\n    - C) Green\n  - **Correct**\n    - A\n    - C\n";
+    let number = "  - **Correct**\n    - 42 ±0.5 mL\n";
+    let text = "  - **Correct**\n    - Quick Sort\n    - quicksort\n";
+    for (question, right, wrong) in [
+        (
+            truth,
+            &["true", "T", "yes", "1", "A"][..],
+            &["False", "maybe", "B"][..],
+        ),
+        (several, &["A, C", "c a", "AC"], &["A", "A, B, C", "B"]),
+        (
+            number,
+            &["42", "42.5", "= 41.5 mL"],
+            &["43", "42 L", "42 or 50", "42/2", "about 42"],
+        ),
+        (
+            text,
+            &["quicksort", " QUICK   sort "],
+            &["quick sorting", "merge sort"],
+        ),
+    ] {
+        for given in right {
+            assert_eq!(typed(question, given, None), Some(4.0), "{given}");
+        }
+        for given in wrong {
+            // Never zero: a person may still give it points.
+            assert_eq!(typed(question, given, None), None, "{given}");
+        }
+    }
+    assert_eq!(typed(text, "quicksort", Some(59.0)), None);
+    assert_eq!(typed(text, "quicksort", Some(60.0)), Some(4.0));
+}
+
+/// A course with one paper, `name`'s with the ID `sid`.
+fn paper_of(name: &str, sid: &str) -> (tempfile::TempDir, Course, i64) {
+    let (dir, course) = course_with_key(KEY);
+    let read = SubmissionDocument {
+        student_id: sid.into(),
+        name_confidence: Some(90.0),
+        ..paper(name, &[])
+    };
+    let id = publish(&course, "a", read, &HashMap::new(), "k").unwrap();
+    (dir, course, id)
+}
+
+fn suggest(course: &Course, id: i64, name: &str, sid: &str, by: &str) -> StudentSuggestion {
+    let student = Named {
+        name,
+        student_id: sid,
+    };
+    suggest_other_student(course, "a", id, student, " Name on page 2. ", Some(by)).unwrap()
+}
+
+#[test]
+fn a_grader_fills_in_or_confirms_a_student_but_never_replaces_one() {
+    let (_dir, course, id) = paper_of("", "");
+    let fill = |name: &str, sid: &str| fill_in_student(&course, "a", id, name, sid);
+    assert_eq!(fill(" Ann  Li ", "7").unwrap().student_name, "Ann Li");
+    // The page may have been opened before Ann was chosen: still refused.
+    for (name, sid) in [("Bo Diaz", "9"), ("Ann Li", "9"), ("", "")] {
+        assert!(matches!(fill(name, sid), Err(SubmissionError::Conflict(_))));
+    }
+
+    let (_dir, course, id) = paper_of("Ann Li", "7");
+    let confirmed = fill_in_student(&course, "a", id, "Ann Li", "7").unwrap();
+    assert_eq!(confirmed.match_percent, None);
+    assert_eq!(confirmed.student_name, "Ann Li");
+}
+
+#[test]
+fn a_suggested_student_waits_and_is_approved_or_dismissed_once() {
+    let (_dir, course, id) = paper_of("Ann Li", "7");
+    let student = || course.submissions("a").unwrap()[0].student_name.clone();
+    let decide = |suggestion: &StudentSuggestion, approve| {
+        decide_student(&course, "a", suggestion.id, approve, None)
+    };
+    let waiting = |by| student_suggestions(&course, "a", by).unwrap();
+
+    // The newer one of the same person replaces the older.
+    suggest(&course, id, "Cy Ray", "8", "ta");
+    let bo = suggest(&course, id, "Bo Diaz", "9", "ta");
+    assert_eq!((bo.current_name.as_str(), bo.outdated), ("Ann Li", false));
+    assert_eq!(bo.reason, "Name on page 2.");
+    assert_eq!(waiting(None), std::slice::from_ref(&bo));
+    assert_eq!(waiting(Some("ta")).len(), 1);
+    assert!(waiting(Some("someone else")).is_empty());
+    assert_eq!(student(), "Ann Li");
+
+    let approved = decide(&bo, true).unwrap();
+    assert_eq!(approved.status, "approved");
+    assert_eq!(approved.decided_by.as_deref(), Some("teacher"));
+    assert_eq!(student(), "Bo Diaz");
+    assert!(matches!(
+        decide(&bo, false),
+        Err(SubmissionError::NotFound(_))
+    ));
+
+    let ann = suggest(&course, id, "Ann Li", "7", "ta");
+    assert_eq!(decide(&ann, false).unwrap().status, "dismissed");
+    assert_eq!(student(), "Bo Diaz");
+    assert!(waiting(None).is_empty());
+}
+
+#[test]
+fn a_suggestion_does_not_overwrite_a_student_chosen_since() {
+    let (_dir, course, id) = paper_of("Ann Li", "7");
+    let bo = suggest(&course, id, "Bo Diaz", "9", "ta");
+    set_student(&course, "a", id, "Cy Ray", "8").unwrap();
+    let waiting = student_suggestions(&course, "a", None).unwrap();
+    assert!(waiting[0].outdated);
+    assert_eq!(waiting[0].current_name, "Cy Ray");
+    assert!(matches!(
+        decide_student(&course, "a", bo.id, true, None),
+        Err(SubmissionError::Conflict(_))
+    ));
+    assert_eq!(course.submissions("a").unwrap()[0].student_name, "Cy Ray");
+    decide_student(&course, "a", bo.id, false, None).unwrap();
+}
+
+#[test]
+fn a_suggestion_needs_a_paper_with_a_student_another_name_and_a_reason() {
+    let (_dir, course, id) = paper_of("Ann Li", "7");
+    let ask = |course: &Course, id, name, sid, reason| {
+        let student = Named {
+            name,
+            student_id: sid,
+        };
+        suggest_other_student(course, "a", id, student, reason, Some("ta")).unwrap_err()
+    };
+    for (name, sid, reason) in [
+        ("Bo Diaz", "9", " "),
+        (" ", "9", "why"),
+        ("Ann  Li", "7", "why"),
+    ] {
+        let refused = ask(&course, id, name, sid, reason);
+        assert!(matches!(refused, SubmissionError::Invalid(_)), "{refused}");
+    }
+    assert!(matches!(
+        ask(&course, 99, "Bo", "9", "why"),
+        SubmissionError::NotFound(_)
+    ));
+    let (_dir, course, id) = paper_of("", "");
+    assert!(matches!(
+        ask(&course, id, "Bo", "9", "why"),
+        SubmissionError::Conflict(_)
+    ));
+}
+
+#[test]
+fn the_key_leaves_an_answer_someone_graded_or_commented_on() {
+    let (_dir, course) = course_with_key(KEY);
+    let ids = ids(&course, KEY);
+    let read = paper("Ann", &[(&ids[1], "because", None), (&ids[2], "so", None)]);
+    let id = publish(&course, "a", read, &HashMap::new(), "k").unwrap();
+    let save = |question: &str, labels: &[&str]| {
+        let before = answer(&course, "a", id, question).unwrap();
+        save_grade(&course, "a", id, question, &edit(&before, labels), None).unwrap();
+    };
+    save(&ids[1], &["Incorrect"]);
+    save(&ids[2], &[]);
+    assert_eq!(score_by_key(&course, "a", id).unwrap(), 0);
+    let points = |question| answer(&course, "a", id, question).unwrap().points_awarded;
+    assert_eq!((points(&ids[1]), points(&ids[2])), (Some(0.0), None));
 }
 
 #[test]

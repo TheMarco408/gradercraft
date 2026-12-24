@@ -500,14 +500,12 @@ fn save(
         version,
         (&stored, &regions, &source),
         (&map, &updated),
+        |db| set_check(db, assignment_id, version, status, &reasons, None),
     )
     .map_err(|e| match e {
         AssignmentError::Conflict(_) | AssignmentError::NotFound => CHANGED.to_string(),
         other => failed(other.to_string()),
-    })?;
-    course
-        .write(|db| set_check(db, assignment_id, version, status, &reasons, None))
-        .map_err(|e| failed(e.to_string()))
+    })
 }
 
 #[cfg(test)]

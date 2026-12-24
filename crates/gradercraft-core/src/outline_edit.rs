@@ -721,97 +721,128 @@ fn write_outline(
     new_source: Option<&str>,
     moved: Option<&BoxChanges>,
 ) -> Result<(), AssignmentError> {
-    let expected_source = expected.source;
     course.write(|db| {
-        // The boxes read before this write must still be the stored ones:
-        // two saves at once must not overwrite each other.
-        let row: Option<(String, String)> = db
-            .query_row(
-                "SELECT template, regions FROM outlines WHERE assignment_id=?1 AND version=?2",
-                [assignment_id, version],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let unchanged = row.is_some_and(|(stored_template, stored_regions)| {
-            stored_template == expected.template
-                && serde_json::from_str::<Value>(&stored_regions).ok().as_ref()
-                    == Some(expected.regions)
-        });
-        if !unchanged {
-            return Ok(Err(AssignmentError::Conflict(
-                "This outline changed. Reload it before saving.".into(),
-            )));
-        }
-        let stored: Option<String> = db
-            .query_row(
-                "SELECT source FROM assignments WHERE id=?1",
-                [assignment_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(stored) = stored else {
-            return Ok(Err(AssignmentError::NotFound));
-        };
-        if stored != expected_source {
-            return Ok(Err(AssignmentError::Conflict(
-                "This assignment changed. Reopen it before saving.".into(),
-            )));
-        }
-        let graded = db
-            .query_row(
-                "SELECT 1 FROM submissions WHERE assignment_id=?1 LIMIT 1",
-                [assignment_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if graded && moved.is_none() {
-            return Ok(Err(AssignmentError::Conflict(
-                "Assignments with submissions cannot change their outline.".into(),
-            )));
-        }
-        if let Some(source) = new_source.filter(|source| *source != stored) {
-            let document = match parse_qa_markdown(source) {
-                Ok(document) => document,
-                Err(e) => return Ok(Err(e.into())),
-            };
-            db.execute(
-                "UPDATE assignments SET source=?1, title=?2 WHERE id=?3",
-                [source, &assignments::title_of(&document), assignment_id],
-            )?;
-        }
-        upsert_outline(db, assignment_id, version, template, regions)?;
-        if let Some(moved) = moved.filter(|moved| moved.any()) {
-            queue_recuts(db, assignment_id, version, moved)?;
-        }
-        record_event(db, assignment_id, "assignment")?;
-        Ok(Ok(()))
+        write_outline_in(
+            db,
+            assignment_id,
+            version,
+            (template, regions),
+            expected,
+            new_source,
+            moved,
+        )
     })?
 }
 
+/// [`write_outline`] inside a transaction that may write more. The inner
+/// error is a refusal, found before anything is written.
+fn write_outline_in(
+    db: &rusqlite::Connection,
+    assignment_id: &str,
+    version: &str,
+    (template, regions): (&str, &Value),
+    expected: Expected<'_>,
+    new_source: Option<&str>,
+    moved: Option<&BoxChanges>,
+) -> Result<Result<(), AssignmentError>, CourseError> {
+    let expected_source = expected.source;
+    // The boxes read before this write must still be the stored ones:
+    // two saves at once must not overwrite each other.
+    let row: Option<(String, String)> = db
+        .query_row(
+            "SELECT template, regions FROM outlines WHERE assignment_id=?1 AND version=?2",
+            [assignment_id, version],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let unchanged = row.is_some_and(|(stored_template, stored_regions)| {
+        stored_template == expected.template
+            && serde_json::from_str::<Value>(&stored_regions).ok().as_ref()
+                == Some(expected.regions)
+    });
+    if !unchanged {
+        return Ok(Err(AssignmentError::Conflict(
+            "This outline changed. Reload it before saving.".into(),
+        )));
+    }
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT source FROM assignments WHERE id=?1",
+            [assignment_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(stored) = stored else {
+        return Ok(Err(AssignmentError::NotFound));
+    };
+    if stored != expected_source {
+        return Ok(Err(AssignmentError::Conflict(
+            "This assignment changed. Reopen it before saving.".into(),
+        )));
+    }
+    let graded = db
+        .query_row(
+            "SELECT 1 FROM submissions WHERE assignment_id=?1 LIMIT 1",
+            [assignment_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if graded && moved.is_none() {
+        return Ok(Err(AssignmentError::Conflict(
+            "Assignments with submissions cannot change their outline.".into(),
+        )));
+    }
+    if let Some(source) = new_source.filter(|source| *source != stored) {
+        let document = match parse_qa_markdown(source) {
+            Ok(document) => document,
+            Err(e) => return Ok(Err(e.into())),
+        };
+        db.execute(
+            "UPDATE assignments SET source=?1, title=?2 WHERE id=?3",
+            [source, &assignments::title_of(&document), assignment_id],
+        )?;
+    }
+    upsert_outline(db, assignment_id, version, template, regions)?;
+    if let Some(moved) = moved.filter(|moved| moved.any()) {
+        queue_recuts(db, assignment_id, version, moved)?;
+    }
+    record_event(db, assignment_id, "assignment")?;
+    Ok(Ok(()))
+}
+
 /// Save the outline made of found answer areas, unless the key or the stored
-/// outline (`template`, `regions`, `source`) changed meanwhile.
+/// outline (`template`, `regions`, `source`) changed meanwhile. `finish`
+/// records the search's result in the same transaction, so nobody sees the
+/// new outline while the search still seems to be running.
 pub(crate) fn write_found(
     course: &Course,
     assignment_id: &str,
     version: &str,
     (template, regions, source): (&str, &Value, &str),
     (found, updated): (&Value, &str),
+    finish: impl FnOnce(&rusqlite::Connection) -> Result<(), CourseError>,
 ) -> Result<(), AssignmentError> {
     let expected = Expected {
         source,
         template,
         regions,
     };
-    write_outline(
-        course,
-        assignment_id,
-        version,
-        (template, found),
-        expected,
-        Some(updated),
-        None,
-    )
+    course.write(|db| {
+        let written = write_outline_in(
+            db,
+            assignment_id,
+            version,
+            (template, found),
+            expected,
+            Some(updated),
+            None,
+        )?;
+        if written.is_ok() {
+            finish(db)?;
+        }
+        Ok(written)
+    })?
 }
 
 /// Queue every paper of the version to have its moved answers cut again.

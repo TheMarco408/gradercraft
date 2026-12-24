@@ -226,7 +226,7 @@ export const helpTopics: HelpTopic[] = [
     id: 'read-answers',
     title: 'Read handwritten answers into text',
     description:
-      'Turn answer pictures into text with your AI assistant first, a built-in AI with an API key second, or a local model (weaker for handwriting). Without AI you grade from the answer picture. A circled multiple-choice answer is read from the scan without AI and scored by the answer key at once.',
+      'Turn answer pictures into text with your AI assistant first, a built-in AI with an API key second, or a local model (weaker for handwriting). Without AI you grade from the answer picture. A circled multiple-choice answer is read from the scan without AI and scored by the answer key at once. A written answer that says exactly what the key says gets full points too; any other is left for you.',
     where: 'An assignment → Submissions → Read answers',
     keywords: [
       'ocr',

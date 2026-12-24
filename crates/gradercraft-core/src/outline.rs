@@ -6,7 +6,7 @@
 //! overlay of submissions) are empty for an assignment without submissions,
 //! the only kind whose versions can change.
 
-use crate::assignments::{AssignmentError, source as stored_source};
+use crate::assignments::{AssignmentError, source_in};
 use crate::course::{Course, CourseError};
 use crate::qa::{OrderedMap, QaDocument, QaQuestion, parse_qa_markdown};
 use rusqlite::OptionalExtension;
@@ -435,7 +435,21 @@ pub fn assignment_outline(
     assignment_id: &str,
     version: Option<&str>,
 ) -> Result<AssignmentOutline, AssignmentError> {
-    let text = stored_source(course, assignment_id)?;
+    let lock = outline_lock(course, assignment_id)?;
+    // The key, its answer areas and their status are read in one transaction.
+    // Read apart, a key saved in between gave the questions of the old key
+    // with the areas of the new one.
+    course.read(|db| Ok(outline_now(db, assignment_id, version, lock)))?
+}
+
+/// [`assignment_outline`], from what one transaction sees.
+fn outline_now(
+    db: &rusqlite::Connection,
+    assignment_id: &str,
+    version: Option<&str>,
+    lock: Option<OutlineLock>,
+) -> Result<AssignmentOutline, AssignmentError> {
+    let text = source_in(db, assignment_id)?.ok_or(AssignmentError::NotFound)?;
     let document = parse_qa_markdown(&text)?;
     let versions = outline_versions(&document);
     let version = match version {
@@ -448,8 +462,7 @@ pub fn assignment_outline(
             ));
         }
     };
-    let lock = outline_lock(course, assignment_id)?;
-    let (outlines, style_id, checks, submissions, recut, sources) = course.read(|db| {
+    let stored = || -> Result<_, CourseError> {
         let mut statement =
             db.prepare("SELECT version, template, regions FROM outlines WHERE assignment_id=?1")?;
         let rows = statement.query_map([assignment_id], |row| {
@@ -508,7 +521,8 @@ pub fn assignment_outline(
         let recut = recut_status(db, assignment_id)?;
         let sources = submission_sources(db, assignment_id, &version)?;
         Ok((outlines, style, checks, submissions, recut, sources))
-    })?;
+    };
+    let (outlines, style_id, checks, submissions, recut, sources) = stored()?;
     let stored = outlines
         .iter()
         .find(|(key, _)| *key == version)
@@ -695,6 +709,46 @@ mod tests {
         assert!(updated.version_questions.get("B").unwrap().is_empty());
         let copied = add_version(&document, "B", Some("A")).unwrap();
         assert_eq!(copied.version_questions.get("B").unwrap().len(), 2);
+    }
+
+    /// A key and its status are saved together again and again while the
+    /// outline is read: every outline must hold a pair saved together.
+    #[test]
+    fn an_outline_is_never_half_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
+        let save = |source: &str, status: &str| {
+            course
+                .write(|db| {
+                    db.execute("DELETE FROM area_checks", [])?;
+                    db.execute("UPDATE assignments SET source=?1", [source])?;
+                    db.execute(
+                        "INSERT INTO area_checks SELECT id, '', ?1, '[]', NULL FROM assignments",
+                        [status],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let id = crate::assignments::create(&course, ONE).unwrap().id;
+        let shorter = ONE.split("\n- (6 points)").next().unwrap();
+        save(ONE, "unchecked");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..100 {
+                    save(shorter, "checked");
+                    save(ONE, "unchecked");
+                }
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let read = assignment_outline(&course, &id, None).unwrap();
+                let status = read.area_check.unwrap().status;
+                let expected = if status == "checked" { 1 } else { 2 };
+                assert_eq!(read.outline.questions.len(), expected, "{status}");
+            }
+        });
     }
 
     #[test]

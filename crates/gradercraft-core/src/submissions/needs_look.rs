@@ -10,6 +10,7 @@
 //! student itself, and leaves them out while grading is anonymous.
 
 use super::key_change::{graded_by_key, saved_answers};
+use super::model::READ_WELL_ENOUGH;
 use super::paper_boxes::{Source, source};
 use super::{
     Answer, MARKED_CHOICE, READ_ROUGHLY, SourceSegment, SubmissionDocument, SubmissionError,
@@ -27,8 +28,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// An AI's grade, or a name or ID, is doubted under this many percent.
 const SURE_ENOUGH: f64 = 80.0;
-/// A reading of an answer is doubted under this many percent.
-const READ_WELL_ENOUGH: f64 = 60.0;
 /// A student ID with fewer letters and digits was probably read wrong.
 const SHORTEST_ID: usize = 5;
 /// One zero is ordinary; a paper with only zeros needs this many to stand out.
@@ -342,12 +341,9 @@ fn check_answers(found: &mut Found<'_>, checks: &Checks<'_>) {
             && !checks.by_key.contains(&(paper.id, question.to_string()));
 
         // The percentage counts only while the answer still has that reading.
-        let percent = read_at_first.get(question).and_then(|first| {
-            first.response_confidence.filter(|_| {
-                first.response_text == answer.response_text
-                    && first.response_source == answer.response_source
-            })
-        });
+        let percent = read_at_first
+            .get(question)
+            .and_then(|first| first.confidence_in(answer));
         let text = answer.response_text.trim().to_lowercase();
         let blank = BLANK_WORDS.contains(&text.as_str());
         let badly_read = percent.is_some_and(|percent| percent < READ_WELL_ENOUGH);

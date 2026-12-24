@@ -17,6 +17,10 @@ pub const READ_BY_AI: &str = "vision-model";
 /// A rough reading from an older version: never graded from, and read again.
 pub const READ_ROUGHLY: &str = "tesseract";
 
+/// A reading less sure than this, from 0 to 100, is doubted: a person is asked
+/// to look at it, and the key gives it no points by its text.
+pub(super) const READ_WELL_ENOUGH: f64 = 60.0;
+
 /// Where an answer was cut from: the page of the paper's PDF (from 1) and
 /// `[x, y, width, height]` as fractions of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +62,17 @@ pub struct SubmissionQuestion {
     pub response_source: Option<String>,
     #[serde(default)]
     pub response_provider: Option<String>,
+}
+
+impl SubmissionQuestion {
+    /// How sure the first reading of this answer was, from 0 to 100, as long
+    /// as `answer` still has that reading. `None` when nobody can say.
+    pub(super) fn confidence_in(&self, answer: &Answer) -> Option<f64> {
+        self.response_confidence.filter(|_| {
+            self.response_text == answer.response_text
+                && self.response_source == answer.response_source
+        })
+    }
 }
 
 impl Default for SubmissionQuestion {

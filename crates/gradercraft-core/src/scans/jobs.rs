@@ -612,8 +612,8 @@ impl Worker<'_> {
                 &paper_key(batch, &batch.groups[index]),
             )?
         };
-        // Choices read from the student's mark are scored by the key at once.
-        submissions::score_marked_choices(self.course(), self.assignment_id, id)?;
+        // Circled choices, and text that matches the key, are scored at once.
+        submissions::score_by_key(self.course(), self.assignment_id, id)?;
         Ok(id)
     }
 }

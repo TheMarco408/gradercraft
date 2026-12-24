@@ -339,6 +339,19 @@ pub const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/api/assignments/{assignment_id}/change-requests/{request_id}/{decision}",
     ),
+    // Another student suggested for a paper, waiting for an instructor.
+    (
+        "GET",
+        "/api/assignments/{assignment_id}/student-suggestions",
+    ),
+    (
+        "POST",
+        "/api/assignments/{assignment_id}/student-suggestions/{suggestion_id}/{decision}",
+    ),
+    (
+        "POST",
+        "/api/assignments/{assignment_id}/submissions/{submission_id}/student-suggestions",
+    ),
     // Course settings and assignment styles, under /courses/{workspace_id}/.
     // Style `preview` and `pages` wait for the PDF generator.
     ("GET", "/api/course/checks"),

@@ -743,6 +743,7 @@ fn forget_submissions(
             "feedback_jobs",
             "answers",
             "change_requests",
+            "student_suggestions",
             "regrade_requests",
         ] {
             db.execute(

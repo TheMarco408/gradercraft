@@ -10,14 +10,17 @@
 //! - **By choosing rubric items:** the same items stay chosen and the points
 //!   are worked out again. "Correct" on a question raised from 6 to 8 points
 //!   becomes 8.
-//! - **By the key alone** (a circled choice): the new key scores it again.
+//! - **By the key alone** (a circled choice, or text that matched the key): the
+//!   new key scores it again. Text that no longer matches is ungraded, because
+//!   the key never says that a written answer is wrong.
 //! - **By typing a score:** the score stays. If the question's points changed,
 //!   the answer is marked `key_changed` so a person looks at it again.
 
-use super::grading::{ACTOR_BY_KEY, key_grade, record};
+use super::grading::{ACTOR_BY_KEY, TrueFalse, key_grade, record};
 use super::{
-    Answer, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner, context_revision,
-    corrupt, graded_questions, points_for, queue_feedback, refresh_feedback, to_json,
+    Answer, MARKED_CHOICE, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner,
+    context_revision, corrupt, graded_questions, points_for, queue_feedback, refresh_feedback,
+    to_json,
 };
 use crate::answer_key::AnswerKeyReplaced;
 use crate::identity::longest_run;
@@ -185,11 +188,13 @@ pub(super) fn saved_answers(
 
 /// Give `before` its new question and work its grade out again. `labels` are
 /// its chosen rubric items under their new names, all of them in the new rubric.
+/// `scored_by_key` is given when the key scored it, with the new key's
+/// true/false questions.
 fn carried(
     before: Answer,
     question: &Question,
     labels: Vec<String>,
-    by_key: bool,
+    scored_by_key: Option<&TrueFalse>,
 ) -> Result<Change, SubmissionError> {
     let revision: i64 = before.revision.parse().map_err(corrupt)?;
     let points_changed = before.question.possible_points != question.possible_points;
@@ -202,20 +207,33 @@ fn carried(
         ..before.clone()
     };
 
-    if by_key {
+    if let Some(true_false) = scored_by_key {
         // Scored as if nobody had graded it yet, which is when the key scores.
         let ungraded = Answer {
             points_awarded: None,
             rubric_labels: Vec::new(),
             ..after.clone()
         };
-        if let Some(grade) = key_grade(&ungraded) {
+        if let Some(grade) = key_grade(&ungraded, true_false) {
             after.points_awarded = match grade.score_mode {
                 ScoreMode::Rubric => points_for(question, &grade.rubric_labels)?,
                 ScoreMode::Manual => grade.points_awarded,
             };
             after.rubric_labels = grade.rubric_labels;
             after.score_mode = grade.score_mode;
+            return Ok(Change {
+                before,
+                after,
+                by_key: true,
+            });
+        }
+        // Text that matched the old key but not this one: the key can no
+        // longer say what it is worth, so a person grades it. Recorded as the
+        // key's change, so that undoing it scores the answer again.
+        if before.response_source.as_deref() != Some(MARKED_CHOICE) {
+            after.points_awarded = None;
+            after.rubric_labels = Vec::new();
+            after.score_mode = ScoreMode::Rubric;
             return Ok(Change {
                 before,
                 after,
@@ -269,6 +287,7 @@ pub(crate) fn carry_to_key(
     let key = KeyQuestions::of(document);
     let edited = edited.map(|(version, id)| (key.version_or_first(version), id));
     let by_key = graded_by_key(db, assignment_id)?;
+    let true_false = TrueFalse::of(document);
     let mut changes = Vec::new();
     // How many saved grades use each rubric item that is gone.
     let mut gone: BTreeMap<String, usize> = BTreeMap::new();
@@ -307,7 +326,8 @@ pub(crate) fn carry_to_key(
             continue;
         }
         let place = (before.submission_id, before.question.id.clone());
-        changes.push(carried(before, question, labels, by_key.contains(&place))?);
+        let scored_by_key = by_key.contains(&place).then_some(&true_false);
+        changes.push(carried(before, question, labels, scored_by_key)?);
     }
 
     if let Some((label, count)) = gone.into_iter().max_by_key(|(_, count)| *count) {

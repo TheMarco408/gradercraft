@@ -234,7 +234,6 @@ pub fn render_pdf(
                     }
                     surface.set_fill(Some(fill(*color)));
                     surface.set_stroke(None);
-                    let origin = Point::from_xy(*x as f32, *y as f32);
                     if *slant {
                         // x moves right by the slant times the height above the baseline.
                         let k = FAUX_ITALIC_SLANT as f32;
@@ -247,14 +246,21 @@ pub fn render_pdf(
                             0.0,
                         ));
                     }
-                    surface.draw_text(
-                        origin,
-                        fonts.face(*font).font.clone(),
-                        *size as f32,
-                        text,
-                        false,
-                        TextDirection::Auto,
-                    );
+                    let face = fonts.face(*font);
+                    let mut from = *x;
+                    // More than one piece only with subscripts or superscripts.
+                    for piece in face.pieces(text) {
+                        let piece_size = size * piece.scale;
+                        surface.draw_text(
+                            Point::from_xy(from as f32, (y + size * piece.drop) as f32),
+                            face.font.clone(),
+                            piece_size as f32,
+                            &piece.text,
+                            false,
+                            TextDirection::Auto,
+                        );
+                        from += face.text_length(&piece.text, piece_size);
+                    }
                     if *slant {
                         surface.pop();
                     }

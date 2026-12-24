@@ -160,6 +160,19 @@ pub fn merge_agent_work(
             message,
         });
     }
+    // Last, so that the assistant's own grade for an answer it just read comes
+    // first: after the key's grade it would only be a change request.
+    for reading in &result.readings {
+        if reading.outcome == ReadingOutcome::Saved {
+            let read = super::answer(
+                course,
+                assignment_id,
+                reading.submission_id,
+                &reading.question_id,
+            )?;
+            super::score_answers_by_key(course, assignment_id, &[read])?;
+        }
+    }
     Ok(result)
 }
 

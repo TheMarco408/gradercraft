@@ -1,3 +1,7 @@
+/**
+ * The Submissions page: whose paper each submission is, how far it is graded,
+ * and which students have none.
+ */
 import {
   Fragment,
   useDeferredValue,
@@ -40,6 +44,11 @@ import {
   type Student,
 } from '@/api/roster';
 import { submissionsQuery, type Submission } from '@/api/queries';
+import {
+  studentSuggestionsQuery,
+  suggestStudent,
+  type StudentSuggestion,
+} from '@/api/student-suggestions';
 import { outlineQuery } from '@/api/outline';
 import {
   scanBusy,
@@ -53,6 +62,7 @@ import { errorMessage } from '@/lib/error-message';
 import { searchable } from '@/lib/search';
 import { unconfirmed } from '@/lib/unconfirmed';
 import { ConfirmMatches } from '@/components/confirm-matches';
+import { StudentSuggestions } from '@/components/student-suggestions';
 import { ReadAnswers } from '@/components/read-answers';
 import { PageHeading } from '@/components/page-heading';
 import { FilterTabs } from '@/components/filter-tabs';
@@ -68,6 +78,7 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Popover,
   PopoverContent,
@@ -138,9 +149,23 @@ export default function SubmissionsPage() {
     enabled: loaded.students !== null,
   });
   const client = useQueryClient();
-  // Only instructors remove a submission or see what was removed.
   const auth = useQuery(authQuery).data;
-  const canRemove = isInstructor(auth);
+  const instructor = isInstructor(auth);
+  // Only instructors remove a submission or see what was removed.
+  const canRemove = instructor;
+  // A grader cannot replace a paper's student, only suggest another. Wait for
+  // the answer about who this is, so an instructor is never shown that form.
+  const suggestOnly = auth !== undefined && !instructor;
+  const suggestions = useQuery({
+    ...studentSuggestionsQuery(assignment.id),
+    enabled: suggestOnly,
+  });
+  const suggested = new Map(
+    (suggestOnly ? (suggestions.data ?? []) : []).map((item) => [
+      item.submission_id,
+      item,
+    ])
+  );
   const removed = useQuery({
     ...removedSubmissionsQuery(assignment.id),
     enabled: canRemove,
@@ -364,6 +389,7 @@ export default function SubmissionsPage() {
           error={error || refreshError}
         />
       )}
+      {instructor && <StudentSuggestions assignmentId={assignment.id} />}
       {items.length === 0 && students.length === 0 ? (
         <Empty className="border py-16">
           <EmptyHeader>
@@ -483,6 +509,8 @@ export default function SubmissionsPage() {
                 holders={holders}
                 hasVersions={hasVersions}
                 canRemove={canRemove}
+                suggestOnly={suggestOnly}
+                suggested={suggested.get(row.submission.id)}
                 onEdit={() => keep(row.submission.id)}
               />
             ))}
@@ -497,6 +525,8 @@ export default function SubmissionsPage() {
                       holders={holders}
                       hasVersions={hasVersions}
                       canRemove={canRemove}
+                      suggestOnly={suggestOnly}
+                      suggested={suggested.get(row.submission.id)}
                       onEdit={() => keep(row.submission.id)}
                     />
                   )}
@@ -631,6 +661,8 @@ function SubmissionRow({
   holders,
   hasVersions,
   canRemove,
+  suggestOnly,
+  suggested,
   onEdit,
 }: {
   assignmentId: string;
@@ -639,6 +671,10 @@ function SubmissionRow({
   holders: Map<string, number[]>;
   hasVersions: boolean;
   canRemove: boolean;
+  /** This person suggests another student instead of choosing one. */
+  suggestOnly: boolean;
+  /** What they suggested for this paper, while it waits. */
+  suggested: StudentSuggestion | undefined;
   onEdit: () => void;
 }) {
   const scores = Object.values(submission.question_scores);
@@ -658,6 +694,8 @@ function SubmissionRow({
           problem={problem}
           roster={roster}
           holders={holders}
+          suggestOnly={suggestOnly}
+          suggested={suggested}
           onEdit={onEdit}
         />
       </PeopleCell>
@@ -954,6 +992,8 @@ function StudentCell({
   problem,
   roster,
   holders,
+  suggestOnly,
+  suggested,
   onEdit,
 }: {
   assignmentId: string;
@@ -961,6 +1001,8 @@ function StudentCell({
   problem: Problem | null;
   roster: Student[];
   holders: Map<string, number[]>;
+  suggestOnly: boolean;
+  suggested: StudentSuggestion | undefined;
   onEdit: () => void;
 }) {
   const client = useQueryClient();
@@ -973,6 +1015,16 @@ function StudentCell({
   const shown = draft ?? submission;
   const selected = roster.find((student) => student.sid === shown.student_id);
   const name = shown.student_name.trim();
+  // A paper without a student is filled in directly, by anyone.
+  const suggesting = suggestOnly && Boolean(name || shown.student_id);
+
+  /** Send a suggestion; the paper keeps the student it has. */
+  async function suggest(identity: Identity, reason: string) {
+    await suggestStudent(assignmentId, submission.id, { ...identity, reason });
+    await client.invalidateQueries({
+      queryKey: studentSuggestionsQuery(assignmentId).queryKey,
+    });
+  }
 
   function save(identity: Identity) {
     setDraft(identity);
@@ -991,6 +1043,10 @@ function StudentCell({
         });
       } catch (cause) {
         setError(errorMessage(cause, 'Could not save. Try again.'));
+        // It may have been refused because the paper got a student meanwhile.
+        void client.invalidateQueries({
+          queryKey: submissionsQuery(assignmentId).queryKey,
+        });
       } finally {
         setDraft((current) => (current === identity ? null : current));
       }
@@ -1035,21 +1091,34 @@ function StudentCell({
       finalFocus={button}
       className="w-72"
     >
-      <NameForm
-        submissionId={submission.id}
-        initial={shown}
-        onCancel={() => setEntering(false)}
-        onSave={(identity) => {
-          setEntering(false);
-          save(identity);
-        }}
-      />
+      {suggesting ? (
+        <SuggestForm
+          submissionId={submission.id}
+          current={name || shown.student_id}
+          suggested={suggested}
+          onCancel={() => setEntering(false)}
+          onSuggest={async (identity, reason) => {
+            await suggest(identity, reason);
+            setEntering(false);
+          }}
+        />
+      ) : (
+        <NameForm
+          submissionId={submission.id}
+          initial={shown}
+          onCancel={() => setEntering(false)}
+          onSave={(identity) => {
+            setEntering(false);
+            save(identity);
+          }}
+        />
+      )}
     </PopoverContent>
   );
 
   return (
     <div className="grid justify-items-start gap-0.5">
-      {roster.length ? (
+      {roster.length && !suggesting ? (
         <>
           <StudentPicker
             open={picking}
@@ -1108,6 +1177,11 @@ function StudentCell({
         !draft && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <StatusLine submission={submission} problem={problem} />
+            {suggested && (
+              <p className="text-xs text-muted-foreground">
+                You suggested {suggested.student_name}. An instructor decides.
+              </p>
+            )}
             <OwnPaperNote assignmentId={assignmentId} submission={submission} />
             {unconfirmed(submission) &&
               (!problem || problem.kind === 'read') && (
@@ -1370,6 +1444,94 @@ function NameForm({
         </Button>
         <Button type="submit" disabled={!name.trim()}>
           Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** A grader's form for a paper that already has a student: who it is instead,
+ * and why. It stays open with what was typed when sending fails. */
+function SuggestForm({
+  submissionId,
+  current,
+  suggested,
+  onSuggest,
+  onCancel,
+}: {
+  submissionId: number;
+  current: string;
+  suggested: StudentSuggestion | undefined;
+  onSuggest: (identity: Identity, reason: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(suggested?.student_name ?? '');
+  const [sid, setSid] = useState(suggested?.student_id ?? '');
+  const [reason, setReason] = useState(suggested?.reason ?? '');
+  const send = useMutation({
+    mutationFn: () =>
+      onSuggest(
+        { student_name: name.trim(), student_id: sid.trim() },
+        reason.trim()
+      ),
+  });
+  const ready = Boolean(name.trim() && reason.trim()) && !send.isPending;
+  const id = `suggest-student-${submissionId}`;
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) send.mutate();
+      }}
+    >
+      <PopoverTitle className="font-medium">
+        Suggest another student for submission {submissionId}
+      </PopoverTitle>
+      <p className="text-xs text-muted-foreground">
+        It stays {current}'s until an instructor approves.
+      </p>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-name`}>Name</Label>
+        <Input
+          id={`${id}-name`}
+          autoFocus
+          autoComplete="off"
+          maxLength={200}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-sid`}>Student ID</Label>
+        <Input
+          id={`${id}-sid`}
+          autoComplete="off"
+          maxLength={100}
+          value={sid}
+          onChange={(event) => setSid(event.target.value)}
+        />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${id}-reason`}>Why?</Label>
+        <Textarea
+          id={`${id}-reason`}
+          maxLength={4000}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </div>
+      {send.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          {errorMessage(send.error, 'Could not send. Try again.')}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={!ready}>
+          Suggest
         </Button>
       </div>
     </form>

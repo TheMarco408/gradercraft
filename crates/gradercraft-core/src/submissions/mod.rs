@@ -15,6 +15,7 @@ mod model;
 mod needs_look;
 pub(crate) mod paper_boxes;
 mod regrades;
+mod student_suggestions;
 mod students;
 
 pub use agent::{
@@ -23,10 +24,10 @@ pub use agent::{
 };
 pub(crate) use agent::{is_graded, last_grader};
 pub use change_requests::{ChangeRequest, change_requests, decide_change};
-pub(crate) use grading::points_for;
 pub use grading::{
-    GradeEdit, GradeSaveResult, Reading, ScoreMode, save_grade, save_reading, score_marked_choices,
+    GradeEdit, GradeSaveResult, Reading, ScoreMode, save_grade, save_reading, score_by_key,
 };
+pub(crate) use grading::{points_for, score_answers_by_key};
 pub use hand_back::{
     HandBackCheck, HandBackExample, HandBackProblem, HandBackReason, ProblemKind,
     ready_to_hand_back,
@@ -45,7 +46,10 @@ pub use regrades::{
     RegradeDecision, RegradeRequest, close_regrade_request, record_regrade_request,
     regrade_requests,
 };
-pub use students::{Suggestion, set_student, suggest_student};
+pub use student_suggestions::{
+    StudentSuggestion, decide_student, student_suggestions, suggest_other_student,
+};
+pub use students::{Named, Suggestion, fill_in_student, set_student, suggest_student};
 
 use crate::assignment_pdf::TemplateError;
 use crate::assignments::AssignmentError;

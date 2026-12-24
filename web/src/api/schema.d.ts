@@ -617,6 +617,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/student-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Student Suggestions
+         * @description Those still waiting: all of them for an instructor, a grader's own for a grader.
+         */
+        get: operations["list_student_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/student-suggestions/{suggestion_id}/{decision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Student Suggestion
+         * @description Instructors only. approve gives the paper the suggested student, unless its student changed since (409); dismiss changes nothing else.
+         */
+        post: operations["decide_student_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/student-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Student
+         * @description Suggest another student for a paper that has one. The paper keeps its student until an instructor approves.
+         */
+        post: operations["suggest_student"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/agent-grades": {
         parameters: {
             query?: never;
@@ -2416,7 +2476,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set Student */
+        /**
+         * Set Student
+         * @description Say whose paper it is. A grader fills in a missing student or confirms the one there; another student is refused with 409.
+         */
         put: operations["set_student_api_assignments__assignment_id__submissions__submission_id__student_put"];
         post?: never;
         delete?: never;
@@ -5651,6 +5714,53 @@ export interface components {
             /** Student Id */
             student_id: string;
         };
+        /** StudentSuggestionCreate */
+        StudentSuggestionCreate: {
+            /** Student Name */
+            student_name: string;
+            /** Student Id */
+            student_id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * StudentSuggestion
+         * @description Another student suggested for a paper that has one, waiting for an instructor.
+         */
+        StudentSuggestion: {
+            /** Id */
+            id: number;
+            /** Assignment Id */
+            assignment_id: string;
+            /** Submission Id */
+            submission_id: number;
+            /** Current Name */
+            current_name: string;
+            /** Current Id */
+            current_id: string;
+            /** Student Name */
+            student_name: string;
+            /** Student Id */
+            student_id: string;
+            /** Reason */
+            reason: string;
+            /** Suggested By */
+            suggested_by: string;
+            /** Created */
+            created: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "dismissed";
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Outdated
+             * @description The paper got another student since; it can no longer be approved.
+             */
+            outdated: boolean;
+        };
         /** StyleBoxModel */
         StyleBoxModel: {
             /** X */
@@ -7609,6 +7719,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeRequest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_student_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_student_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                suggestion_id: number;
+                decision: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_student: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentSuggestionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"];
                 };
             };
             /** @description Validation Error */

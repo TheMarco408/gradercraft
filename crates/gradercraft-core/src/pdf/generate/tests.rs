@@ -866,3 +866,27 @@ fn render_sample_pages_for_a_look() {
         std::fs::write(Path::new(&dir).join(format!("page-{}.ppm", index + 1)), ppm).unwrap();
     }
 }
+
+/// Every character of a chemical formula or a power in a prompt is one the
+/// bundled fonts can draw, once subscripts are cut out, so none prints as a box.
+#[test]
+fn a_formula_prints_without_boxes() {
+    let made = generate(
+        "- (4 points) Balance **C₃H₈** + O₂ = CO₂ + H₂O, with 10²⁴ molecules.\n  - **Correct**\n    - 5\n",
+    );
+    let fonts = Fonts::new();
+    let mut lowered = String::new();
+    for op in made.page_ops.iter().flat_map(|page| &page.ops) {
+        let Op::Text { text, font, .. } = op else {
+            continue;
+        };
+        let face = fonts.face(*font);
+        for piece in face.pieces(text) {
+            assert_eq!(face.drawable(&piece.text), piece.text);
+            if piece.drop > 0.0 {
+                lowered.push_str(&piece.text);
+            }
+        }
+    }
+    assert_eq!(lowered, "38222");
+}

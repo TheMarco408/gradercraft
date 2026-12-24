@@ -5705,6 +5705,81 @@ async fn a_grader_may_not_change_the_key_of_an_assignment_with_papers() {
 }
 
 #[tokio::test]
+async fn a_grader_suggests_another_student_and_an_instructor_decides() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let ta = account(&scratch, "ta@school.edu").await;
+    let prof = account(&scratch, "prof@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        QUIZ,
+    )
+    .unwrap();
+    // Paper 1 is Ann's; paper 2 has nobody.
+    add_paper(&folder, &made.id, 1, &[]);
+    add_paper(&folder, &made.id, 2, &[]);
+    exec_sql(
+        &folder,
+        "UPDATE submissions SET original='{\"student_name\": \"\"}' WHERE id=?1",
+        &["2".to_string()],
+    );
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let named = |name: &str| serde_json::json!({ "student_name": name, "student_id": "" });
+    let set = async |cookie: &str, paper: i64, name: &str| {
+        let url = format!("{one}/submissions/{paper}/student");
+        remote(&scratch, "PUT", &url, Some(cookie), Some(named(name))).await
+    };
+    let suggest = async |paper: i64, name: &str| {
+        let url = format!("{one}/submissions/{paper}/student-suggestions");
+        let mut body = named(name);
+        body["reason"] = "The name is on page 2.".into();
+        remote(&scratch, "POST", &url, Some(&ta), Some(body)).await
+    };
+    let waiting = async |cookie: &str| {
+        let url = format!("{one}/student-suggestions");
+        remote(&scratch, "GET", &url, Some(cookie), None).await.body
+    };
+    let decide = async |cookie: &str, id: &Value, what: &str| {
+        let url = format!("{one}/student-suggestions/{id}/{what}");
+        remote(&scratch, "POST", &url, Some(cookie), None).await
+    };
+
+    // A grader names a paper nobody has, and confirms the student of another.
+    assert_eq!(set(&ta, 2, "Bo").await.status, StatusCode::OK);
+    assert_eq!(set(&ta, 1, "Ann").await.status, StatusCode::OK);
+    let refused = set(&ta, 1, "Cy").await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert!(refused.body["detail"].is_string());
+
+    let made = suggest(1, "Cy").await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(keys(&made.body), schema_keys("StudentSuggestion"));
+    assert_eq!(made.body["suggested_by"], "ta@school.edu");
+    assert_eq!(made.body["current_name"], "Ann");
+    assert_eq!(waiting(&ta).await, serde_json::json!([made.body]));
+    assert_eq!(waiting(&prof).await, serde_json::json!([made.body]));
+
+    let id = &made.body["id"];
+    let forbidden = decide(&ta, id, "approve").await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    let unknown = decide(&prof, id, "maybe").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let approved = decide(&prof, id, "approve").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    assert_eq!(approved.body["decided_by"], "prof@school.edu");
+    assert_eq!(approved.body["current_name"], "Cy");
+    assert_eq!(waiting(&prof).await, serde_json::json!([]));
+
+    // An instructor and the owner still choose anyone directly.
+    assert_eq!(set(&prof, 1, "Di").await.status, StatusCode::OK);
+    let url = format!("{one}/submissions/1/student");
+    let owner = at_computer(&scratch, "PUT", &url, Some(named("Ed"))).await;
+    assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
+}
+
+#[tokio::test]
 async fn a_grader_may_not_change_what_papers_are_graded_against() {
     let scratch = signed_in_scratch();
     let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;

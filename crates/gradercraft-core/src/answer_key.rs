@@ -642,7 +642,7 @@ mod graded_tests {
     use crate::assignments;
     use crate::submissions::{
         Answer, GradeEdit, MARKED_CHOICE, ScoreMode, SubmissionDocument, SubmissionQuestion,
-        answer, publish, save_grade, score_marked_choices,
+        answer, publish, save_grade, score_by_key,
     };
     use std::collections::HashMap;
 
@@ -810,7 +810,7 @@ mod graded_tests {
     #[test]
     fn a_choice_the_key_scored_is_scored_by_the_new_key() {
         let graded = Graded::new();
-        score_marked_choices(&graded.course, &graded.id, graded.paper).unwrap();
+        score_by_key(&graded.course, &graded.id, graded.paper).unwrap();
         assert_eq!(graded.answer("q1").points_awarded, Some(2.0));
         let (b, a) = ("**Correct**\n    - B", "**Correct**\n    - A");
         assert_eq!(graded.change(b, a).unwrap().regraded, 1);
@@ -824,6 +824,33 @@ mod graded_tests {
         graded.grade("q1", &["Incorrect"], None);
         assert_eq!(graded.change(b, a).unwrap().regraded, 0);
         assert_eq!(graded.answer("q1").rubric_labels, ["Incorrect"]);
+    }
+
+    #[test]
+    fn text_that_no_longer_matches_the_key_is_ungraded_again() {
+        let key = "---\ntitle: Quiz\n---\n\n- (2 points) Why?\n  - **Correct**\n    - rain\n";
+        let dir = tempfile::tempdir().unwrap();
+        let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
+        let id = assignments::create(&course, key).unwrap().id;
+        let read = SubmissionDocument {
+            questions: vec![SubmissionQuestion {
+                question_id: "q1".into(),
+                response_text: "Rain".into(),
+                ..SubmissionQuestion::default()
+            }],
+            ..SubmissionDocument::default()
+        };
+        let paper = publish(&course, &id, read, &HashMap::new(), "scan-1").unwrap();
+        let points = || answer(&course, &id, paper, "q1").unwrap().points_awarded;
+        assert_eq!(score_by_key(&course, &id, paper).unwrap(), 1);
+        assert_eq!(points(), Some(2.0));
+        let source = assignments::source(&course, &id).unwrap();
+        let other = source.replace("- rain", "- snow");
+        replace_key(&course, &id, &other, &source, None).unwrap();
+        assert_eq!(points(), None);
+        // Undo is saving the earlier key again, which scores it again.
+        replace_key(&course, &id, &source, &other, None).unwrap();
+        assert_eq!(points(), Some(2.0));
     }
 
     #[test]

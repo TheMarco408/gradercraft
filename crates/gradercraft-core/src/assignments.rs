@@ -82,9 +82,32 @@ pub fn pictures(document: &QaDocument) -> Vec<&QaImage> {
         .collect()
 }
 
+/// What the editor says about a picture that will not print.
+fn picture_warning(src: &str) -> String {
+    format!("{src} isn't in this course yet. Remove it and add the picture again with Add image.")
+}
+
+impl QaPreview {
+    /// Warn about pictures that look like the course's own (`assets/…`) but
+    /// are not there, as after pasting another course's key. Reading a key
+    /// alone cannot tell, because it does not see the course.
+    #[must_use]
+    pub fn with_missing_pictures(mut self, course: &Course) -> Self {
+        let missing: BTreeSet<&str> = pictures(&self.document)
+            .into_iter()
+            .map(|image| image.src.as_str())
+            .filter(|src| src.starts_with("assets/"))
+            .filter(|src| crate::styles::asset_path(course, src).is_err())
+            .collect();
+        let warnings: Vec<String> = missing.into_iter().map(picture_warning).collect();
+        self.warnings.extend(warnings);
+        self
+    }
+}
+
 /// Read an answer key for the editor: the document, a warning for each
-/// picture that is not in the course, and notes on lines the reader joined
-/// or ignored.
+/// picture outside the course's folder of pictures, and notes on lines the
+/// reader joined or ignored. See also [`QaPreview::with_missing_pictures`].
 pub fn parse_preview(content: &str) -> Result<QaPreview, QaParseError> {
     let document = parse_qa_markdown(content)?;
     let outside: BTreeSet<&str> = pictures(&document)
@@ -92,14 +115,7 @@ pub fn parse_preview(content: &str) -> Result<QaPreview, QaParseError> {
         .map(|image| image.src.as_str())
         .filter(|src| !src.starts_with("assets/"))
         .collect();
-    let warnings = outside
-        .iter()
-        .map(|src| {
-            format!(
-                "{src} isn't in this course yet. Remove it and add the picture again with Add image."
-            )
-        })
-        .collect();
+    let warnings = outside.into_iter().map(picture_warning).collect();
     let notes = qa_line_notes(content)?;
     Ok(QaPreview {
         document,
@@ -202,16 +218,24 @@ pub fn record_event(db: &Connection, assignment_id: &str, kind: &str) -> Result<
 
 /// The answer key of an assignment, as stored.
 pub fn source(course: &Course, assignment_id: &str) -> Result<String, AssignmentError> {
-    let found = course.read(|db| {
-        Ok(db
-            .query_row(
-                "SELECT source FROM assignments WHERE id=?1",
-                [assignment_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?)
-    })?;
-    found.ok_or(AssignmentError::NotFound)
+    course
+        .read(|db| source_in(db, assignment_id))?
+        .ok_or(AssignmentError::NotFound)
+}
+
+/// [`source`] inside a transaction that reads more; `None` when there is no
+/// such assignment.
+pub(crate) fn source_in(
+    db: &Connection,
+    assignment_id: &str,
+) -> Result<Option<String>, CourseError> {
+    Ok(db
+        .query_row(
+            "SELECT source FROM assignments WHERE id=?1",
+            [assignment_id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Add an assignment with the answer key `source` (check it with
@@ -341,11 +365,12 @@ fn exists(db: &Connection, table: &str, assignment_id: &str) -> Result<bool, Cou
 }
 
 /// Every table that holds rows of an assignment, by its `assignment_id`.
-const ASSIGNMENT_TABLES: [&str; 14] = [
+const ASSIGNMENT_TABLES: [&str; 15] = [
     "recuts",
     "feedback_jobs",
     "answers",
     "change_requests",
+    "student_suggestions",
     "submissions",
     "history",
     "outlines",
@@ -555,6 +580,18 @@ mod tests {
                 "images/graph.png isn't in this course yet. Remove it and add the picture again with Add image."
             ]
         );
+        let (_dir, course) = new_course();
+        let assets = course.root().join(crate::course_service::ASSETS);
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("here.png"), b"x").unwrap();
+        let named = format!(
+            "{KEY}  - **Image**\n    - ![a](assets/here.png)\n    - ![b](assets/gone.png)\n"
+        );
+        let preview = preview_qa(&named).unwrap();
+        assert!(preview.warnings.is_empty());
+        let warnings = preview.with_missing_pictures(&course).warnings;
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("assets/gone.png isn't in this course yet."));
         assert!(matches!(
             preview_qa("---\ntitle: Empty\n---\n"),
             Err(AssignmentError::Invalid(m)) if m == "No grading questions found."

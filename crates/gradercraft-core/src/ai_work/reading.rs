@@ -8,7 +8,7 @@ use crate::ai_setup::{AiSetup, AskError, Question, ReadyAi};
 use crate::canvas::send::{JobStatus, held};
 use crate::course::Course;
 use crate::submissions::{
-    Answer, READ_BY_AI, READ_ROUGHLY, Reading, SubmissionError, save_reading,
+    Answer, READ_BY_AI, READ_ROUGHLY, Reading, SubmissionError, save_reading, score_answers_by_key,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -264,7 +264,11 @@ impl<'a> Reader<'a> {
             ACTOR,
         );
         match saved {
-            Ok(_) => Ok(Outcome::Read),
+            Ok(answer) => {
+                // Text that matches the key needs no drafting and no grader.
+                score_answers_by_key(self.course, self.assignment_id, &[answer]).map_err(all)?;
+                Ok(Outcome::Read)
+            }
             // Changed, or its paper was deleted.
             Err(SubmissionError::Changed { .. } | SubmissionError::NotFound(_)) => {
                 Ok(Outcome::Changed)
