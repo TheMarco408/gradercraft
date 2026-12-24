@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 /// The tables kept with a removed submission, and their columns. A request
 /// keeps its number, so it is the same one after Undo.
-const KEPT: [(&str, &[&str]); 3] = [
+const KEPT: [(&str, &[&str]); 4] = [
     (
         "feedback_jobs",
         &["generation", "status", "error", "artifact"],
@@ -48,6 +48,22 @@ const KEPT: [(&str, &[&str]); 3] = [
             "requested_by",
             "graded_by",
             "edit",
+            "created",
+            "status",
+            "decided_by",
+            "decided",
+        ],
+    ),
+    (
+        "student_suggestions",
+        &[
+            "id",
+            "seen_name",
+            "seen_id",
+            "student_name",
+            "student_id",
+            "reason",
+            "suggested_by",
             "created",
             "status",
             "decided_by",

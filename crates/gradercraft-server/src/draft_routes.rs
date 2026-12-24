@@ -110,7 +110,11 @@ async fn off_thread<T: Send + 'static>(
 
 /// `POST /api/drafts/preview {"qa_markdown"}`: the answer key as the editor
 /// shows it, or why it cannot be used (422, with where when known).
-async fn preview(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Response {
+async fn preview(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    body: Bytes,
+) -> Response {
     if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
         return refusal;
     }
@@ -118,7 +122,11 @@ async fn preview(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Res
         Ok(mut found) => found.remove(0),
         Err(response) => return response,
     };
-    match off_thread(move || assignments::preview_qa(&source)).await {
+    match off_thread(move || {
+        Ok(assignments::preview_qa(&source)?.with_missing_pictures(&opened.course))
+    })
+    .await
+    {
         Ok(preview) => Json(preview).into_response(),
         Err(e) => failed(e),
     }
@@ -144,7 +152,11 @@ pub(crate) fn unreadable(error: serde_json::Error) -> Response {
 /// `POST /api/drafts/edit`: the question editor's changes applied to the
 /// answer key. A draft that does not read yet still comes back (200) with
 /// `validation_error`; only edits that cannot be applied are refused.
-async fn edit(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Response {
+async fn edit(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    body: Bytes,
+) -> Response {
     if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
         return refusal;
     }
@@ -153,7 +165,12 @@ async fn edit(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Respon
         Err(e) => return unreadable(e),
     };
     let result = off_thread(move || {
-        assignments::edit_draft(&input.qa_markdown, &input.edits, input.metadata.as_ref())
+        let mut result =
+            assignments::edit_draft(&input.qa_markdown, &input.edits, input.metadata.as_ref())?;
+        result.preview = result
+            .preview
+            .map(|preview| preview.with_missing_pictures(&opened.course));
+        Ok(result)
     })
     .await;
     match result {

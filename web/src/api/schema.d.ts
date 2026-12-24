@@ -617,6 +617,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/student-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Student Suggestions
+         * @description Those still waiting: all of them for an instructor, a grader's own for a grader.
+         */
+        get: operations["list_student_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/student-suggestions/{suggestion_id}/{decision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Student Suggestion
+         * @description Instructors only. approve gives the paper the suggested student, unless its student changed since (409); dismiss changes nothing else.
+         */
+        post: operations["decide_student_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/student-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Student
+         * @description Suggest another student for a paper that has one. The paper keeps its student until an instructor approves.
+         */
+        post: operations["suggest_student"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/agent-grades": {
         parameters: {
             query?: never;
@@ -2416,8 +2476,29 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set Student */
+        /**
+         * Set Student
+         * @description Say whose paper it is. A grader fills in a missing student or confirms the one there; another student is refused with 409.
+         */
         put: operations["set_student_api_assignments__assignment_id__submissions__submission_id__student_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paper Boxes */
+        get: operations["paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get"];
+        /** Save Paper Boxes */
+        put: operations["save_paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4564,6 +4645,12 @@ export interface components {
              * @default 60
              */
             width: number;
+            /**
+             * Draw
+             * @description Students draw on this picture (for example blank axes to sketch on), so the answer box includes it and the drawing reaches the grader. Only for a question's pictures; false when left out.
+             * @default false
+             */
+            draw: boolean;
         };
         /** QALineNote */
         QALineNote: {
@@ -5365,14 +5452,31 @@ export interface components {
                 [key: string]: components["schemas"]["PageMatch"];
             };
         };
-        /** ScanFinding */
+        /**
+         * ScanFinding
+         * @description Something the scan check found. `pages` is empty when it is about the whole scan. `turn` is the rotation that puts turned pages right; `order` is a paper's pages in their right order, empty when that is not certain. `must_check` findings are confirmed before submissions are made.
+         */
         ScanFinding: {
-            /** Page */
-            page: number | null;
-            /** Severity */
-            severity: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "turned" | "page_order" | "coarse" | "cut_off" | "page_count" | "blank";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
             /** Detail */
             detail: string;
+            /** Pages */
+            pages: number[];
+            /** Turn */
+            turn: (0 | 90 | 180 | 270) | null;
+            /** Order */
+            order: number[];
+            /** Must Check */
+            must_check: boolean;
         };
         /** ScanGroup */
         ScanGroup: {
@@ -5610,6 +5714,53 @@ export interface components {
             /** Student Id */
             student_id: string;
         };
+        /** StudentSuggestionCreate */
+        StudentSuggestionCreate: {
+            /** Student Name */
+            student_name: string;
+            /** Student Id */
+            student_id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * StudentSuggestion
+         * @description Another student suggested for a paper that has one, waiting for an instructor.
+         */
+        StudentSuggestion: {
+            /** Id */
+            id: number;
+            /** Assignment Id */
+            assignment_id: string;
+            /** Submission Id */
+            submission_id: number;
+            /** Current Name */
+            current_name: string;
+            /** Current Id */
+            current_id: string;
+            /** Student Name */
+            student_name: string;
+            /** Student Id */
+            student_id: string;
+            /** Reason */
+            reason: string;
+            /** Suggested By */
+            suggested_by: string;
+            /** Created */
+            created: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "dismissed";
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Outdated
+             * @description The paper got another student since; it can no longer be approved.
+             */
+            outdated: boolean;
+        };
         /** StyleBoxModel */
         StyleBoxModel: {
             /** X */
@@ -5711,6 +5862,11 @@ export interface components {
             key_changed?: string[];
             /** Regrades Open */
             regrades_open?: string[];
+            /**
+             * Own Paper
+             * @description The student wrote on their own paper: unchecked while only GraderCraft says so.
+             */
+            own_paper?: ("unchecked" | "checked") | null;
         };
         /** TemplateInfo */
         TemplateInfo: {
@@ -6284,7 +6440,7 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "pages-missing" | "version-unknown" | "no-student-id" | "off-roster" | "regrade-open" | "unreadable" | "ai-unconfirmed" | "odd-student-id" | "no-name" | "identity-unsure" | "reading-unsure" | "all-zero" | "key-changed" | "page-moved" | "no-paper" | "empty-answer" | "no-place" | "ungraded";
+            reason: "own-paper" | "pages-missing" | "version-unknown" | "no-student-id" | "off-roster" | "regrade-open" | "unreadable" | "ai-unconfirmed" | "odd-student-id" | "no-name" | "identity-unsure" | "reading-unsure" | "all-zero" | "key-changed" | "page-moved" | "no-paper" | "empty-answer" | "no-place" | "ungraded";
             /**
              * Severity
              * @enum {string}
@@ -6410,6 +6566,59 @@ export interface components {
              * @default false
              */
             confirm_unfenced: boolean;
+        };
+        /** QuestionBoxes */
+        QuestionBoxes: {
+            /** Question Id */
+            question_id: string;
+            /** Boxes */
+            boxes: components["schemas"]["RegionBox"][];
+        };
+        /**
+         * PaperBoxes
+         * @description Where one paper's answers are, when the outline alone does not say it.
+         */
+        PaperBoxes: {
+            /**
+             * Unchecked
+             * @description GraderCraft thinks this is the student's own paper and nobody confirmed it.
+             */
+            unchecked: boolean;
+            /** Own Paper */
+            own_paper: boolean;
+            /**
+             * No Name
+             * @description A person said that no name is written on the pages.
+             */
+            no_name: boolean;
+            name_box: components["schemas"]["RegionBox"] | null;
+            id_box: components["schemas"]["RegionBox"] | null;
+            /**
+             * Questions
+             * @description Every question of the paper; without boxes when none is drawn on this paper.
+             */
+            questions: components["schemas"]["QuestionBoxes"][];
+            /** Revision */
+            revision: string;
+        };
+        /** PaperBoxesUpdate */
+        PaperBoxesUpdate: {
+            /** Revision */
+            revision: string;
+            /** Own Paper */
+            own_paper: boolean;
+            /**
+             * No Name
+             * @default false
+             */
+            no_name: boolean;
+            name_box?: components["schemas"]["RegionBox"] | null;
+            id_box?: components["schemas"]["RegionBox"] | null;
+            /**
+             * Questions
+             * @default []
+             */
+            questions: components["schemas"]["QuestionBoxes"][];
         };
     };
     responses: never;
@@ -7510,6 +7719,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeRequest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_student_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_student_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                suggestion_id: number;
+                decision: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_student: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentSuggestionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentSuggestion"];
                 };
             };
             /** @description Validation Error */
@@ -11306,6 +11615,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Submission"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperBoxes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperBoxesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperBoxes"];
                 };
             };
             /** @description Validation Error */

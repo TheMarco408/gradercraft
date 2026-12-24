@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { normalizeHotkey } from '@tanstack/react-hotkeys';
 import { usePreferences } from '@/stores/preferences';
 import { useGradingHotkeys } from '@/hooks/use-grading-hotkeys';
 import { GradingShortcuts } from './grading-shortcuts';
@@ -156,7 +157,9 @@ it('recognizes the plus key and checks it against existing shifted punctuation b
   await press('+', { code: 'Equal', shiftKey: true });
   expect(usePreferences.getState().gradingBindings).toEqual({
     zoomIn: null,
-    nextSubmission: 'Shift++',
+    // The recorder saves the character typed; the Shift that typed it is
+    // implied. A binding saved earlier as `Shift++` matches the same press.
+    nextSubmission: '+',
   });
   expect(nextSubmission).not.toHaveBeenCalled();
   await click('Shortcuts');
@@ -184,11 +187,24 @@ it('records and replays a shifted character without assuming its US keyboard pos
   );
   await press('!', { code: 'Digit2', shiftKey: true });
   expect(document.querySelector('[role="alert"]')).toBeNull();
-  expect(usePreferences.getState().gradingBindings.nextSubmission).toBe(
-    'Shift+!'
-  );
+  expect(usePreferences.getState().gradingBindings.nextSubmission).toBe('!');
   await click('Shortcuts');
   await press('!', { code: 'Digit2', shiftKey: true });
+  expect(nextSubmission).toHaveBeenCalledOnce();
+});
+
+it('still runs a shifted character saved with its Shift by an earlier version', async () => {
+  await act(async () =>
+    usePreferences.setState({
+      // Typed as a string: today's types no longer accept this spelling.
+      gradingBindings: {
+        zoomIn: null,
+        nextSubmission: normalizeHotkey('Shift++'),
+      },
+    })
+  );
+  await click('Shortcuts');
+  await press('+', { code: 'Equal', shiftKey: true });
   expect(nextSubmission).toHaveBeenCalledOnce();
 });
 

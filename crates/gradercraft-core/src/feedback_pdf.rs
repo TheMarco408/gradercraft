@@ -54,6 +54,9 @@ fn comment(question: &SubmissionQuestion) -> String {
     parts.join("\n\n")
 }
 
+/// How far apart notes at the same spot are put, in points.
+const NOTE_STEP: f64 = 26.0;
+
 /// `paper`'s PDF with its grades on it.
 pub fn feedback_pdf(source: &[u8], paper: &SubmissionDocument) -> Result<Vec<u8>, PdfError> {
     let sizes = shown_sizes(source)?;
@@ -86,14 +89,21 @@ pub fn feedback_pdf(source: &[u8], paper: &SubmissionDocument) -> Result<Vec<u8>
             .get(page)
             .ok_or(PdfError::NoPage(page.saturating_add(1)))?;
         let [x, y, ..] = place.bbox_norm;
-        notes.push(Note::Comment {
-            page,
-            at: (
-                (x * width - 28.0).max(12.0),
-                (y * height + 4.0).clamp(12.0, height - 24.0),
-            ),
-            text,
-        });
+        let mut at = (
+            (x * width - 28.0).max(12.0),
+            (y * height + 4.0).clamp(12.0, height - 24.0),
+        );
+        // Questions shown as whole pages all start at the same corner: each
+        // note goes below the one before, so every one can be opened.
+        while at.1 + NOTE_STEP < height - 24.0
+            && notes.iter().any(|note| {
+                matches!(note, Note::Comment { page: other, at: taken, .. }
+                    if *other == page && *taken == at)
+            })
+        {
+            at.1 += NOTE_STEP;
+        }
+        notes.push(Note::Comment { page, at, text });
     }
     let summary = summary_pages(paper)?;
     merge_pdfs(&[&add_notes(source, &notes)?, &summary])

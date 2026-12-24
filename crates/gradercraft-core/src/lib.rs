@@ -12,6 +12,7 @@ pub mod answer_key;
 pub mod assignment_pdf;
 pub mod assignments;
 pub mod assistant;
+pub mod blank_pages;
 pub mod canvas;
 pub mod choice_reading;
 pub mod code_stamp;

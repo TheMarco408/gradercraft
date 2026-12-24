@@ -23,7 +23,7 @@ use gradercraft_core::feedback_jobs;
 use gradercraft_core::identity;
 use gradercraft_core::scans::{ScanError, removal};
 use gradercraft_core::submissions::{
-    self, GradeEdit, GradeSaveResult, RegradeDecision, SubmissionError,
+    self, GradeEdit, GradeSaveResult, PaperBoxesUpdate, RegradeDecision, SubmissionError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -76,9 +76,19 @@ pub fn routes() -> Router<crate::AppState> {
             "/api/assignments/{assignment_id}/change-requests/{request_id}/{decision}",
             post(decide_change),
         )
+        .route(
+            "/api/assignments/{assignment_id}/student-suggestions",
+            get(student_suggestions),
+        )
+        .route(
+            "/api/assignments/{assignment_id}/student-suggestions/{suggestion_id}/{decision}",
+            post(decide_student),
+        )
         .route(&paper("/document"), get(document))
         .route(&paper("/pdf"), get(pdf))
         .route(&paper("/student"), put(set_student))
+        .route(&paper("/student-suggestions"), post(suggest_student))
+        .route(&paper("/boxes"), get(paper_boxes).put(save_paper_boxes))
         .route(&paper("/removal"), get(removal_info))
         .route(&paper("/remove"), post(remove))
         .route(&paper("/feedback"), get(feedback))
@@ -421,28 +431,37 @@ async fn changes(
     shown(found.await)
 }
 
+/// An instructor's decision, from the end of the address: the number of what
+/// is decided (called `name` there), and whether it is approved.
+fn decision_by_instructor(
+    caller: &CourseCaller,
+    name: &str,
+    id: &str,
+    decision: &str,
+) -> Result<(i64, bool), Response> {
+    caller.require_instructor(&format!(
+        "Only an instructor can do that; ask {}.",
+        caller.viewer.owner
+    ))?;
+    let approve = match decision {
+        "approve" => true,
+        "dismiss" => false,
+        _ => return Err(detail(StatusCode::NOT_FOUND, "Approve or dismiss.")),
+    };
+    Ok((path_number(name, id)?, approve))
+}
+
 /// `POST .../change-requests/{request_id}/{approve|dismiss}`.
 async fn decide_change(
     Extension(opened): Extension<Arc<OpenCourse>>,
     Extension(caller): Extension<CourseCaller>,
     Path((_, assignment, request, decision)): AnswerPath,
 ) -> Response {
-    let refusal = format!(
-        "Only an instructor can do that; ask {}.",
-        caller.viewer.owner
-    );
-    if let Err(refusal) = caller.require_instructor(&refusal) {
-        return refusal;
-    }
-    let approve = match decision.as_str() {
-        "approve" => true,
-        "dismiss" => false,
-        _ => return detail(StatusCode::NOT_FOUND, "Approve or dismiss."),
-    };
-    let request = match path_number("request_id", &request) {
-        Ok(request) => request,
-        Err(response) => return response,
-    };
+    let (request, approve) =
+        match decision_by_instructor(&caller, "request_id", &request, &decision) {
+            Ok(asked) => asked,
+            Err(refusal) => return refusal,
+        };
     let done = run(&opened, move |course| {
         known(course, &assignment)?;
         let actor = actor(&caller);
@@ -521,8 +540,11 @@ async fn match_roster(
     saved(&opened, done)
 }
 
+/// `PUT .../student`: say whose paper it is. A grader only fills in what is
+/// missing or confirms the student that is there; an instructor sets any.
 async fn set_student(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment, paper)): PaperPath,
     body: Bytes,
 ) -> Response {
@@ -536,13 +558,136 @@ async fn set_student(
     };
     let done = run(&opened, move |course| {
         known(course, &assignment)?;
-        submissions::set_student(
+        let set = if caller.is_instructor() {
+            submissions::set_student
+        } else {
+            submissions::fill_in_student
+        };
+        set(
             course,
             &assignment,
             paper,
             &update.student_name,
             &update.student_id,
         )
+    })
+    .await;
+    saved(&opened, done)
+}
+
+/// The contract's `StudentSuggestionCreate`.
+#[derive(Deserialize)]
+struct SuggestedStudent {
+    student_name: String,
+    student_id: String,
+    reason: String,
+}
+
+/// `POST .../submissions/{submission_id}/student-suggestions`: suggest another
+/// student for a paper that has one. The paper stays as it is.
+async fn suggest_student(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    Path((_, assignment, paper)): PaperPath,
+    body: Bytes,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let suggested: SuggestedStudent = match parse_body(&body) {
+        Ok(suggested) => suggested,
+        Err(response) => return response,
+    };
+    let done = run(&opened, move |course| {
+        known(course, &assignment)?;
+        submissions::suggest_other_student(
+            course,
+            &assignment,
+            paper,
+            submissions::Named {
+                name: &suggested.student_name,
+                student_id: &suggested.student_id,
+            },
+            &suggested.reason,
+            actor(&caller).as_deref(),
+        )
+    })
+    .await;
+    saved(&opened, done)
+}
+
+/// `GET .../student-suggestions`: those still waiting. An instructor sees all
+/// of them, a grader their own.
+async fn student_suggestions(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    Path((_, assignment)): Path<(String, String)>,
+) -> Response {
+    let found = run(&opened, move |course| {
+        known(course, &assignment)?;
+        let by = (!caller.is_instructor()).then_some(caller.viewer.login.as_str());
+        submissions::student_suggestions(course, &assignment, by)
+    });
+    shown(found.await)
+}
+
+/// `POST .../student-suggestions/{suggestion_id}/{approve|dismiss}`.
+async fn decide_student(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    Path((_, assignment, suggestion, decision)): AnswerPath,
+) -> Response {
+    let (suggestion, approve) =
+        match decision_by_instructor(&caller, "suggestion_id", &suggestion, &decision) {
+            Ok(asked) => asked,
+            Err(refusal) => return refusal,
+        };
+    let done = run(&opened, move |course| {
+        known(course, &assignment)?;
+        let actor = actor(&caller);
+        submissions::decide_student(course, &assignment, suggestion, approve, actor.as_deref())
+    })
+    .await;
+    saved(&opened, done)
+}
+
+/// `GET .../boxes`: the boxes drawn on this paper alone.
+async fn paper_boxes(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Path((_, assignment, paper)): PaperPath,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let found = run(&opened, move |course| {
+        known(course, &assignment)?;
+        submissions::paper_boxes(course, &assignment, paper)
+    });
+    shown(found.await)
+}
+
+/// `PUT .../boxes`: save them and cut the changed answers. Graders may too:
+/// it is part of reading one paper, and touches no other.
+async fn save_paper_boxes(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
+    Path((_, assignment, paper)): PaperPath,
+    body: Bytes,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let update: PaperBoxesUpdate = match parse_body(&body) {
+        Ok(update) => update,
+        Err(response) => return response,
+    };
+    let done = run(&opened, move |course| {
+        known(course, &assignment)?;
+        let by = actor(&caller);
+        submissions::save_paper_boxes(course, &assignment, paper, &update, by.as_deref())
     })
     .await;
     saved(&opened, done)

@@ -5,6 +5,7 @@
 //! cut again. An answer already graded keeps its grade and is flagged until
 //! someone saves it again.
 
+use super::checks::report;
 use super::jobs::{ScanJob, page_turns};
 use super::split::check_plan;
 use super::{
@@ -15,7 +16,11 @@ use crate::course::{Course, CourseError};
 use crate::crop::Regions;
 use crate::page_match::{PageLookup, printed_page};
 use crate::pdf::PageSource;
-use crate::submissions::{SubmissionDocument, SubmissionError, submission_event};
+use crate::submissions::{
+    self, PaperBoxes, SubmissionDocument, SubmissionError,
+    paper_boxes::{self, Source},
+    submission_event,
+};
 use crate::template::{add_asset, stored_outline};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
@@ -178,8 +183,13 @@ struct PaperMove {
     source_pdf: String,
     printed_pages: Vec<u32>,
     extra_pages: Vec<i64>,
-    /// Questions with a box on a changed page.
+    /// Questions to cut again.
     questions: BTreeSet<String>,
+    /// Those whose picture shows something else now: graded ones are to be
+    /// checked.
+    flagged: BTreeSet<String>,
+    /// The paper's own boxes, on their new pages.
+    boxes: Option<PaperBoxes>,
     /// Whether the name or ID box is on one.
     identity: bool,
 }
@@ -265,6 +275,39 @@ fn apply(
             let pdf = source
                 .write(&page_turns(&moved))
                 .map_err(|e| ScanError::Failed(e.to_string()))?;
+            let paper = submissions::document(course, assignment_id, submission_id)?;
+            let before = paper.paper_boxes;
+            // A box drawn on this paper follows its page to where that is now.
+            let boxes = before.as_ref().map(|boxes| {
+                boxes.on_moved_pages(|page| {
+                    let old = group.pages.get(usize::try_from(page - 1).ok()?)?;
+                    let place = pages.iter().position(|page| page == old)?;
+                    Some(place as i64 + 1)
+                })
+            });
+            let (mut questions, mut flagged) = (BTreeSet::new(), BTreeSet::new());
+            for question in &paper.questions {
+                let id = &question.question_id;
+                let was = paper_boxes::source(before.as_ref(), id);
+                let now = paper_boxes::source(boxes.as_ref(), id);
+                let (cut, look) = match (&was, &now) {
+                    (Source::Printed, Source::Printed) => {
+                        let moved = regions.questions.iter().any(|(of, boxes)| {
+                            of == id && boxes.iter().any(|b| changed.contains(&b.page))
+                        });
+                        (moved, moved)
+                    }
+                    // The same boxes on renumbered pages show the same.
+                    (Source::Own(was), Source::Own(now)) => (true, was.len() != now.len()),
+                    _ => (true, true),
+                };
+                if cut {
+                    questions.insert(id.clone());
+                }
+                if look {
+                    flagged.insert(id.clone());
+                }
+            }
             moves.push(PaperMove {
                 submission_id,
                 source_pdf: add_asset(course, &pdf, "pdf").map_err(SubmissionError::from)?,
@@ -274,16 +317,14 @@ fn apply(
                     .into_iter()
                     .map(|page| page as i64)
                     .collect(),
-                questions: regions
-                    .questions
-                    .iter()
-                    .filter(|(_, boxes)| boxes.iter().any(|b| changed.contains(&b.page)))
-                    .map(|(id, _)| id.clone())
-                    .collect(),
+                questions,
+                flagged,
                 identity: [&regions.name, &regions.student_id]
                     .into_iter()
                     .flatten()
-                    .any(|b| changed.contains(&b.page)),
+                    .any(|b| changed.contains(&b.page))
+                    || boxes.is_some(),
+                boxes,
             });
         }
     }
@@ -293,6 +334,7 @@ fn apply(
         group.pages = groups[&group.key].clone();
     }
     batch.excluded_pages = excluded.to_vec();
+    batch.findings = report(batch);
     if batch
         .groups
         .iter()
@@ -366,6 +408,7 @@ fn save_moves(
             original.source_pdf = paper.source_pdf.clone();
             original.printed_pages = paper.printed_pages.clone();
             original.extra_pages = paper.extra_pages.clone();
+            original.paper_boxes = paper.boxes.clone();
             db.execute(
                 "UPDATE submissions SET original=?3 WHERE assignment_id=?1 AND id=?2",
                 (
@@ -383,7 +426,7 @@ fn save_moves(
                     paper.identity,
                 )?;
             }
-            for question in &paper.questions {
+            for question in &paper.flagged {
                 flagged += db.execute(
                     "UPDATE answers SET value=json_set(value, '$.page_changed', json('true'))
                      WHERE assignment_id=?1 AND submission_id=?2 AND question_id=?3

@@ -271,3 +271,98 @@ it("offers New paper starts here on every page but a paper's first", async () =>
   // In the last paper too: the pages before go to the previous paper.
   expect(label(4)).not.toBeNull();
 });
+
+const finding = {
+  kind: 'turned',
+  severity: 'high',
+  detail: 'Upside down.',
+  pages: [2],
+  turn: 180,
+  order: [],
+  must_check: true,
+} as const;
+
+function withFindings(findings: object[]) {
+  return { ...batch, findings } as unknown as ScanBatch;
+}
+
+function check() {
+  return container.querySelector('[aria-label="Scan check"]');
+}
+
+it('shows no scan check for a clean scan', async () => {
+  await render();
+  expect(check()).toBeNull();
+});
+
+it('turns a page with Apply, and Undo brings the problem back', async () => {
+  await render(false, () => {}, withFindings([finding]));
+  expect(check()?.textContent).toContain('Turned, page 2: Upside down.');
+  expect(page(2).getAttribute('aria-label')).toContain('flagged: Upside down.');
+  act(() => button('Apply').click());
+  expect(check()).toBeNull();
+  act(() => button('Undo').click());
+  expect(check()).not.toBeNull();
+  act(() => button('Apply').click());
+  const [, , groups] = await saveSplit();
+  expect(groups[0][1]).toEqual({ number: 2, rotation: 180 });
+});
+
+it('puts a paper in order with Apply only when the order is known', async () => {
+  const order = {
+    ...finding,
+    kind: 'page_order',
+    pages: [3, 4, 5],
+    turn: null,
+  };
+  await render(false, () => {}, withFindings([{ ...order, order: [] }]));
+  expect(check()).not.toBeNull();
+  expect(button('Apply')).toBeUndefined();
+  await render(false, () => {}, withFindings([{ ...order, order: [4, 3, 5] }]));
+  act(() => button('Apply').click());
+  expect(check()).toBeNull();
+  const [, , groups] = await saveSplit();
+  expect(numbers(groups)).toEqual([
+    [1, 2],
+    [4, 3, 5],
+  ]);
+});
+
+it('asks to confirm serious findings only, and lists paper warnings once', async () => {
+  const blank = {
+    ...finding,
+    kind: 'blank',
+    severity: 'low',
+    detail: 'Nothing is written on it.',
+    turn: null,
+    must_check: false,
+  };
+  await render(false, () => {}, withFindings([blank]));
+  expect(container.textContent).not.toContain('I reviewed the warnings');
+
+  const short = withFindings([blank]);
+  short.groups = short.groups.map((group, index) => ({
+    ...group,
+    scan_warnings: index ? [] : ['Submission: incomplete scan.'],
+  }));
+  await render(false, () => {}, short);
+  expect(container.textContent).toContain('I reviewed the warnings');
+  expect(container.textContent?.split('incomplete scan.')).toHaveLength(2);
+  expect(check()?.textContent).toContain('Submission 1: incomplete scan.');
+});
+
+it('drops the page count and the blank page once that page is left out', async () => {
+  const quiet = { ...finding, turn: null, must_check: false };
+  await render(
+    false,
+    () => {},
+    withFindings([
+      { ...quiet, kind: 'page_count', pages: [], detail: '5 pages.' },
+      { ...quiet, kind: 'blank', pages: [5], detail: 'Nothing on it.' },
+    ])
+  );
+  expect(check()?.textContent).toContain('2 things to look at');
+  click(5);
+  key(5, { key: 'Delete' });
+  expect(check()).toBeNull();
+});

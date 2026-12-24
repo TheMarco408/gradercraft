@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { normalizeHotkey } from '@tanstack/react-hotkeys';
 import { usePreferences } from '@/stores/preferences';
 import { gradingActions, shortcutError } from '@/lib/grading-shortcuts';
 import { useGradingHotkeys } from './use-grading-hotkeys';
@@ -122,7 +123,11 @@ it.each([
 
 it('a saved Shift+/ for the shortcuts still works on a US layout', async () => {
   await act(async () =>
-    usePreferences.setState({ gradingBindings: { showShortcuts: 'Shift+/' } })
+    usePreferences.setState({
+      // Typed as a string: the library's types no longer accept this spelling,
+      // but a binding saved by an earlier version can still hold it.
+      gradingBindings: { showShortcuts: normalizeHotkey('Shift+/') },
+    })
   );
   (document.activeElement as HTMLElement | null)?.blur();
   await press('?', { code: 'Slash', shiftKey: true });

@@ -2,7 +2,7 @@ import {
   parseHotkey,
   useHotkeys,
   type UseHotkeyDefinition,
-  type UseHotkeyOptions,
+  type UseHotkeyCommonOptions,
 } from '@tanstack/react-hotkeys';
 import {
   gradingKey,
@@ -33,7 +33,7 @@ export function useGradingShortcutHints() {
 
 export function useGradingHotkeys(
   definitions: GradingHotkeyDefinition[],
-  options: UseHotkeyOptions = {}
+  options: UseHotkeyCommonOptions = {}
 ) {
   const enabled = usePreferences((state) => state.gradingShortcuts);
   const bindings = usePreferences((state) => state.gradingBindings);

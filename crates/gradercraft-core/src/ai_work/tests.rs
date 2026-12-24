@@ -244,6 +244,20 @@ fn answers_are_read_without_the_students_name_or_id_leaving() {
 }
 
 #[test]
+fn a_reading_that_matches_the_key_is_scored_without_drafting() {
+    let place = place(|_| says(json!({"text": "Because"})));
+    let blank = Rgb::filled(300, 100, [255; 3]);
+    let paper = place.paper("A", "", "", Some(&blank));
+    assert_eq!(place.read().read, 1);
+    let answer = place.answer(paper);
+    assert_eq!(answer.points_awarded, Some(4.0));
+    assert_eq!(answer.rubric_labels, ["Correct"]);
+    // The key gave the points, not the AI: nothing is left to draft or confirm.
+    assert_eq!(answer.analysis, "");
+    assert!(grades::plan(&place.course, "a", &place.setup).is_err());
+}
+
+#[test]
 fn a_picture_is_read_upright_and_upside_down_at_once() {
     let page = page_saying("Signed by Andy Cortes because it rains");
     let [upright, turned] = read_both_ways(&page).unwrap();

@@ -8,9 +8,10 @@ use crate::course::Course;
 use crate::crop::Regions;
 use crate::outline::RegionBox;
 use crate::pdf::RenderedPage;
+use crate::submissions::paper_boxes::{Source, source};
 use crate::submissions::{
-    self, Answer, SourceSegment, SubmissionDocument, SubmissionError, SubmissionQuestion,
-    asset_path,
+    self, Answer, PaperBoxes, SourceSegment, SubmissionDocument, SubmissionError,
+    SubmissionQuestion, asset_path,
 };
 use crate::template;
 use gradercraft_vision::Rgb;
@@ -64,9 +65,13 @@ impl<'a> Pictures<'a> {
         })
     }
 
-    /// The picture as it was cut out of the page.
+    /// The picture as it was cut out of the page. None for a question that
+    /// shows its whole pages: that is every answer at once, not this one.
     pub fn original(&self, answer: &Answer) -> Result<Option<Vec<u8>>, SubmissionError> {
         let paper = self.paper(answer.submission_id)?;
+        if source(paper.document.paper_boxes.as_ref(), &answer.question.id) == Source::Whole {
+            return Ok(None);
+        }
         Ok(paper
             .question(&answer.question.id)
             .and_then(|question| self.file(question)))
@@ -81,7 +86,25 @@ impl<'a> Pictures<'a> {
         let Some(bytes) = self.file(question) else {
             return Ok(Cleared::None);
         };
+        let own = paper.document.paper_boxes.as_ref();
+        let from = source(own, question_id);
+        if !may_leave(own, &from) {
+            return Ok(Cleared::Withheld);
+        }
         let clear = decoded(&bytes).and_then(|picture| {
+            if matches!(from, Source::Own(_)) {
+                // Places on the paper's own pages, where the outline's name
+                // box means nothing: the one drawn there counts.
+                let areas = IdentityAreas {
+                    boxes: own
+                        .into_iter()
+                        .flat_map(PaperBoxes::identity_boxes)
+                        .cloned()
+                        .collect(),
+                    dark: paper.areas.dark,
+                };
+                return cleared(&picture, &question.source_segments, &areas, &paper.wanted);
+            }
             let segments = on_printed_pages(
                 &paper.document,
                 &paper.regions,
@@ -146,6 +169,29 @@ impl<'a> Pictures<'a> {
     }
 }
 
+/// Whether a picture cut this way may be offered to an AI at all, before
+/// names are looked for in it.
+///
+/// On their own paper students write their name anywhere, and the outline
+/// cannot say where. So whole pages never leave, and a drawn box only does
+/// once a person marked the name or said there is none, and when it does not
+/// reach into the name.
+fn may_leave(boxes: Option<&PaperBoxes>, from: &Source<'_>) -> bool {
+    let (Some(boxes), Source::Own(drawn)) = (boxes, from) else {
+        return *from == Source::Printed;
+    };
+    if boxes.name_box.is_none() && !boxes.no_name {
+        return false;
+    }
+    let apart = |a: &RegionBox, b: &RegionBox| {
+        let ([ax, ay, aw, ah], [bx, by, bw, bh]) = (a.bbox, b.bbox);
+        a.page != b.page || ax + aw <= bx || bx + bw <= ax || ay + ah <= by || by + bh <= ay
+    };
+    boxes
+        .identity_boxes()
+        .all(|name| drawn.iter().all(|region| apart(name, region)))
+}
+
 /// An answer's segments with the page each was printed on, as the outline
 /// counts pages, instead of the page of the paper's PDF.
 fn on_printed_pages(
@@ -185,4 +231,35 @@ fn decoded(bytes: &[u8]) -> Option<Rgb> {
         height: image.height() as usize,
         data: image.into_raw(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_paper_leaves_only_when_the_name_is_accounted_for() {
+        let at = |page, y| RegionBox {
+            page,
+            bbox: [0.1, y, 0.8, 0.2],
+        };
+        let drawn = [at(1, 0.3)];
+        let mut boxes = PaperBoxes {
+            own_paper: true,
+            ..PaperBoxes::default()
+        };
+        let leaves = |boxes: &PaperBoxes| may_leave(Some(boxes), &Source::Own(&drawn));
+        assert!(!leaves(&boxes), "nobody said where the name is");
+        boxes.name_box = Some(at(1, 0.0));
+        assert!(leaves(&boxes));
+        boxes.name_box = Some(at(1, 0.4));
+        assert!(!leaves(&boxes), "the answer reaches into the name");
+        boxes.name_box = Some(at(2, 0.4));
+        assert!(leaves(&boxes));
+        boxes.name_box = None;
+        boxes.no_name = true;
+        assert!(leaves(&boxes));
+        assert!(!may_leave(Some(&boxes), &Source::Whole));
+        assert!(may_leave(None, &Source::Printed));
+    }
 }

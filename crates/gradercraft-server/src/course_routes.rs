@@ -420,9 +420,14 @@ pub struct CourseCaller {
 }
 
 impl CourseCaller {
+    /// Whether they are an instructor of this course; its owner is one.
+    pub fn is_instructor(&self) -> bool {
+        self.viewer.role == "instructor"
+    }
+
     /// Refuse anyone but an instructor of this course with `message`.
     pub fn require_instructor(&self, message: &str) -> Result<(), Response> {
-        if self.viewer.role == "instructor" {
+        if self.is_instructor() {
             Ok(())
         } else {
             Err(detail(StatusCode::FORBIDDEN, message))

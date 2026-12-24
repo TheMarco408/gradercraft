@@ -68,10 +68,16 @@ import {
   type PageMatchLabel,
 } from '@/lib/page-selection';
 import {
+  fixFinding,
+  openFindings,
+  type ScanFinding,
+} from '@/lib/scan-findings';
+import {
   DEFAULT_VERSION_LABEL,
   DETECT_VERSION_LABEL,
   inheritedVersionLabel,
 } from '@/lib/scan-versions';
+import { ScanFindings, type PaperWarning } from './scan-findings';
 import { ScanPageDialog, type PreviewPage } from './scan-page-dialog';
 import { SkipSplitCheck, UncheckedAreasWarning } from './scan-review-checks';
 import { ScanSplitSettings } from './scan-split-settings';
@@ -184,6 +190,11 @@ export function ScanReview({
     starts: number;
     head: 'previous' | 'own';
   } | null>(null);
+  // The last Apply of the scan check: the plan before it and the one it made.
+  const [fixed, setFixed] = useState<{
+    before: PageGroup[];
+    after: PageGroup[];
+  } | null>(null);
   const dragOrder = useRef<number[] | null>(null);
   const pagesRef = useRef<HTMLOListElement>(null);
   const focusRequest = useRef<number | null>(null);
@@ -226,17 +237,22 @@ export function ScanReview({
       group.matched_version,
     ])
   );
+  const findings = openFindings(batch.findings, groups, excluded);
+  // What each flagged page says on its thumbnail.
   const flagged = new Map<number, string[]>();
-  for (const finding of batch.findings)
-    if (finding.page)
-      flagged.set(finding.page, [
-        ...(flagged.get(finding.page) ?? []),
-        finding.detail,
-      ]);
-  const general = batch.findings.filter((finding) => !finding.page);
+  for (const finding of findings)
+    for (const page of finding.pages)
+      flagged.set(page, [...(flagged.get(page) ?? []), finding.detail]);
+  const paperWarnings: PaperWarning[] = groups.flatMap((group, index) =>
+    (warnings.get(pageSignature(group.pages)) ?? []).map((text) => ({
+      title: `Submission ${index + 1}`,
+      page: group.pages[0]?.number ?? 0,
+      // The row's title already says which submission it is.
+      text: text.replace(/^Submission: /, ''),
+    }))
+  );
   const needsCheck =
-    batch.findings.length > 0 ||
-    groups.some((group) => warnings.get(pageSignature(group.pages))?.length);
+    findings.some((finding) => finding.must_check) || paperWarnings.length > 0;
   const previewPages: PreviewPage[] = [
     ...groups.flatMap((group, index) =>
       group.pages.map((page) => {
@@ -314,6 +330,12 @@ export function ScanReview({
       head: result.before,
     });
     focusPage(number);
+  }
+
+  /** Apply in the scan check: one edit, which Undo takes back. */
+  function applyFix(finding: ScanFinding) {
+    const after = fixFinding(groups, finding);
+    if (edit(after)) setFixed({ before: groups, after });
   }
 
   function saveArrangement() {
@@ -472,7 +494,7 @@ export function ScanReview({
         apply(current);
         // Saving can surface new length warnings; show them before creating.
         const warned =
-          current.findings.length > 0 ||
+          current.findings.some((finding) => finding.must_check) ||
           current.groups.some((group) => group.scan_warnings.length);
         if (warned && !checked) return current;
       }
@@ -533,42 +555,36 @@ export function ScanReview({
         )}
       </div>
 
-      {batch.findings.length === 0 && batch.message && (
+      {batch.message && (
         <p role="status" className="text-sm text-muted-foreground">
           {batch.message}
         </p>
       )}
 
-      {batch.findings.length > 0 && (
-        <div className="border border-chart-4/40 bg-chart-4/10 p-3 text-sm">
-          <p className="flex items-center gap-2 font-medium">
-            <CircleAlert
-              className="size-4 shrink-0 text-chart-4"
-              aria-hidden="true"
-            />
-            Check {batch.findings.length === 1 ? 'this' : 'these'}{' '}
-            {batch.findings.length}{' '}
-            {batch.findings.length === 1 ? 'finding' : 'findings'} before
-            creating submissions
-          </p>
-          <ul className="mt-2 grid max-h-40 gap-1 overflow-auto pl-6">
-            {[...flagged].map(([page, details]) => (
-              <li key={page}>
-                <button
-                  type="button"
-                  className="underline underline-offset-4 hover:text-muted-foreground"
-                  onClick={() => open(page)}
-                >
-                  Page {page}
-                </button>
-                : {details.join(' ')}
-              </li>
-            ))}
-            {general.map((finding, index) => (
-              <li key={index}>{finding.detail}</li>
-            ))}
-          </ul>
-        </div>
+      <ScanFindings
+        findings={findings}
+        papers={paperWarnings}
+        busy={busy}
+        onOpen={open}
+        onApply={applyFix}
+      />
+
+      {fixed && groups === fixed.after && (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          Applied.
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              setGroups(fixed.before);
+              setFixed(null);
+              setChecked(false);
+            }}
+          >
+            <Undo2 aria-hidden="true" />
+            Undo
+          </Button>
+        </p>
       )}
 
       <div
@@ -818,7 +834,7 @@ export function ScanReview({
               arranging={arranging}
               defaultVersion={defaultVersion}
               matched={matched.get(pageSignature(group.pages)) ?? null}
-              warnings={warnings.get(pageSignature(group.pages)) ?? []}
+              warned={!!warnings.get(pageSignature(group.pages))?.length}
               flagged={flagged}
               busy={busy}
               selection={selection}
@@ -1030,7 +1046,7 @@ function GroupRow({
   arranging,
   defaultVersion,
   matched,
-  warnings,
+  warned,
   flagged,
   busy,
   selection,
@@ -1059,7 +1075,8 @@ function GroupRow({
   arranging: boolean;
   defaultVersion: string;
   matched: string | null;
-  warnings: string[];
+  /** The scan check lists something about this paper. */
+  warned: boolean;
   flagged: Map<number, string[]>;
   busy: boolean;
   selection: ReadonlySet<number>;
@@ -1101,19 +1118,15 @@ function GroupRow({
             p. {pageRanges(group.pages.map((page) => page.number))}
           </p>
         </div>
-        {warnings.map((warning) => (
-          <p
-            key={warning}
-            className="flex gap-1.5 text-xs text-chart-4"
-            role="status"
-          >
+        {warned && (
+          <p className="flex gap-1.5 text-xs text-chart-4">
             <CircleAlert
               className="mt-px size-3.5 shrink-0"
               aria-hidden="true"
             />
-            {warning}
+            See the scan check
           </p>
-        ))}
+        )}
         {versions.length > 0 && (
           <VersionSelect
             id={`version-${group.id}`}

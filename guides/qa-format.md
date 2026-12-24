@@ -102,7 +102,7 @@ Text that is not meant as formatting prints as typed:
 
 A question or subquestion can show code and pictures. They print under its
 text, before the space students write in, and the region map leaves them out
-of what is cut from each scan.
+of what is cut from each scan, except pictures marked `draw` (below).
 
 ````markdown
 - (5 points) What does this code print?
@@ -122,6 +122,12 @@ of what is cut from each scan.
   The width is the share of the question's width: 35% (small), 60% (medium,
   the default), 100% (full), or any size from 10% to 100%. Pictures never take
   more than 40% of the page's height.
+- A picture students draw on, such as blank axes for a sketch or a diagram to
+  label, adds `draw`: `![Axes](images/axes.png){width=60% draw}` (or tick
+  **Students draw on this** in the editor). Its answer box then starts at that
+  picture, so the drawing is cut out with the answer and reaches the grader.
+  The boxes are set when the assignment is printed; for papers already
+  scanned, move the box on the Outline page instead.
 - Paths are relative. Add pictures with **Add picture** in the editor (or
   paste or drop them); they are stored as `assets/<name>`.
 - A subquestion also shows its question's code and pictures while grading.

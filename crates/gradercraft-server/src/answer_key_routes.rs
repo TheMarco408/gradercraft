@@ -95,7 +95,7 @@ async fn qa(
 ) -> Response {
     let found = run(move || {
         let text = assignments::source(&opened.course, &assignment_id)?;
-        Ok(assignments::parse_preview(&text)?)
+        Ok(assignments::parse_preview(&text)?.with_missing_pictures(&opened.course))
     })
     .await;
     match found {

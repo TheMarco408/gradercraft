@@ -6,7 +6,7 @@ import {
   normalizeHotkey,
   parseHotkey,
   validateHotkey,
-  type Hotkey,
+  type HotkeyChord,
 } from '@tanstack/react-hotkeys';
 
 const rubricShortcuts = {
@@ -86,7 +86,9 @@ export const gradingActions = {
   showShortcuts: { label: 'Show shortcuts', key: normalizeHotkey('?') },
   ...rubricShortcuts,
   ...rubricNextShortcuts,
-} as const satisfies Record<string, { label: string; key: Hotkey | null }>;
+  // Each shortcut is one key combination, never a sequence of presses such
+  // as G then G, so parsing one always gives a single chord.
+} as const satisfies Record<string, { label: string; key: HotkeyChord | null }>;
 
 export type GradingAction = keyof typeof gradingActions;
 
@@ -118,7 +120,7 @@ export const gradingShortcutRows: {
 
 /** Actions that still run while the cursor is in a text box (the feedback
  * comment), when their key has Ctrl, ⌘ or Alt so it cannot be typing. */
-export function worksWhileTyping(action: GradingAction, key: Hotkey) {
+export function worksWhileTyping(action: GradingAction, key: HotkeyChord) {
   const parsed = parseHotkey(key);
   if (action === 'save' || action === 'saveAndNext')
     return parsed.ctrl || parsed.meta;
@@ -127,7 +129,9 @@ export function worksWhileTyping(action: GradingAction, key: Hotkey) {
   return false;
 }
 
-export type GradingBindings = Partial<Record<GradingAction, Hotkey | null>>;
+export type GradingBindings = Partial<
+  Record<GradingAction, HotkeyChord | null>
+>;
 const gradingActionIds = Object.keys(gradingActions) as GradingAction[];
 
 export function gradingKey(action: GradingAction, bindings: GradingBindings) {
@@ -136,7 +140,7 @@ export function gradingKey(action: GradingAction, bindings: GradingBindings) {
     : bindings[action];
 }
 
-export function shortcutLabel(key: Hotkey | null) {
+export function shortcutLabel(key: HotkeyChord | null) {
   if (key === null) return '';
   if (key === normalizeHotkey('Shift+/')) return '?';
   if (key === normalizeHotkey('Shift+=')) return '+';
@@ -150,13 +154,36 @@ const browserKeys = {
   always: ['F1', 'F3', 'F5', 'F6', 'F7', 'F11', 'F12'],
 };
 
+/** The keys with a name, rather than a character, that a shortcut may use.
+ * Enter to Escape are listed so `keyError` can give its more exact reason. */
+const namedKeys = new Set(
+  (
+    'ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Insert ' +
+    'Enter Space Backspace Delete Tab Escape'
+  ).split(' ')
+);
+
+/** Whether a keyboard has this key: one character, F1 to F24, or a name in
+ * `namedKeys`. The hotkeys library accepts any capitalized word, so a saved
+ * shortcut such as `Teleport`, which no key press matches, would be kept. */
+function isRealKey(key: string) {
+  // Spread counts characters, so one outside the basic Unicode range is one.
+  return (
+    [...key].length === 1 ||
+    /^F([1-9]|1\d|2[0-4])$/.test(key) ||
+    namedKeys.has(key)
+  );
+}
+
+/** Why a key cannot be a grading shortcut, or undefined when it can. */
 function keyError(key: string, event?: KeyboardEvent) {
   const validation = validateHotkey(key);
   const parsed = parseHotkey(key);
   if (
     !validation.valid ||
     validation.warnings.length ||
-    parsed.key === undefined
+    parsed.key === undefined ||
+    !isRealKey(parsed.key)
   )
     return 'Choose a letter, number, arrow, or function key, with optional modifiers.';
   if (
@@ -169,9 +196,21 @@ function keyError(key: string, event?: KeyboardEvent) {
     return 'This key is used to move between or activate controls. Choose another shortcut.';
   if (areHotkeysEqual(normalizeHotkey(key), 'Mod+B'))
     return 'This shortcut toggles the sidebar. Choose another shortcut.';
+  // A recorded character such as `)` leaves out the Shift that typed it, so
+  // the browser keys are compared with the Shift of the key press itself:
+  // Ctrl+Shift+0 types `)` and must still count as Ctrl+Shift+0.
   const matchesKey = (key: string) =>
     parsed.key === key ||
-    (event !== undefined && matchesKeyboardEvent(event, { ...parsed, key }));
+    (event !== undefined &&
+      matchesKeyboardEvent(event, {
+        ...parsed,
+        shift: parsed.shift || event.shiftKey,
+        modifiers:
+          parsed.shift || !event.shiftKey
+            ? parsed.modifiers
+            : [...parsed.modifiers, 'Shift'],
+        key,
+      }));
   const mac = detectPlatform() === 'mac';
   if (
     browserKeys.always.some(matchesKey) ||
@@ -186,7 +225,7 @@ function keyError(key: string, event?: KeyboardEvent) {
 
 function conflictingAction(
   action: GradingAction,
-  key: Hotkey,
+  key: HotkeyChord,
   bindings: GradingBindings,
   event?: KeyboardEvent
 ) {
@@ -203,7 +242,7 @@ function conflictingAction(
 
 export function shortcutError(
   action: GradingAction,
-  key: Hotkey | null,
+  key: HotkeyChord | null,
   bindings: GradingBindings,
   event?: KeyboardEvent
 ) {

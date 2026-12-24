@@ -38,6 +38,7 @@ import {
 import { ErrorAlert } from '@/components/error-alert';
 import { Button, buttonVariants } from './ui/button';
 import { ScanActions } from './scan-actions';
+import { ScanFindings } from './scan-findings';
 import { ScanPageDialog, type PreviewPage } from './scan-page-dialog';
 import { ScanReview } from './scan-review';
 import { ScanSplitSettings } from './scan-split-settings';
@@ -386,6 +387,16 @@ function ScanSubmissions({
 
   return (
     <div className="grid gap-4">
+      {/* A class scan showed its findings before its submissions were made; a
+          paper uploaded for one student has had no such step. */}
+      {batch.mode === 'individual' && settled && (
+        <ScanFindings
+          findings={batch.findings}
+          onOpen={(number) =>
+            setPreview(previewPages.findIndex((page) => page.number === number))
+          }
+        />
+      )}
       {settled && (
         <div className="flex flex-wrap items-center gap-2">
           <p

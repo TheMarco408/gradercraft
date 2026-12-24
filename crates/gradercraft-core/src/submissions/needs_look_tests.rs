@@ -4,7 +4,7 @@
 use super::*;
 use crate::submissions::{
     GradeEdit, ScoreMode, SubmissionQuestion, publish, record_regrade_request, save_grade,
-    score_marked_choices,
+    score_by_key,
 };
 
 /// Two written questions, then one with choices; ids q1, q2 and q3.
@@ -278,7 +278,7 @@ fn a_choice_the_key_scored_is_still_doubted() {
         ..marked.questions[2].clone()
     };
     let id = class.add(marked);
-    assert_eq!(score_marked_choices(&class.course, "a", id).unwrap(), 1);
+    assert_eq!(score_by_key(&class.course, "a", id).unwrap(), 1);
     assert_eq!(class.reasons(), [LookReason::ReadingUnsure]);
 }
 

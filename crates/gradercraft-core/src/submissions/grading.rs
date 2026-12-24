@@ -2,20 +2,22 @@
 //! refused when the answer changed meanwhile.
 
 use super::{
-    Answer, MARKED_CHOICE, Question, SubmissionError, actor_or_owner, context_revision,
-    queue_feedback, stored_answer, to_json, transact,
+    Answer, MARKED_CHOICE, Question, READ_ROUGHLY, SubmissionError, actor_or_owner,
+    context_revision, model::READ_WELL_ENOUGH, queue_feedback, stored_answer, to_json, transact,
 };
 use crate::ai_work::tag;
 use crate::course::Course;
-use crate::qa::question_types::QuestionType;
+use crate::qa::numeric::{parse_numeric_answer, parse_numeric_answers};
+use crate::qa::question_types::{QuestionType, normalize_boolean};
 use crate::qa::scoring::{
     RubricOptionKind, RubricSelectionMode, awarded_points_for_rubric_selection,
 };
+use crate::qa::{QaChoice, QaDocument, parse_qa_markdown};
 use crate::registry::utc_now_iso;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Who a grade given by the answer key alone is recorded as.
 pub(super) const ACTOR_BY_KEY: &str = "automated-grading";
@@ -300,6 +302,66 @@ pub fn save_reading(
     })
 }
 
+/// Which choice means True and which means False, for each question whose
+/// choices say only that. Answers keep the choice's letter, so without this
+/// nobody could tell that a written "true" is choice A.
+pub(super) struct TrueFalse {
+    /// The letters, by version (empty for a key without versions) and question.
+    letters: HashMap<(String, String), Vec<(bool, String)>>,
+    first_version: String,
+}
+
+impl TrueFalse {
+    /// Collect them from a whole answer key.
+    pub(super) fn of(key: &QaDocument) -> Self {
+        let mut letters = HashMap::new();
+        let mut add = |version: &str, id: &str, choices: &[QaChoice]| {
+            let meanings: Option<Vec<_>> = choices
+                .iter()
+                .map(|choice| Some((normalize_boolean(&choice.text)?, choice.label.clone())))
+                .collect();
+            if let Some(meanings) = meanings.filter(|meanings| meanings.len() == 2) {
+                letters.insert((version.to_string(), id.to_string()), meanings);
+            }
+        };
+        let unversioned = std::iter::once(("", &key.questions));
+        let versions = key
+            .version_questions
+            .iter()
+            .map(|(version, questions)| (version.as_str(), questions));
+        for (version, questions) in unversioned.chain(versions) {
+            for question in questions {
+                add(version, &question.id, &question.choices);
+                for part in &question.subquestions {
+                    add(version, &part.id, &part.choices);
+                }
+            }
+        }
+        Self {
+            letters,
+            first_version: key
+                .version_questions
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The letter a written "true", "f", "yes" or "0" stands for, if `answer`
+    /// is to a true/false question.
+    fn letter(&self, answer: &Answer) -> Option<&str> {
+        let meant = normalize_boolean(&answer.response_text)?;
+        // A paper of an unknown version is treated as the first version's.
+        let version = answer.version.as_ref().unwrap_or(&self.first_version);
+        self.letters
+            .get(&(version.clone(), answer.question.id.clone()))?
+            .iter()
+            .find(|(meaning, _)| *meaning == meant)
+            .map(|(_, letter)| letter.as_str())
+    }
+}
+
 /// A choice as people write it: "b)", " B. " and "B" are one.
 fn normal_choice(text: &str) -> String {
     text.trim()
@@ -308,23 +370,100 @@ fn normal_choice(text: &str) -> String {
         .to_uppercase()
 }
 
-/// The grade the key gives a choice read from the student's mark, if any.
-pub(super) fn key_grade(answer: &Answer) -> Option<GradeEdit> {
+/// The set of choices in "A, C", "c a" or "AC".
+fn choice_set(text: &str) -> BTreeSet<String> {
+    let text = text.to_uppercase();
+    let parts: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    match parts[..] {
+        // Letters written together, without anything between them.
+        [together] => together.chars().map(String::from).collect(),
+        _ => parts.into_iter().map(String::from).collect(),
+    }
+}
+
+/// Whether a written number is one the key accepts. The whole answer has to
+/// be that number: "3/4" or "5 or 6" only start with one. A unit must be the
+/// key's; leaving it out is fine, because the question often prints it.
+fn number_matches(text: &str, expected: &[String]) -> bool {
+    let text = text.trim().trim_start_matches(['≈', '~', '=']);
+    let Some(given) = parse_numeric_answer(text) else {
+        return false;
+    };
+    // "5 ± 1" and "4 to 6" are not one number.
+    let (Some(value), None) = (given.value, given.tolerance) else {
+        return false;
+    };
+    parse_numeric_answers(expected).is_some_and(|accepted| {
+        accepted
+            .iter()
+            .any(|spec| spec.matches(value) && (given.units.is_none() || given.units == spec.units))
+    })
+}
+
+/// Text in which capitals and extra spaces don't count.
+fn normal_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Whether what the student gave is what the key asks for.
+fn matches_key(answer: &Answer, true_false: &TrueFalse) -> bool {
+    let (question, given) = (&answer.question, answer.response_text.as_str());
+    let expected = &question.expected_answers;
+    match question.question_type {
+        QuestionType::MultipleChoice => {
+            let accepts = |choice: &str| {
+                expected
+                    .iter()
+                    .any(|expected| normal_choice(expected) == normal_choice(choice))
+            };
+            accepts(given) || true_false.letter(answer).is_some_and(accepts)
+        }
+        QuestionType::MultipleAnswer => {
+            choice_set(given)
+                == expected
+                    .iter()
+                    .map(|expected| normal_choice(expected))
+                    .collect()
+        }
+        QuestionType::Numeric => number_matches(given, expected),
+        QuestionType::FreeResponse => {
+            // With a picture or code in the key, its text is only part of the
+            // answer it wants.
+            question.answer_images.is_empty()
+                && question.answer_code.is_none()
+                && expected
+                    .iter()
+                    .any(|expected| normal_text(expected) == normal_text(given))
+        }
+    }
+}
+
+/// The grade the key gives an answer nobody has graded, if any.
+///
+/// A choice read from the student's mark is right or wrong. Anything else is
+/// only ever right: text that differs from the key may still deserve points,
+/// so it is left for a person and never scored zero.
+pub(super) fn key_grade(answer: &Answer, true_false: &TrueFalse) -> Option<GradeEdit> {
     let question = &answer.question;
-    if answer.response_source.as_deref() != Some(MARKED_CHOICE)
-        || question.question_type != QuestionType::MultipleChoice
-        || question.expected_answers.is_empty()
+    let marked = answer.response_source.as_deref() == Some(MARKED_CHOICE)
+        && question.question_type == QuestionType::MultipleChoice;
+    if question.expected_answers.is_empty()
         || answer.response_text.trim().is_empty()
-        || answer.points_awarded.is_some()
-        || !answer.rubric_labels.is_empty()
+        || answer.response_source.as_deref() == Some(READ_ROUGHLY)
+        || super::is_graded(answer)
     {
         return None;
     }
-    let given = normal_choice(&answer.response_text);
-    let correct = question
-        .expected_answers
-        .iter()
-        .any(|expected| normal_choice(expected) == given);
+    let correct = matches_key(answer, true_false);
+    if !correct && !marked {
+        return None;
+    }
     let kind = if correct {
         RubricOptionKind::Correct
     } else {
@@ -351,22 +490,40 @@ pub(super) fn key_grade(answer: &Answer) -> Option<GradeEdit> {
     })
 }
 
-/// Score a new paper's circled choices by the key; how many were scored. A
-/// grader changes such a grade like any other.
-pub fn score_marked_choices(
+/// Score a new paper by the key: its circled choices, and the typed answers
+/// that match. Returns how many were scored. A grader changes such a grade
+/// like any other.
+pub fn score_by_key(
     course: &Course,
     assignment_id: &str,
     submission_id: i64,
 ) -> Result<usize, SubmissionError> {
+    let answers = super::answers(course, assignment_id, submission_id)?;
+    score_answers_by_key(course, assignment_id, &answers)
+}
+
+/// Score these answers by the key, as they are after a reading. Only they are
+/// looked at, so a grade someone took back on another answer stays away.
+pub(crate) fn score_answers_by_key(
+    course: &Course,
+    assignment_id: &str,
+    answers: &[Answer],
+) -> Result<usize, SubmissionError> {
+    let source = crate::assignments::source(course, assignment_id)?;
+    let key = parse_qa_markdown(&source).map_err(|e| SubmissionError::Invalid(e.message))?;
+    let true_false = TrueFalse::of(&key);
     let mut scored = 0;
-    for answer in super::answers(course, assignment_id, submission_id)? {
-        let Some(edit) = key_grade(&answer) else {
+    for answer in answers {
+        let Some(edit) = key_grade(answer, &true_false) else {
             continue;
         };
+        if doubtful(course, assignment_id, answer)? {
+            continue;
+        }
         match save_grade(
             course,
             assignment_id,
-            submission_id,
+            answer.submission_id,
             &answer.question.id,
             &edit,
             Some(ACTOR_BY_KEY),
@@ -378,4 +535,25 @@ pub fn score_marked_choices(
         }
     }
     Ok(scored)
+}
+
+/// Whether an answer's text was read too poorly to give points for. A circled
+/// choice is scored all the same, and listed under "Needs a look".
+fn doubtful(
+    course: &Course,
+    assignment_id: &str,
+    answer: &Answer,
+) -> Result<bool, SubmissionError> {
+    if answer.response_source.as_deref() == Some(MARKED_CHOICE) {
+        return Ok(false);
+    }
+    let paper = super::read(course, |db| {
+        super::stored_document(db, assignment_id, answer.submission_id)
+    })?;
+    Ok(paper
+        .questions
+        .iter()
+        .find(|first| first.question_id == answer.question.id)
+        .and_then(|first| first.confidence_in(answer))
+        .is_some_and(|percent| percent < READ_WELL_ENOUGH))
 }

@@ -2,6 +2,7 @@
 //! submission is made. The slow parts run in the background: these return
 //! the [`ScanJob`] to start.
 
+use super::checks::report;
 use super::jobs::ScanJob;
 use super::{MAX_SCAN_PAGES, PageSelection};
 use super::{
@@ -349,6 +350,7 @@ pub fn review(
     }
     batch.groups = groups;
     batch.excluded_pages = request.excluded_pages.clone();
+    batch.findings = report(&batch);
     batch.status = ScanStatus::Review;
     batch.message = "Split saved. Create submissions when the page groups are correct.".into();
     save_changed(course, assignment_id, &mut batch)?;
@@ -380,9 +382,7 @@ pub fn process(
             "Check and review the scan first.".into(),
         ));
     }
-    let flagged =
-        !batch.findings.is_empty() || batch.groups.iter().any(|g| !g.scan_warnings.is_empty());
-    if flagged && !request.acknowledge_findings {
+    if batch.flagged() && !request.acknowledge_findings {
         return Err(ScanError::Invalid(
             "Review the scan findings before creating submissions.".into(),
         ));
@@ -449,7 +449,7 @@ pub(super) fn why_review(
     {
         return Ok(Some(USUAL));
     }
-    if !batch.findings.is_empty() || batch.groups.iter().any(|g| !g.scan_warnings.is_empty()) {
+    if batch.flagged() {
         return Ok(Some(FLAGGED));
     }
     for group in &batch.groups {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { GraduationCap } from 'lucide-react';
+import { FileSpreadsheet, GraduationCap, Send } from 'lucide-react';
 import {
   canvasAssignmentsQuery,
   canvasCoursesQuery,
@@ -33,6 +33,11 @@ import {
   SheetTitle,
 } from './ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+
+/** Makes a tab a large button: outlined, and filled with the main color once
+ * chosen, so it is clear that both can be pressed. */
+const choiceClass =
+  'h-auto cursor-pointer items-start justify-start gap-3 rounded-md border-input bg-background p-3 text-start text-sm whitespace-normal text-foreground hover:border-primary hover:bg-primary/10 dark:text-foreground data-active:border-primary data-active:bg-primary data-active:text-primary-foreground data-active:hover:text-primary-foreground dark:data-active:border-primary dark:data-active:bg-primary dark:data-active:text-primary-foreground';
 
 const NEW_COLUMN = '__new__';
 const selectClass =
@@ -638,10 +643,38 @@ export function CanvasExport({
                 Include papers with ungraded questions (they count as 0)
               </Label>
               <Tabs defaultValue="gradebook" className="gap-4">
-                <TabsList>
-                  <TabsTrigger value="gradebook">Gradebook file</TabsTrigger>
-                  <TabsTrigger value="send">Send to Canvas</TabsTrigger>
-                </TabsList>
+                <div className="grid gap-2">
+                  <h3 id="canvas-way" className="font-semibold">
+                    Choose how to send the grades
+                  </h3>
+                  <TabsList
+                    aria-labelledby="canvas-way"
+                    className="grid h-auto! w-full grid-cols-1 items-stretch gap-2 bg-transparent p-0 sm:grid-cols-2"
+                  >
+                    <TabsTrigger value="gradebook" className={choiceClass}>
+                      <FileSpreadsheet aria-hidden="true" className="mt-0.5" />
+                      <span>
+                        <span className="block font-semibold">
+                          Gradebook file
+                        </span>
+                        <span className="block font-normal">
+                          Fill in a file and upload it to Canvas yourself
+                        </span>
+                      </span>
+                    </TabsTrigger>
+                    <TabsTrigger value="send" className={choiceClass}>
+                      <Send aria-hidden="true" className="mt-0.5" />
+                      <span>
+                        <span className="block font-semibold">
+                          Send to Canvas
+                        </span>
+                        <span className="block font-normal">
+                          Connect once, then send grades from here
+                        </span>
+                      </span>
+                    </TabsTrigger>
+                  </TabsList>
+                </div>
                 <TabsContent value="gradebook">
                   <GradebookTab
                     assignmentId={assignmentId}

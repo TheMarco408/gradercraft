@@ -2,11 +2,9 @@
 //! on the blank assignment, so a photo is laid on the blank page it shows:
 //! that straightens it and leaves out the table around it.
 
-use crate::crop::CROP_DPI;
-use crate::page_match::{features_of, in_parallel};
-use crate::pdf::{PdfDocument, PdfError};
+pub use crate::blank_pages::BlankPages;
 use crate::question_images::{JPEG_QUALITY, decoded};
-use gradercraft_vision::{Gray, PageFeatures, Rgb, align, laid_on, page_features};
+use gradercraft_vision::Rgb;
 use image::DynamicImage;
 use std::io::Cursor;
 
@@ -15,66 +13,6 @@ use std::io::Cursor;
 const PAGE_WIDTH: f32 = 612.0;
 /// The longest side kept of such a photo, in pixels.
 const LONGEST_SIDE: u32 = 3000;
-
-/// The blank assignment's pages, to lay photos on.
-pub struct BlankPages {
-    document: PdfDocument,
-    features: Vec<PageFeatures>,
-}
-
-impl BlankPages {
-    pub fn new(pdf: Vec<u8>) -> Result<Self, PdfError> {
-        let document = PdfDocument::open(pdf)?;
-        let pages: Vec<usize> = (0..document.page_count()).collect();
-        let features = in_parallel(&pages, |&index| features_of(&document, index))
-            .into_iter()
-            .collect::<Result<_, _>>()?;
-        Ok(Self { document, features })
-    }
-
-    /// `photo` as the page it shows, and that page's size in points; `None`
-    /// when it clearly shows none of them.
-    fn straightened(&self, photo: &Rgb) -> Option<(Rgb, (f32, f32))> {
-        let found = page_features(&photo.to_gray());
-        let matched = in_parallel(&self.features, |page| align(&found, page));
-        let (index, alignment) = matched
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, alignment)| Some((index, alignment?)))
-            .max_by_key(|(_, alignment)| alignment.inliers)?;
-        let (width, height) = self.document.page_pixels(index, CROP_DPI).ok()?;
-        let size = self.document.page_pixels(index, 72).ok()?;
-        let (width, height) = (width as usize, height as usize);
-        let channels = in_parallel(&[0, 1, 2], |&channel| {
-            let one = Gray {
-                width: photo.width,
-                height: photo.height,
-                data: photo
-                    .data
-                    .iter()
-                    .skip(channel)
-                    .step_by(3)
-                    .copied()
-                    .collect(),
-            };
-            laid_on(&one, &alignment, width, height).data
-        });
-        let mut data = vec![255; width * height * 3];
-        for (channel, values) in channels.iter().enumerate() {
-            for (pixel, value) in data.iter_mut().skip(channel).step_by(3).zip(values) {
-                *pixel = *value;
-            }
-        }
-        Some((
-            Rgb {
-                width,
-                height,
-                data,
-            },
-            (size.0 as f32, size.1 as f32),
-        ))
-    }
-}
 
 /// A one-page PDF of a photo, and whether it was laid on a blank page. The
 /// error says why not, for the teacher.
@@ -85,7 +23,7 @@ pub fn photo_page(bytes: &[u8], blank: Option<&BlankPages>) -> Result<(Vec<u8>, 
         height: picture.height() as usize,
         data: picture.into_raw(),
     };
-    let (page, size, straight) = match blank.and_then(|blank| blank.straightened(&photo)) {
+    let (page, size, straight) = match blank.and_then(|blank| blank.photo_as_page(&photo)) {
         Some((page, size)) => (page, size, true),
         None => {
             let height = PAGE_WIDTH * photo.height as f32 / photo.width.max(1) as f32;

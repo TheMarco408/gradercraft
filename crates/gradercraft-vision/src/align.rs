@@ -53,6 +53,30 @@ impl Alignment {
     pub fn to_page(&self, point: [f64; 2]) -> [f64; 2] {
         invert(&self.homography).map_or(point, |inverse| apply(&inverse, point))
     }
+
+    /// [`Alignment::to_page`] for many points: the homography is inverted
+    /// once, not once per point, which matters when every pixel of a page is
+    /// moved.
+    pub fn page_mapping(&self) -> impl Fn([f64; 2]) -> [f64; 2] + Sync + use<> {
+        let inverse = invert(&self.homography);
+        move |point| inverse.map_or(point, |inverse| apply(&inverse, point))
+    }
+
+    /// How far the page lies from where its reference would be: the largest
+    /// distance a corner or the centre of the reference moves to on the page,
+    /// as a share of the page's side (0.01 is 1% of the width or height).
+    /// A page scanned square to the glass gives about 0; on a Letter page,
+    /// a turn of one degree moves a corner by about 0.011 sideways.
+    pub fn offset(&self) -> f64 {
+        let on_page = self.page_mapping();
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.5, 0.5]]
+            .into_iter()
+            .map(|corner| {
+                let [x, y] = on_page(corner);
+                (x - corner[0]).abs().max((y - corner[1]).abs())
+            })
+            .fold(0.0, f64::max)
+    }
 }
 
 pub fn page_features(page: &Gray) -> PageFeatures {
@@ -421,6 +445,10 @@ mod tests {
         assert!((y - (0.5 - 8.0 / 800.0)).abs() < 0.002, "{y}");
         let [x, y] = found.to_page([x, y]);
         assert!((x - 0.5).abs() < 1e-6 && (y - 0.5).abs() < 1e-6);
+        // 12 of 600 pixels is a shift of 0.02 of the width.
+        assert!((found.offset() - 0.02).abs() < 0.003, "{}", found.offset());
+        let same = align(&page_features(&reference), &page_features(&reference)).unwrap();
+        assert!(same.offset() < 0.002, "{}", same.offset());
     }
 
     #[test]

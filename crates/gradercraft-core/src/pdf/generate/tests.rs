@@ -747,6 +747,45 @@ fn the_writing_space_starts_below_code_and_images() {
 }
 
 #[test]
+fn a_picture_students_draw_on_is_inside_the_answer_box() {
+    // A question with code, a printed table, then axes to sketch on; and a
+    // part whose only picture is axes to sketch on.
+    let key = "- (4 points) Sketch it.\n  - **Code**\n    ```\n    f(x) = x^2 - 4\n    ```\n  - **Image**\n    - ![Table](assets/plant-growth-chart.png){width=35%}\n    - ![Axes](assets/blank-axes.png){width=35% draw}\n\
+        - (6 points) Two parts.\n  - (3 points) Label it.\n    - **Image**\n      - ![Axes](assets/blank-axes.png){width=35% draw}\n  - (3 points) Explain.\n";
+    let a = generate(key);
+    let images = |page: usize| -> Vec<Rect> {
+        a.page_ops[page - 1]
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Image { rect, .. } => Some(*rect),
+                _ => None,
+            })
+            .collect()
+    };
+    let q1 = question(&a, "q1");
+    let region = q1.region_rect.unwrap();
+    let [table, axes] = images(q1.page_number)[..2] else {
+        panic!("two pictures")
+    };
+    // The code and the table stay out; the box starts at the axes.
+    assert!(table.y1 <= region.y0);
+    assert!((region.y0 - axes.y0).abs() < 1e-9, "{region:?} {axes:?}");
+    assert_eq!(region.y1, q1.rect.y1);
+
+    let q2 = question(&a, "q2");
+    let part = &q2.subquestions[0];
+    let part_region = part.region_rect.unwrap();
+    let axes = *images(q2.page_number).last().unwrap();
+    assert!((part_region.y0 - axes.y0).abs() < 1e-9);
+    assert!(part_region.y0 > part.rect.y0, "the part's text stays out");
+    // The region map students' answers are cut by says the same.
+    let mapped = a.layout.questions();
+    let m1 = mapped.iter().find(|m| m.question_id == "q1").unwrap();
+    assert_eq!(m1.bbox.y, (region.y0 / LETTER_H * 1e4).round() / 1e4);
+}
+
+#[test]
 fn tall_pictures_are_capped_and_keep_their_shape() {
     let a =
         generate("- (2 points) Q\n  - **Image**\n    - ![T](assets/blank-axes.png){width=100%}\n");
@@ -826,4 +865,28 @@ fn render_sample_pages_for_a_look() {
         ppm.extend_from_slice(&page.rgb);
         std::fs::write(Path::new(&dir).join(format!("page-{}.ppm", index + 1)), ppm).unwrap();
     }
+}
+
+/// Every character of a chemical formula or a power in a prompt is one the
+/// bundled fonts can draw, once subscripts are cut out, so none prints as a box.
+#[test]
+fn a_formula_prints_without_boxes() {
+    let made = generate(
+        "- (4 points) Balance **C₃H₈** + O₂ = CO₂ + H₂O, with 10²⁴ molecules.\n  - **Correct**\n    - 5\n",
+    );
+    let fonts = Fonts::new();
+    let mut lowered = String::new();
+    for op in made.page_ops.iter().flat_map(|page| &page.ops) {
+        let Op::Text { text, font, .. } = op else {
+            continue;
+        };
+        let face = fonts.face(*font);
+        for piece in face.pieces(text) {
+            assert_eq!(face.drawable(&piece.text), piece.text);
+            if piece.drop > 0.0 {
+                lowered.push_str(&piece.text);
+            }
+        }
+    }
+    assert_eq!(lowered, "38222");
 }

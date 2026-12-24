@@ -17,6 +17,11 @@
 //! One bullet per image. `width` is the share of the question's width the image
 //! takes: 35% (small), 60% (medium, the default), 100% (full), or any size from
 //! 10% to 100%. An image path is relative.
+//!
+//! A picture students draw on, such as blank axes for a sketch, says so with
+//! `draw`: `![Axes](assets/axes.png){width=60% draw}`. Its answer box then
+//! includes the picture, so the drawing reaches the grader. Other pictures
+//! stay out of the box, so printed material is not taken for an answer.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -32,10 +37,14 @@ pub const MAX_IMAGE_WIDTH: u32 = 100;
 const IMAGE_SUFFIXES: [&str; 4] = [".png", ".jpg", ".jpeg", ".pdf"];
 
 static IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^!\[(?P<alt>[^\]\n]*)\]\((?P<src>[^)\s]+)\)(?:\{\s*width\s*=\s*(?P<width>[0-9]+(?:\.[0-9]+)?)\s*%\s*\})?$",
-    )
-    .expect("image regex")
+    Regex::new(r"^!\[(?P<alt>[^\]\n]*)\]\((?P<src>[^)\s]+)\)(?:\{(?P<options>[^}\n]*)\})?$")
+        .expect("image regex")
+});
+/// What may stand in an image's braces: a width, then `draw`, either one
+/// alone, with any spaces around them. For example `{width=60% draw}`.
+static IMAGE_OPTIONS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:width\s*=\s*(?P<width>[0-9]+(?:\.[0-9]+)?)\s*%)?\s*(?P<draw>draw)?\s*$")
+        .expect("image options regex")
 });
 static FENCE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?P<fence>`{3,}|~{3,})\s*(?P<language>[\w#+.-]*)\s*$").expect("fence regex")
@@ -49,6 +58,10 @@ pub struct QaImage {
     pub alt: String,
     #[serde(default = "default_image_width")]
     pub width: u32,
+    /// Students draw on this picture, so it belongs in the answer box. Left
+    /// out when false, so keys and their fingerprints stay as they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draw: bool,
 }
 
 /// The width of a picture, in percent of the line, when none is given.
@@ -101,17 +114,29 @@ pub fn image_path_error(src: &str) -> Option<&'static str> {
 /// (without a line number).
 pub fn parse_image(text: &str) -> Result<QaImage, String> {
     let trimmed = strip(text);
-    let Some(matched) = IMAGE_RE.captures(trimmed) else {
-        return Err(format!(
-            "write an image as ![description](path){{width=60%}}, got {}",
+    let shape = || {
+        format!(
+            "write an image as ![description](path){{width=60%}}, or {{width=60% draw}} \
+             for a picture students draw on, got {}",
             quoted(trimmed)
-        ));
+        )
+    };
+    let Some(matched) = IMAGE_RE.captures(trimmed) else {
+        return Err(shape());
+    };
+    let options = match matched.name("options") {
+        Some(options) => Some(
+            IMAGE_OPTIONS_RE
+                .captures(options.as_str())
+                .ok_or_else(shape)?,
+        ),
+        None => None,
     };
     let src = &matched["src"];
     if let Some(error) = image_path_error(src) {
         return Err(format!("image {}: {error}", quoted(src)));
     }
-    let percent = match matched.name("width") {
+    let percent = match options.as_ref().and_then(|options| options.name("width")) {
         None => DEFAULT_IMAGE_WIDTH as f64,
         Some(width) => width
             .as_str()
@@ -129,6 +154,7 @@ pub fn parse_image(text: &str) -> Result<QaImage, String> {
         src: src.to_string(),
         alt: strip(&matched["alt"]).to_string(),
         width: percent as u32,
+        draw: options.is_some_and(|options| options.name("draw").is_some()),
     })
 }
 
@@ -151,14 +177,16 @@ pub fn replace_image_paths(markdown: &str, paths: &HashMap<String, String>) -> S
         .collect()
 }
 
-/// An image as the answer key writes it: `![alt](src){width=60%}`.
+/// An image as the answer key writes it: `![alt](src){width=60%}`, with
+/// ` draw` before the closing brace for a picture students draw on.
 pub fn render_image(image: &QaImage) -> String {
     let alt = image.alt.replace(']', "").replace('\n', " ");
     format!(
-        "![{}]({}){{width={}%}}",
+        "![{}]({}){{width={}%{}}}",
         strip(&alt),
         image.src,
-        image.width
+        image.width,
+        if image.draw { " draw" } else { "" }
     )
 }
 
@@ -235,7 +263,8 @@ mod tests {
             QaImage {
                 src: "assets/graph.png".into(),
                 alt: "Graph of f".into(),
-                width: 35
+                width: 35,
+                draw: false,
             }
         );
         assert_eq!(parse_image("![Table](assets/table.jpg)").unwrap().width, 60);
@@ -243,6 +272,30 @@ mod tests {
             parse_image("![x](a.png){ width = 99.6 % }").unwrap().width,
             100
         );
+    }
+
+    #[test]
+    fn a_picture_students_draw_on_says_so_and_is_written_back() {
+        let axes = parse_image("![Axes](assets/axes.png){width=60% draw}").unwrap();
+        assert!(axes.draw);
+        assert_eq!(axes.width, 60);
+        assert_eq!(
+            render_image(&axes),
+            "![Axes](assets/axes.png){width=60% draw}"
+        );
+        // Alone it keeps the usual width.
+        let alone = parse_image("![Axes](assets/axes.png){ draw }").unwrap();
+        assert!(alone.draw && alone.width == DEFAULT_IMAGE_WIDTH);
+        // Without it, nothing changes.
+        let plain = parse_image("![Table](assets/t.png){width=35%}").unwrap();
+        assert!(!plain.draw);
+        assert_eq!(render_image(&plain), "![Table](assets/t.png){width=35%}");
+        assert!(!serde_json::to_string(&plain).unwrap().contains("draw"));
+        // Anything else in the braces is refused, with how to write it.
+        for wrong in ["{draw width=60%}", "{width=60% drawn}", "{size=60%}"] {
+            let error = parse_image(&format!("![x](a.png){wrong}")).unwrap_err();
+            assert!(error.contains("{width=60% draw}"), "{wrong}: {error}");
+        }
     }
 
     #[test]
@@ -260,7 +313,8 @@ mod tests {
         }
         assert_eq!(
             parse_image("a.png").unwrap_err(),
-            "write an image as ![description](path){width=60%}, got 'a.png'"
+            "write an image as ![description](path){width=60%}, or {width=60% draw} for a \
+             picture students draw on, got 'a.png'"
         );
         assert_eq!(
             parse_image("![x](a.gif)").unwrap_err(),

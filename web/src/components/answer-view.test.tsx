@@ -5,7 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AnswerView } from './answer-view';
 import type { Answer, Question } from '@/api/queries';
-import { setPreference, switchGradingLayout } from '@/stores/preferences';
+import {
+  setPreference,
+  switchGradingLayout,
+  usePreferences,
+} from '@/stores/preferences';
 
 vi.mock('./regrade-request', () => ({
   RegradeRequestBar: () => <p>regrade bar</p>,
@@ -94,4 +98,45 @@ it('keeps unsaved grading and the picture when the layout changes', async () => 
   expect(container.querySelector('output')!.textContent).toBe('typed');
   // The same element, so its zoom and rotation are kept too.
   expect(container.querySelector('img')).toBe(picture);
+});
+
+const line = (label: string) =>
+  container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+const press = (target: HTMLElement, key: string) => {
+  const event = new KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  target.dispatchEvent(event);
+  return event;
+};
+
+it('moves a border with the keys, within its limits, and resets it', async () => {
+  // React listens on the document for events of a container that is in it.
+  document.body.append(container);
+  await act(async () => switchGradingLayout());
+  const row = () => usePreferences.getState().gradingSplitRow;
+  const border = line('Resize student response');
+  let event!: KeyboardEvent;
+  await act(async () => {
+    event = press(border, 'ArrowDown');
+  });
+  expect(row()).toBe(52);
+  // Handled, so the grading shortcuts leave the key alone.
+  expect(event.defaultPrevented).toBe(true);
+  for (let i = 0; i < 40; i++)
+    await act(async () => void press(border, 'ArrowDown'));
+  expect(row()).toBe(80);
+  await act(async () => void press(border, 'Home'));
+  expect(row()).toBe(50);
+  container.remove();
+});
+
+it('widens the grading panel when its border moves left', async () => {
+  document.body.append(container);
+  await act(async () => void press(line('Resize grading panel'), 'ArrowLeft'));
+  expect(usePreferences.getState().gradingSideWidth).toBe(432);
+  await act(async () => void press(line('Resize grading panel'), 'Home'));
+  container.remove();
 });

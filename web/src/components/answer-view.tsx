@@ -1,16 +1,22 @@
 /**
  * One answer on the Grade page: the question, the expected answer, the
  * student's response and the grading panel. On a wide screen the grader
- * chooses between two layouts; a narrow one always has a single column.
+ * chooses between two layouts and can drag the borders between the parts; a
+ * narrow one always has a single column.
  */
 import { cn } from 'cn';
-import { usePreferences } from '@/stores/preferences';
+import {
+  gradingPaneBounds,
+  setPreference,
+  usePreferences,
+} from '@/stores/preferences';
 import { workspaceUrl } from '@/api/client';
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { Answer, Question } from '@/api/queries';
 import { GradingText } from './grading-text';
 import { AnswerCrop } from './answer-crop';
 import { GradePanel } from './grade-panel';
+import { PaneDivider } from './pane-divider';
 import { RegradeRequestBar } from './regrade-request';
 import { QuestionCode, QuestionPictures } from './question-pictures';
 import { readingLabel } from '@/lib/reading-label';
@@ -28,6 +34,18 @@ const padded = 'lg:px-4 lg:pt-2 lg:pb-4';
 
 const heading =
   'flex min-h-11 items-center text-base leading-snug font-semibold';
+
+// The grid's sizes as CSS variables. `fr` shares what the gaps leave, and
+// `minmax` in the grid's classes keeps every part usable on a small window.
+const columnSizes = (share: number) => ({
+  '--pane-left': `${share}fr`,
+  '--pane-right': `${100 - share}fr`,
+});
+const rowSizes = (share: number) => ({
+  '--pane-top': `${share}fr`,
+  '--pane-bottom': `${100 - share}fr`,
+});
+const sideSize = (width: number) => ({ '--pane-side': `${width}px` });
 
 /**
  * `side` layout: question, expected answer and response scroll together, with
@@ -60,6 +78,9 @@ export function AnswerView({
   advanceRef?: RefObject<(() => void) | null>;
 }) {
   const split = usePreferences((state) => state.gradingLayout === 'split');
+  const splitColumn = usePreferences((state) => state.gradingSplitColumn);
+  const splitRow = usePreferences((state) => state.gradingSplitRow);
+  const sideWidth = usePreferences((state) => state.gradingSideWidth);
   const regrade = answer && (
     <RegradeRequestBar
       key={`${submissionId}-${question.id}`}
@@ -78,11 +99,18 @@ export function AnswerView({
   const headingInToolbar = split && Boolean(imageUrl);
   return (
     <div
+      style={
+        {
+          ...columnSizes(splitColumn),
+          ...rowSizes(splitRow),
+          ...sideSize(sideWidth),
+        } as CSSProperties
+      }
       className={cn(
-        'grid gap-8 lg:min-h-0 lg:flex-1',
+        'grid gap-8 lg:relative lg:min-h-0 lg:flex-1',
         split
-          ? 'lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-3 lg:pb-3'
-          : 'border-t pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] lg:grid-rows-[minmax(0,1fr)] lg:gap-0'
+          ? 'lg:mb-3 lg:grid-cols-[minmax(min(20rem,48%),var(--pane-left))_minmax(min(20rem,48%),var(--pane-right))] lg:grid-rows-[minmax(8rem,var(--pane-top))_minmax(8rem,var(--pane-bottom))] lg:gap-3'
+          : 'border-t pt-4 lg:grid-cols-[minmax(18rem,1fr)_minmax(20rem,var(--pane-side))] lg:grid-rows-[minmax(0,1fr)] lg:gap-0'
       )}
     >
       <div
@@ -193,7 +221,8 @@ export function AnswerView({
               ) : (
                 <p className="max-w-prose pt-4 pb-8 text-muted-foreground">
                   Nothing to show for this question. The outline had no box for
-                  it when this submission was created.
+                  it when this submission was created. Use Mark answers above to
+                  show where it is on this paper.
                 </p>
               )}
             </div>
@@ -243,6 +272,45 @@ export function AnswerView({
           )}
         </div>
       </aside>
+      {/* Each line is placed in a cell of the grid, and hangs over its edge. */}
+      {split ? (
+        <>
+          <PaneDivider
+            key="column"
+            label="Resize question and grading"
+            orientation="vertical"
+            unit="percent"
+            value={splitColumn}
+            bounds={gradingPaneBounds.gradingSplitColumn}
+            variables={columnSizes}
+            onChange={(value) => setPreference('gradingSplitColumn', value)}
+            className="inset-y-0 -right-3 col-start-1 col-end-2 row-start-1 row-end-2 w-3"
+          />
+          <PaneDivider
+            key="row"
+            label="Resize student response"
+            orientation="horizontal"
+            unit="percent"
+            value={splitRow}
+            bounds={gradingPaneBounds.gradingSplitRow}
+            variables={rowSizes}
+            onChange={(value) => setPreference('gradingSplitRow', value)}
+            className="inset-x-0 -bottom-3 col-start-1 col-end-3 row-start-1 row-end-2 h-3"
+          />
+        </>
+      ) : (
+        <PaneDivider
+          key="side"
+          label="Resize grading panel"
+          orientation="vertical"
+          unit="pixels"
+          value={sideWidth}
+          bounds={gradingPaneBounds.gradingSideWidth}
+          variables={sideSize}
+          onChange={(value) => setPreference('gradingSideWidth', value)}
+          className="inset-y-0 -left-1.5 col-start-2 col-end-3 row-start-1 row-end-2 w-3"
+        />
+      )}
     </div>
   );
 }

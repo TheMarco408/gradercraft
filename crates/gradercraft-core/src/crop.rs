@@ -4,6 +4,7 @@
 //! so is a choice marked on a multiple-choice question.
 
 use crate::assignments;
+use crate::blank_pages::BlankPages;
 use crate::choice_reading::choice_questions;
 use crate::course::{Course, CourseError};
 use crate::outline::{self, RegionBox, region_box};
@@ -12,11 +13,13 @@ use crate::page_match::{PageLookup, in_parallel};
 use crate::pdf::{PdfDocument, PdfError, RenderedPage};
 use crate::qa::parse_qa_markdown;
 use crate::scans::ScanStudent;
-use crate::submissions::{SourceSegment, SubmissionDocument, SubmissionError, SubmissionQuestion};
+use crate::submissions::{
+    SourceSegment, SubmissionDocument, SubmissionError, SubmissionQuestion, graded_questions,
+};
 use crate::template;
 use gradercraft_vision::Rgb;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const CROP_DPI: u32 = 200;
 
@@ -58,7 +61,7 @@ impl Regions {
 }
 
 /// What a paper is cut with.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CropInputs {
     pub regions: Regions,
     pub title: String,
@@ -69,6 +72,8 @@ pub struct CropInputs {
     /// (id, wording): marked choices are read against it.
     pub template: String,
     pub choice_questions: Vec<(String, String)>,
+    /// Every graded question of the version, with or without a box.
+    pub question_ids: Vec<String>,
 }
 
 fn invalid(message: impl Into<String>) -> SubmissionError {
@@ -113,6 +118,10 @@ pub fn crop_inputs(
         student,
         template,
         choice_questions: choice_questions(outline::version_questions(&key, label)),
+        question_ids: graded_questions(outline::version_questions(&key, label))
+            .into_iter()
+            .map(|question| question.id)
+            .collect(),
     })
 }
 
@@ -171,7 +180,7 @@ pub struct CutPaper {
 }
 
 /// The pixels of a box given as fractions of the page, cut to the page.
-fn cut_box(page: &Rgb, [x, y, width, height]: [f64; 4]) -> Option<Rgb> {
+pub(crate) fn cut_box(page: &Rgb, [x, y, width, height]: [f64; 4]) -> Option<Rgb> {
     let pixel = |value: f64, size: usize| {
         (value * size as f64)
             .round_ties_even()
@@ -188,7 +197,7 @@ fn cut_box(page: &Rgb, [x, y, width, height]: [f64; 4]) -> Option<Rgb> {
 }
 
 /// Join pictures one under the other on white.
-fn stacked(mut crops: Vec<Rgb>) -> Option<Rgb> {
+pub(crate) fn stacked(mut crops: Vec<Rgb>) -> Option<Rgb> {
     if crops.len() < 2 {
         return crops.pop();
     }
@@ -209,29 +218,47 @@ fn stacked(mut crops: Vec<Rgb>) -> Option<Rgb> {
 /// then cut from the page they were printed on, so a paper missing a page
 /// leaves that page's questions without a picture instead of giving them the
 /// next page's answers. Without it, pages go by position.
+///
+/// With `blank`, the version's blank assignment, a page that is clearly the
+/// printed page it is cut as, and lies clearly off it (tilted, shifted or
+/// scaled by a phone scanning app), is straightened first, so each answer is
+/// cut where its box really is. Without it, or for other pages, the boxes are
+/// cut by position.
+///
+/// Each answer's source segment is its box on the blank page, which is what
+/// its picture shows. Hiding names before AI sees a picture, and finding the
+/// printed page of a segment, rely on that.
 pub fn cut_paper(
     pdf: &[u8],
     regions: &Regions,
     printed: &[Option<u32>],
+    blank: Option<&BlankPages>,
 ) -> Result<CutPaper, PdfError> {
     let document = PdfDocument::open(pdf.to_vec())?;
     let lookup = PageLookup::new(printed, document.page_count(), regions.pages);
-    let wanted: Vec<usize> = regions
+    // Each PDF page that has boxes, with the printed page they are cut as.
+    let wanted: Vec<(usize, usize)> = regions
         .boxes()
-        .filter_map(|region| lookup.pdf_page(region.page))
-        .collect::<BTreeSet<_>>()
+        .filter_map(|region| {
+            Some((
+                lookup.pdf_page(region.page)?,
+                usize::try_from(region.page).ok()?,
+            ))
+        })
+        .collect::<BTreeMap<_, _>>()
         .into_iter()
         .collect();
-    let pages: BTreeMap<usize, Rgb> = in_parallel(&wanted, |&page| {
+    let pages: BTreeMap<usize, Rgb> = in_parallel(&wanted, |&(page, printed)| {
         let drawn = document.render_page(page - 1, CROP_DPI)?;
-        Ok((
-            page,
-            Rgb {
-                width: drawn.width as usize,
-                height: drawn.height as usize,
-                data: drawn.rgb,
-            },
-        ))
+        let image = Rgb {
+            width: drawn.width as usize,
+            height: drawn.height as usize,
+            data: drawn.rgb,
+        };
+        let image = blank
+            .and_then(|blank| blank.straightened(&image, printed))
+            .unwrap_or(image);
+        Ok((page, image))
     })
     .into_iter()
     .collect::<Result<_, PdfError>>()?;
@@ -355,5 +382,108 @@ mod tests {
         let joined = stacked(vec![corner, Rgb::filled(20, 5, [9; 3])]).unwrap();
         assert_eq!((joined.width, joined.height), (20, 15));
         assert_eq!(&joined.data[10 * 3..10 * 3 + 3], &[255; 3]);
+    }
+
+    /// How far apart two pictures of the same size are: the mean difference
+    /// of their pixel values, from 0 (the same) to 255.
+    fn apart(a: &Rgb, b: &Rgb) -> f64 {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        let sum: u64 = a
+            .data
+            .iter()
+            .zip(&b.data)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        sum as f64 / a.data.len() as f64
+    }
+
+    #[test]
+    fn a_crooked_page_is_straightened_before_its_answer_is_cut() {
+        let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+        let scan =
+            std::fs::read(samples.join("Course Assignment Scan/Entire Course Submission Scan.pdf"))
+                .unwrap();
+        // A filled-in page stands for the blank one: it has the same print.
+        let straight = crate::pdf::split_range(&scan, 1..2).unwrap();
+        let blank = BlankPages::new(straight.clone()).unwrap();
+
+        // The same page as a phone scanning app may make it: turned by
+        // 1.5 degrees about its centre and moved by 2% of the page.
+        let drawn = PdfDocument::open(straight.clone())
+            .unwrap()
+            .render_page(0, CROP_DPI)
+            .unwrap();
+        let page = Rgb {
+            width: drawn.width as usize,
+            height: drawn.height as usize,
+            data: drawn.rgb,
+        };
+        let (sin, cos) = 1.5_f64.to_radians().sin_cos();
+        let aspect = page.height as f64 / page.width as f64;
+        // In shares of the page: turn about the centre, in true distances.
+        let homography = [
+            [
+                cos,
+                -sin * aspect,
+                0.5 - 0.5 * cos + 0.5 * sin * aspect + 0.02,
+            ],
+            [
+                sin / aspect,
+                cos,
+                0.5 - 0.5 * sin / aspect - 0.5 * cos + 0.02,
+            ],
+            [0.0, 0.0, 1.0],
+        ];
+        let turn = gradercraft_vision::Alignment {
+            homography,
+            inliers: 0,
+            matches: 0,
+        };
+        let crooked = gradercraft_vision::laid_on_rgb(&page, &turn, page.width, page.height);
+        let image =
+            image::RgbImage::from_raw(crooked.width as u32, crooked.height as u32, crooked.data)
+                .unwrap();
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let (crooked, _) = crate::canvas::photos::photo_page(&jpeg.into_inner(), None).unwrap();
+
+        // A wide box around the page's writing.
+        let regions = Regions {
+            pages: 1,
+            questions: vec![(
+                "q1".into(),
+                vec![RegionBox {
+                    page: 1,
+                    bbox: [0.08, 0.25, 0.84, 0.25],
+                }],
+            )],
+            ..Regions::default()
+        };
+        let answer = |pdf: &[u8], blank: Option<&BlankPages>| {
+            let paper = cut_paper(pdf, &regions, &[None], blank).unwrap();
+            paper.answers[0].1.clone().unwrap()
+        };
+        let wanted = answer(&straight, None);
+        let by_position = answer(&crooked, None);
+        let straightened = answer(&crooked, Some(&blank));
+        // Cut by position, the answer is clearly in the wrong place; laid on
+        // the blank page first, it is where the straight page has it.
+        let (wrong, right) = (
+            apart(&by_position.image, &wanted.image),
+            apart(&straightened.image, &wanted.image),
+        );
+        assert!(
+            right < wrong / 2.0,
+            "straightened {right}, by position {wrong}"
+        );
+        // The segment stays the outline's box, which is what the picture
+        // shows: hiding names before AI reads it depends on that.
+        assert_eq!(straightened.segments, wanted.segments);
+
+        // A page lying straight is cut as it is: not redrawn, nothing lost.
+        let kept = answer(&straight, Some(&blank));
+        assert_eq!(kept, wanted);
     }
 }

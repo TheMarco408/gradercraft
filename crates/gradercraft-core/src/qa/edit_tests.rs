@@ -82,6 +82,7 @@ fn image(src: &str, alt: &str, width: u32) -> QaImage {
         src: src.to_string(),
         alt: alt.to_string(),
         width,
+        draw: false,
     }
 }
 

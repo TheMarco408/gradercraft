@@ -64,6 +64,16 @@ const CHANGE_REQUESTS: &str = "CREATE TABLE IF NOT EXISTS change_requests (
     status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'dismissed')),
     decided_by TEXT, decided TEXT
 )";
+// Another student a grader suggests for a paper that has one, waiting for an
+// instructor. `seen_name` and `seen_id` are the student the paper had then.
+const STUDENT_SUGGESTIONS: &str = "CREATE TABLE IF NOT EXISTS student_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id TEXT NOT NULL,
+    submission_id INTEGER NOT NULL, seen_name TEXT NOT NULL, seen_id TEXT NOT NULL,
+    student_name TEXT NOT NULL, student_id TEXT NOT NULL, reason TEXT NOT NULL,
+    suggested_by TEXT NOT NULL, created TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'dismissed')),
+    decided_by TEXT, decided TEXT
+)";
 // Assignment styles belong to the course: each is the style's JSON and its
 // one-page PDF, an asset. An assignment remembers the style its template was
 // last generated with.
@@ -125,9 +135,11 @@ const REMOVED_SUBMISSIONS: &str = "CREATE TABLE IF NOT EXISTS removed_submission
 )";
 
 /// The upgrade steps: entry `i` takes layout `FIRST_UPGRADABLE + i` to the
-/// next one. Never change a step once released; add a new one. There are none
-/// yet: layout 21 is both the first and the current one.
-const MIGRATIONS: &[&[&str]] = &[];
+/// next one. Never change a step once released; add a new one.
+const MIGRATIONS: &[&[&str]] = &[
+    // 22: graders suggest whose paper it is.
+    &[STUDENT_SUGGESTIONS],
+];
 
 /// A new course's tables, in the current layout.
 const SCHEMA: &[&str] = &[
@@ -180,6 +192,7 @@ const SCHEMA: &[&str] = &[
     ACCOUNTS,
     SHARING,
     CHANGE_REQUESTS,
+    STUDENT_SUGGESTIONS,
     STYLES,
     ASSIGNMENT_STYLES,
     SETTINGS,
@@ -478,6 +491,17 @@ pub struct Submission {
     pub key_changed: Vec<String>,
     /// Questions with an open regrade request.
     pub regrades_open: Vec<String>,
+    /// The student wrote on their own paper: `unchecked` while only
+    /// GraderCraft says so, `checked` once a person did.
+    pub own_paper: Option<OwnPaper>,
+}
+
+/// How sure it is that a paper is the student's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OwnPaper {
+    Unchecked,
+    Checked,
 }
 
 /// A roster student the paper's name or ID could belong to.
@@ -790,7 +814,9 @@ impl Course {
                  json_extract(original, '$.id_image_path'),
                  json_extract(original, '$.name_confidence'),
                  json_extract(original, '$.id_candidates'),
-                 coalesce(json_extract(original, '$.identity_read'), 0)
+                 coalesce(json_extract(original, '$.identity_read'), 0),
+                 coalesce(json_extract(original, '$.paper_boxes.own_paper'), 0),
+                 coalesce(json_extract(original, '$.paper_boxes.unchecked'), 0)
                  FROM submissions WHERE assignment_id=?1 ORDER BY id",
             )?;
             let rows = statement.query_map([assignment_id], |row| {
@@ -815,6 +841,11 @@ impl Course {
                         pages_changed: changed.remove(&id).unwrap_or_default(),
                         key_changed: key_changed.remove(&id).unwrap_or_default(),
                         regrades_open: regrades.remove(&id).unwrap_or_default(),
+                        own_paper: match (row.get(9)?, row.get(10)?) {
+                            (false, _) => None,
+                            (true, true) => Some(OwnPaper::Unchecked),
+                            (true, false) => Some(OwnPaper::Checked),
+                        },
                     },
                     candidates,
                 ))
@@ -1028,6 +1059,7 @@ mod tests {
     #[test]
     fn upgrade_steps_run_in_order_from_the_course_layout() {
         let (_dir, course) = new_course();
+        set_version(&course, FIRST_UPGRADABLE);
         // Made-up steps: the second only works after the first.
         let steps: &[&[&str]] = &[
             &["CREATE TABLE extra (id TEXT)"],
@@ -1046,6 +1078,31 @@ mod tests {
         // Once at the last layout, nothing runs again.
         course.write(|db| run_steps(db, steps)).unwrap();
         assert_eq!(course.read(user_version).unwrap(), FIRST_UPGRADABLE + 2);
+    }
+
+    #[test]
+    fn a_course_from_the_first_layout_is_upgraded_when_opened() {
+        let (_dir, course) = new_course();
+        course
+            .write(|db| Ok(db.execute_batch("DROP TABLE student_suggestions")?))
+            .unwrap();
+        set_version(&course, 21);
+        assert!(matches!(
+            Course::open_with(course.root(), false),
+            Err(CourseError::NeedsUpgrade)
+        ));
+        let course = Course::open(course.root()).unwrap();
+        assert_eq!(course.read(user_version).unwrap(), VERSION);
+        let waiting: i64 = course
+            .read(|db| {
+                Ok(
+                    db.query_row("SELECT count(*) FROM student_suggestions", [], |row| {
+                        row.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(waiting, 0);
     }
 
     #[test]

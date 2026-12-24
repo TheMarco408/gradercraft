@@ -5,13 +5,14 @@
 //! A batch lives in `.gradercraft/assignments/<assignment id>/.gradercraft/scans/<batch id>/`
 //! as `original.pdf` and `batch.json`, with page pictures cached in
 //! `thumbnails/`. This file adds, lists, reads, removes, restores and deletes
-//! a batch; [`split`] separates it into papers and reviews them, [`jobs`] does
+//! a batch; [`checks`] says what is wrong with its pages; [`split`] separates it into papers and reviews them, [`jobs`] does
 //! the slow work in the background, [`moves`] moves pages between papers
 //! already made, and [`removal`] takes a paper off and puts it back.
 //!
 //! `page_matches`, which the API shows, is computed from the record and never
 //! stored in it.
 
+pub mod checks;
 pub mod jobs;
 pub mod moves;
 pub mod removal;
@@ -21,6 +22,7 @@ use crate::course::{Course, CourseError};
 use crate::page_match::{TemplateScores, page_matches};
 use crate::pdf::{PdfDocument, PdfError};
 use crate::submissions::{SubmissionError, submission_event};
+use checks::PageCheck;
 use jobs::ScanJob;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -168,12 +170,24 @@ pub struct SavedArrangement {
     pub excluded_pages: Vec<u32>,
 }
 
+/// One thing the scan check found, for one or more pages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanFinding {
-    #[serde(default)]
-    pub page: Option<u32>,
+    /// `turned`, `page_order`, `coarse`, `cut_off`, `page_count` or `blank`.
+    pub kind: String,
+    /// `high`, `medium` or `low`.
     pub severity: String,
+    /// What is wrong, as a sentence for the teacher.
     pub detail: String,
+    /// The scanned pages it is about; none when it is about the whole scan.
+    pub pages: Vec<u32>,
+    /// The rotation that puts these pages right (`turned`).
+    pub turn: Option<u16>,
+    /// The same pages in their right order (`page_order`), or none when the
+    /// page numbers are not certain.
+    pub order: Vec<u32>,
+    /// The teacher must confirm it before submissions are made.
+    pub must_check: bool,
 }
 
 fn default_message() -> String {
@@ -214,15 +228,23 @@ pub struct ScanBatch {
     /// Per scanned page, the score of each version's template pages.
     #[serde(default)]
     pub template_scores: TemplateScores,
+    /// Per scanned page, what looking at it found: kept so that splitting the
+    /// scan again does not look again. Not shown by the API.
+    #[serde(default)]
+    pub page_checks: BTreeMap<u32, PageCheck>,
     #[serde(default)]
     pub undo_arrangements: Vec<SavedArrangement>,
 }
 
 impl ScanBatch {
     /// The batch as the API shows it: with `page_matches`, what each scanned
-    /// page was recognised as.
+    /// page was recognised as, and without `page_checks`, whose meaning is in
+    /// `findings`.
     pub fn to_json(&self) -> serde_json::Value {
         let mut value = serde_json::to_value(self).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("page_checks");
+        }
         value["page_matches"] =
             serde_json::to_value(page_matches(&self.template_scores)).unwrap_or_default();
         value
@@ -555,6 +577,7 @@ fn add_batch(
         started: false,
         assignment_version: None,
         template_scores: BTreeMap::new(),
+        page_checks: BTreeMap::new(),
         undo_arrangements: Vec::new(),
     };
     let folder = directory(course, assignment_id, &batch.id)?;
@@ -720,6 +743,7 @@ fn forget_submissions(
             "feedback_jobs",
             "answers",
             "change_requests",
+            "student_suggestions",
             "regrade_requests",
         ] {
             db.execute(

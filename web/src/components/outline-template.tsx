@@ -47,7 +47,10 @@ type Corner = 'nw' | 'ne' | 'sw' | 'se';
 
 const corners: Corner[] = ['nw', 'ne', 'sw', 'se'];
 
-function placedBoxes(draft: Draft): Placed[] {
+function placedBoxes(
+  draft: Draft,
+  labelOf?: (owner: Owner) => string
+): Placed[] {
   const placed: Placed[] = [];
   for (const row of rows(draft)) {
     row.leaf?.boxes.forEach((box, index) =>
@@ -55,7 +58,9 @@ function placedBoxes(draft: Draft): Placed[] {
         owner: row.key,
         index,
         box,
-        label: `${row.label} · ${row.leaf?.points ?? 0} pt${row.leaf?.points === 1 ? '' : 's'}`,
+        label:
+          labelOf?.(row.key) ??
+          `${row.label} · ${row.leaf?.points ?? 0} pt${row.leaf?.points === 1 ? '' : 's'}`,
         identity: false,
       })
     );
@@ -104,6 +109,8 @@ export function OutlineTemplate({
   onRemove,
   onLeave,
   overlay,
+  what = 'template',
+  labelOf,
 }: {
   url: string;
   draft: Draft;
@@ -122,6 +129,10 @@ export function OutlineTemplate({
     attempt: number;
     onError: () => void;
   } | null;
+  /** What the pages are, for the messages and screen readers. */
+  what?: 'template' | 'paper';
+  /** The text on a question's boxes, instead of its number and points. */
+  labelOf?: (owner: Owner) => string;
 }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [ratios, setRatios] = useState<number[]>([]);
@@ -158,14 +169,16 @@ export function OutlineTemplate({
     })().catch(() => {
       if (active)
         setError(
-          'Could not open the template PDF. Reload the page, or replace the template.'
+          what === 'paper'
+            ? 'Could not open this paper’s PDF. Close this window and try again.'
+            : 'Could not open the template PDF. Reload the page, or replace the template.'
         );
     });
     return () => {
       active = false;
       void loading?.destroy();
     };
-  }, [url]);
+  }, [url, what]);
 
   useEffect(() => {
     if (!focus || focus.nonce === focused.current) return;
@@ -192,7 +205,7 @@ export function OutlineTemplate({
   }, [zoom, pdf]);
   const fitScale = naturalWidth && fitWidth ? fitWidth / naturalWidth : 1;
 
-  const placed = placedBoxes(draft);
+  const placed = placedBoxes(draft, labelOf);
   const readOnly = interaction === 'view';
 
   function point(event: PointerEvent, page: HTMLElement): [number, number] {
@@ -330,14 +343,14 @@ export function OutlineTemplate({
   }
 
   if (error) return <ErrorAlert className="m-4" error={error} />;
-  if (!pdf) return <PaneLoading label="Opening template…" />;
+  if (!pdf) return <PaneLoading label={`Opening ${what}…`} />;
 
   return (
     <div
       ref={scroller}
       className="custom-scrollbar h-full min-h-0 overflow-auto bg-muted px-4 py-4 sm:px-6"
       role="region"
-      aria-label="Template pages"
+      aria-label={what === 'paper' ? 'Paper pages' : 'Template pages'}
     >
       <div className="sticky top-0 left-0 z-20 -mt-2 mb-2 flex justify-end">
         <div className="rounded-md border bg-background/95 shadow-sm">
@@ -374,7 +387,7 @@ export function OutlineTemplate({
                 className="relative w-full bg-white shadow-sm outline outline-black/10 select-none"
                 style={{ aspectRatio: `1 / ${ratio}` }}
               >
-                <TemplateCanvas pdf={pdf} page={page} />
+                <TemplateCanvas pdf={pdf} page={page} what={what} />
                 {overlay && (
                   <img
                     key={`${overlay.url(page)}#${overlay.attempt}`}
@@ -520,9 +533,11 @@ export function OutlineTemplate({
 function TemplateCanvas({
   pdf,
   page,
+  what,
 }: {
   pdf: PDFDocumentProxy;
   page: number;
+  what: 'template' | 'paper';
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
@@ -600,7 +615,7 @@ function TemplateCanvas({
       />
       {failed && (
         <ErrorAlert
-          error={`Page ${page} of the template could not be drawn. Reload the page, or open the PDF from the template menu.`}
+          error={`Page ${page} of the ${what} could not be drawn. ${what === 'paper' ? 'Close this window and try again.' : 'Reload the page, or open the PDF from the template menu.'}`}
           className="absolute inset-x-2 top-2"
         />
       )}

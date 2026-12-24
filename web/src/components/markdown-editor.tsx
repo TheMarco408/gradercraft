@@ -30,6 +30,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -223,9 +224,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   const entries = useRef(outlineEntries);
   const isActive = useRef(active);
   const lastActiveKey = useRef<string | null>(null);
-  callbacks.current = { onChange, onActiveChange, onPictureError };
   const writable = useRef(!readOnly && !disabled);
-  writable.current = !readOnly && !disabled;
   const sortedEntries = useMemo(
     () =>
       outlineEntries
@@ -233,8 +232,17 @@ export const MarkdownEditor = memo(function MarkdownEditor({
         .toSorted((a, b) => (a.line ?? 0) - (b.line ?? 0)),
     [outlineEntries]
   );
-  entries.current = sortedEntries;
-  isActive.current = active;
+  // The editor's own handlers (typing, pasting, moving the cursor) are set up
+  // once and read these refs to see the latest props. They are updated in a
+  // layout effect, not while rendering, because React may render and then
+  // throw the result away. Layout effects run in order before the ordinary
+  // effects below, so those always see the new values.
+  useLayoutEffect(() => {
+    callbacks.current = { onChange, onActiveChange, onPictureError };
+    writable.current = !readOnly && !disabled;
+    entries.current = sortedEntries;
+    isActive.current = active;
+  });
 
   const [editable] = useState(() => new Compartment());
   const [attributes] = useState(() => new Compartment());

@@ -5705,6 +5705,81 @@ async fn a_grader_may_not_change_the_key_of_an_assignment_with_papers() {
 }
 
 #[tokio::test]
+async fn a_grader_suggests_another_student_and_an_instructor_decides() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let ta = account(&scratch, "ta@school.edu").await;
+    let prof = account(&scratch, "prof@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        QUIZ,
+    )
+    .unwrap();
+    // Paper 1 is Ann's; paper 2 has nobody.
+    add_paper(&folder, &made.id, 1, &[]);
+    add_paper(&folder, &made.id, 2, &[]);
+    exec_sql(
+        &folder,
+        "UPDATE submissions SET original='{\"student_name\": \"\"}' WHERE id=?1",
+        &["2".to_string()],
+    );
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let named = |name: &str| serde_json::json!({ "student_name": name, "student_id": "" });
+    let set = async |cookie: &str, paper: i64, name: &str| {
+        let url = format!("{one}/submissions/{paper}/student");
+        remote(&scratch, "PUT", &url, Some(cookie), Some(named(name))).await
+    };
+    let suggest = async |paper: i64, name: &str| {
+        let url = format!("{one}/submissions/{paper}/student-suggestions");
+        let mut body = named(name);
+        body["reason"] = "The name is on page 2.".into();
+        remote(&scratch, "POST", &url, Some(&ta), Some(body)).await
+    };
+    let waiting = async |cookie: &str| {
+        let url = format!("{one}/student-suggestions");
+        remote(&scratch, "GET", &url, Some(cookie), None).await.body
+    };
+    let decide = async |cookie: &str, id: &Value, what: &str| {
+        let url = format!("{one}/student-suggestions/{id}/{what}");
+        remote(&scratch, "POST", &url, Some(cookie), None).await
+    };
+
+    // A grader names a paper nobody has, and confirms the student of another.
+    assert_eq!(set(&ta, 2, "Bo").await.status, StatusCode::OK);
+    assert_eq!(set(&ta, 1, "Ann").await.status, StatusCode::OK);
+    let refused = set(&ta, 1, "Cy").await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert!(refused.body["detail"].is_string());
+
+    let made = suggest(1, "Cy").await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(keys(&made.body), schema_keys("StudentSuggestion"));
+    assert_eq!(made.body["suggested_by"], "ta@school.edu");
+    assert_eq!(made.body["current_name"], "Ann");
+    assert_eq!(waiting(&ta).await, serde_json::json!([made.body]));
+    assert_eq!(waiting(&prof).await, serde_json::json!([made.body]));
+
+    let id = &made.body["id"];
+    let forbidden = decide(&ta, id, "approve").await;
+    assert_eq!(forbidden.status, StatusCode::FORBIDDEN);
+    let unknown = decide(&prof, id, "maybe").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let approved = decide(&prof, id, "approve").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    assert_eq!(approved.body["decided_by"], "prof@school.edu");
+    assert_eq!(approved.body["current_name"], "Cy");
+    assert_eq!(waiting(&prof).await, serde_json::json!([]));
+
+    // An instructor and the owner still choose anyone directly.
+    assert_eq!(set(&prof, 1, "Di").await.status, StatusCode::OK);
+    let url = format!("{one}/submissions/1/student");
+    let owner = at_computer(&scratch, "PUT", &url, Some(named("Ed"))).await;
+    assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
+}
+
+#[tokio::test]
 async fn a_grader_may_not_change_what_papers_are_graded_against() {
     let scratch = signed_in_scratch();
     let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
@@ -7482,17 +7557,25 @@ async fn what_needs_a_look_is_listed_with_the_contract_fields() {
     let url = format!("{one}/needs-look");
     let (status, list) = call(&scratch, "GET", &url, None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    // The second scanned page has no student ID on it.
+    // The scanned pages are another assignment's, so they are taken for the
+    // students' own paper and no name or ID is read from them.
+    let own: Vec<&Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["reason"] == "own-paper")
+        .collect();
+    assert_eq!(own.len(), 2, "{list}");
     let no_id: Vec<&Value> = list
         .as_array()
         .unwrap()
         .iter()
         .filter(|entry| entry["reason"] == "no-student-id")
         .collect();
-    assert_eq!(no_id.len(), 1, "{list}");
+    assert_eq!(no_id.len(), 2, "{list}");
     assert_eq!(keys(no_id[0]), schema_keys("NeedsLook"));
     assert_eq!(no_id[0]["severity"], "high");
-    assert_eq!(no_id[0]["submission_id"], papers[1]);
+    assert_eq!(no_id[0]["submission_id"], papers[0]);
 
     let missing = url.replace("needs-look", "x/needs-look");
     let (status, _) = call(&scratch, "GET", &missing, None).await;
@@ -7508,7 +7591,7 @@ async fn whether_to_hand_back_is_checked_with_the_contract_fields() {
     assert_eq!(status, StatusCode::OK, "{check}");
     assert_eq!(keys(&check), schema_keys("HandBackCheck"));
     assert_eq!(check["papers"], 2);
-    // The second scanned page has no student ID on it, which blocks.
+    // No student ID was read from either page, which blocks.
     assert_eq!(check["ready"], false, "{check}");
     let problems = check["problems"].as_array().unwrap();
     let no_id = problems
@@ -7518,7 +7601,7 @@ async fn whether_to_hand_back_is_checked_with_the_contract_fields() {
     assert_eq!(keys(no_id), schema_keys("HandBackProblem"));
     assert_eq!(no_id["kind"], "blocking");
     assert_eq!(keys(&no_id["examples"][0]), schema_keys("HandBackExample"));
-    assert_eq!(no_id["examples"][0]["submission_id"], papers[1]);
+    assert_eq!(no_id["examples"][0]["submission_id"], papers[0]);
 
     let missing = url.replace("hand-back-check", "x/hand-back-check");
     let (status, refused) = call(&scratch, "GET", &missing, None).await;
@@ -7634,5 +7717,42 @@ async fn an_answer_file_is_reviewed_and_nothing_is_saved() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let missing = import.replace("/answer-import", "x/answer-import") + "?filename=a.txt";
     let (status, _) = call_raw(&scratch, "POST", &missing, "text/plain", b"1: x".to_vec()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_papers_own_boxes_are_shown_and_saved_with_the_contract_fields() {
+    let scratch = Scratch::new(None);
+    let (_, one, papers) = two_papers(&scratch).await;
+    let url = format!("{one}/submissions/{}/boxes", papers[0]);
+    let (status, shown) = call(&scratch, "GET", &url, None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(keys(&shown), schema_keys("PaperBoxes"));
+    assert_eq!(keys(&shown["questions"][0]), schema_keys("QuestionBoxes"));
+    assert_eq!(shown["unchecked"], true, "{shown}");
+
+    let body = serde_json::json!({
+        "revision": shown["revision"], "own_paper": true, "no_name": true,
+        "questions": [{
+            "question_id": "q1",
+            "boxes": [{ "page": 1, "bbox": [0.1, 0.1, 0.5, 0.2] }],
+        }],
+    });
+    let (status, saved) = call(&scratch, "PUT", &url, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(keys(&saved), schema_keys("PaperBoxes"));
+    assert_eq!(saved["unchecked"], false);
+    let (status, stale) = call(&scratch, "PUT", &url, Some(body)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert!(stale["detail"].is_string());
+
+    let outside = serde_json::json!({
+        "revision": saved["revision"], "own_paper": true,
+        "name_box": { "page": 9, "bbox": [0.1, 0.1, 0.5, 0.2] },
+    });
+    let (status, refused) = call(&scratch, "PUT", &url, Some(outside)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let missing = format!("{one}/submissions/99999/boxes");
+    let (status, _) = call(&scratch, "GET", &missing, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
