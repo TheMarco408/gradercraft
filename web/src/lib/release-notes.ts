@@ -12,6 +12,27 @@ export type ReleaseNotes = {
 
 export const releaseNotes: ReleaseNotes[] = [
   {
+    version: '0.2.0',
+    changes: [
+      {
+        title: 'Matching answers are scored for you',
+        text: 'A written answer that matches the key gets full points once it is read.',
+      },
+      {
+        title: 'Scan check',
+        text: 'The Scans page finds turned, out-of-order, blank or cut-off pages.',
+      },
+      {
+        title: "Answers on a student's own paper",
+        text: 'Mark where each answer is when a student used their own paper.',
+      },
+      {
+        title: 'Suggest another student',
+        text: 'Graders suggest whose paper it is, and an instructor decides.',
+      },
+    ],
+  },
+  {
     version: '0.1.0',
     changes: [
       {

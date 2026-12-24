@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "gradercraft-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "gradercraft-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "gradercraft-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gradercraft-agent",
  "gradercraft-core",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "gradercraft-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "gradercraft-vision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rten",
  "rten-tensor",
