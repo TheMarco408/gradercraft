@@ -45,6 +45,7 @@ use gradercraft_core::key_store::KeyStore;
 use gradercraft_core::owner::{self, LinkCodes, OwnerRun};
 use gradercraft_core::registry::{Registry, RegistryError};
 use gradercraft_core::settings::ServerSettings;
+use gradercraft_core::updates::Updates;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
@@ -90,6 +91,8 @@ pub struct Inner {
     pub ai: AiSetup,
     /// The connection to Canvas.
     pub canvas: CanvasSetup,
+    /// Whether a newer GraderCraft is published.
+    pub updates: Updates,
     /// Course copies being saved, and uploaded ones waiting to be opened.
     pub copies: course_copy_routes::CourseCopies,
     /// The one-time codes already used to get the owner cookie, so each
@@ -109,6 +112,8 @@ pub struct Outside {
     pub keys: Arc<dyn KeyStore>,
     pub web: Box<dyn Web>,
     pub canvas: Box<dyn CanvasWeb>,
+    /// Asks whether a newer GraderCraft is published.
+    pub releases: Box<dyn Web>,
     /// Whether an AI assistant is fenced on this system (see
     /// `gradercraft_core::assistant::assistant_is_fenced`); tests choose.
     pub assistant_fenced: bool,
@@ -121,6 +126,7 @@ impl Outside {
             keys: gradercraft_core::key_store::system().into(),
             web: Box::new(SystemWeb::default()),
             canvas: Box::new(SystemCanvasWeb::default()),
+            releases: Box::new(SystemWeb::default()),
             assistant_fenced: gradercraft_core::assistant::assistant_is_fenced(),
         }
     }
@@ -156,6 +162,7 @@ impl AppState {
                     std::env::var(name).ok()
                 }),
                 canvas: CanvasSetup::new(&home, outside.keys.clone(), outside.canvas),
+                updates: Updates::new(outside.releases),
                 keys: outside.keys,
                 copies: course_copy_routes::CourseCopies::new(&home)
                     .map_err(|e| RegistryError::Folder(home, e))?,
@@ -229,6 +236,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/course-storage/suggest"),
     // Help: this computer, and what a course takes.
     ("GET", "/api/help/computer"),
+    ("GET", "/api/help/health"),
+    ("GET", "/api/help/update"),
+    ("POST", "/api/help/update"),
     ("GET", "/api/help/courses/{workspace_id}/storage"),
     ("POST", "/api/help/courses/{workspace_id}/show-folder"),
     // Under /courses/{workspace_id}/.

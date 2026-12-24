@@ -493,6 +493,15 @@ export const setupRoute = createRoute({
   errorComponent: RouteError,
 });
 
+// Needs no course. The server decides who may see the checks, and the page
+// shows its refusal.
+export const computerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/computer',
+  component: lazyRouteComponent(() => import('./routes/computer-page')),
+  errorComponent: RouteError,
+});
+
 // Open to everyone who can open the app; the page hides what a visitor may not see.
 export const helpRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -523,6 +532,7 @@ export function createAppRouter(queryClient: QueryClient) {
       newAssignmentStyleRoute,
       editAssignmentStyleRoute,
       setupRoute,
+      computerRoute,
       helpRoute,
     ]),
     context: { queryClient },
