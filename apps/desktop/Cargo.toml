@@ -1,7 +1,7 @@
 [package]
 name = "gradercraft-desktop"
 description = "GraderCraft as a desktop app: the server runs inside it and the web app shows in its own window"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 authors = ["The GraderCraft Authors"]
