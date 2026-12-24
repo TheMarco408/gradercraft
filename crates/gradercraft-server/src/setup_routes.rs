@@ -104,6 +104,13 @@ async fn report(
     if let Err(refusal) = course.require_instructor(INSTRUCTORS_ONLY) {
         return refusal;
     }
+    health_report(state).await
+}
+
+/// Check this computer and answer with the contract's `HealthReport`. Shared
+/// with the Help routes, which serve it outside a course. It checks nobody's
+/// role: the caller of this function must do that first.
+pub(crate) async fn health_report(state: AppState) -> Response {
     let found = tokio::task::spawn_blocking(move || {
         let inner = &state.inner;
         health::report(&inner.registry, inner.keys.as_ref(), &inner.ai)

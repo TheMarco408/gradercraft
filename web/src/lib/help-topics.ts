@@ -25,6 +25,8 @@ export type HelpDestination =
   | { assignment: AssignmentPage }
   /** The list of courses, served by the server rather than by a course. */
   | { courses: true }
+  /** The This computer page, which opens with or without a course. */
+  | { computer: true }
   /** Somewhere on screen everywhere (the sidebar), or the command line. */
   | { nowhere: true };
 
@@ -424,12 +426,33 @@ export const helpTopics: HelpTopic[] = [
   },
   {
     id: 'setup-ai',
-    title: 'Set up AI and check what is installed',
+    title: 'Set up AI',
     description:
-      'Choose how handwriting is read and graded: your AI assistant, a built-in AI with an API key, or a local model (weaker for handwriting). See what is installed.',
+      'Choose how handwriting is read and graded: your AI assistant, a built-in AI with an API key, or a local model (weaker for handwriting).',
     where: 'Setup',
-    keywords: ['ai', 'key', 'openai', 'ollama', 'tesseract', 'install'],
+    keywords: ['ai', 'key', 'openai', 'ollama'],
     destination: { course: '/setup' },
+    instructor: true,
+  },
+  {
+    id: 'updates',
+    title: 'Update GraderCraft',
+    description:
+      'Check whether there is a newer version and download it, or have GraderCraft check by itself. Your courses and grades are kept.',
+    where:
+      'Sidebar, bottom: the screen button beside the sun or moon → Updates',
+    keywords: ['upgrade', 'new version', 'latest', 'download', 'release'],
+    destination: { computer: true },
+    instructor: true,
+  },
+  {
+    id: 'this-computer',
+    title: 'Check that this computer is ready',
+    description:
+      'See the version you have and whether everything GraderCraft uses is working. It needs no course.',
+    where: 'Sidebar, bottom: the screen button beside the sun or moon',
+    keywords: ['health', 'version', 'install', 'tesseract', 'ollama', 'check'],
+    destination: { computer: true },
     instructor: true,
   },
   {

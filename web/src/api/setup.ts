@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import { client, readData } from './client';
+import { client, readData, serverClient, workspaceBase } from './client';
 import type { components } from './schema';
 
 export type HealthReport = components['schemas']['HealthReport'];
@@ -10,10 +10,18 @@ export type ServiceChoice = components['schemas']['ServiceChoice'];
 export type ConsentInfo = components['schemas']['ConsentInfo'];
 export type TestResult = components['schemas']['TestResult'];
 
+/**
+ * Whether this computer is ready. A course's instructors ask through the
+ * course; outside one, the server answers the person at this computer.
+ */
 export const healthQuery = queryOptions({
   queryKey: ['setup', 'health'],
   queryFn: async ({ signal }) =>
-    readData(await client.GET('/api/setup/health', { signal })),
+    readData(
+      workspaceBase
+        ? await client.GET('/api/setup/health', { signal })
+        : await serverClient.GET('/api/help/health', { signal })
+    ),
   staleTime: 60_000,
 });
 

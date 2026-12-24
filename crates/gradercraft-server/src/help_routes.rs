@@ -1,10 +1,11 @@
-//! The Help page: this computer, and what a course takes on it. Computer
-//! details and showing a folder are for the person at this computer only; a
+//! The Help and This computer pages: this computer, whether it is ready, and
+//! what a course takes on it. Computer details, its checks and showing a folder are for the person at this computer only; a
 //! course's storage is for its instructors.
 
 use crate::AppState;
 use crate::server_routes::detail;
 use crate::session::Caller;
+use crate::setup_routes::health_report;
 use crate::workspace_routes::{blocking, course_instructor, unavailable};
 use axum::{
     Extension, Json, Router,
@@ -22,6 +23,11 @@ use serde::Serialize;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/help/computer", get(this_computer))
+        .route("/api/help/health", get(health))
+        .route(
+            "/api/help/update",
+            get(last_update_check).post(check_for_update),
+        )
         .route("/api/help/courses/{workspace_id}/storage", get(storage))
         .route(
             "/api/help/courses/{workspace_id}/show-folder",
@@ -53,6 +59,42 @@ async fn this_computer(
     .await
     {
         Ok(found) => Json(found).into_response(),
+        Err(e) => unavailable(e),
+    }
+}
+
+/// Whether this computer is ready to grade. It needs no course, so a new
+/// teacher can look before creating one.
+async fn health(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    health_report(state).await
+}
+
+/// What the last check for updates found, or null. It asks the internet
+/// nothing, so a page may read it at any time.
+async fn last_update_check(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    Json(state.inner.updates.remembered()).into_response()
+}
+
+/// Ask GitHub now whether a newer GraderCraft is published.
+async fn check_for_update(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    match blocking(state, |s| Ok(s.updates.check())).await {
+        Ok(Ok(found)) => Json(found).into_response(),
+        Ok(Err(why)) => detail(StatusCode::SERVICE_UNAVAILABLE, &why.to_string()),
         Err(e) => unavailable(e),
     }
 }

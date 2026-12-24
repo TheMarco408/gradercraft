@@ -12,6 +12,19 @@ export type ReleaseNotes = {
 
 export const releaseNotes: ReleaseNotes[] = [
   {
+    version: '0.3.0',
+    changes: [
+      {
+        title: 'Check for updates',
+        text: 'See whether there is a newer GraderCraft and download it.',
+      },
+      {
+        title: 'This computer',
+        text: 'A new page shows whether everything needed to grade is working.',
+      },
+    ],
+  },
+  {
     version: '0.2.0',
     changes: [
       {

@@ -29,6 +29,8 @@ export type Preferences = {
   interfaceStyle: InterfaceStyle;
   /** Open on the courses instead of the start-up page. */
   skipStartPage: boolean;
+  /** Ask GitHub about new versions without being told to. */
+  checkForUpdates: boolean;
 };
 
 /** Where Grade opens: the first question, or the first ungraded answer. */
@@ -215,6 +217,14 @@ const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
   },
   skipStartPage: {
     storageKey: 'gradercraft.skip-start-page',
+    defaultValue: false,
+    parse: (value) =>
+      value === 'true' ? true : value === 'false' ? false : undefined,
+    serialize: String,
+  },
+  // Off until chosen: GraderCraft asks the internet nothing on its own.
+  checkForUpdates: {
+    storageKey: 'gradercraft.check-for-updates',
     defaultValue: false,
     parse: (value) =>
       value === 'true' ? true : value === 'false' ? false : undefined,
