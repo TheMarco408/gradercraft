@@ -6,8 +6,7 @@ import {
   findKeyItem,
   itemCredit,
   keyRows,
-  pointsEdits,
-  shortTitle,
+  worth,
 } from './answer-key-rows';
 
 const rubric = [
@@ -71,36 +70,22 @@ const field = (patch: Partial<AnswerField>): AnswerField => ({
   ...patch,
 });
 
-it('makes one row per gradable question or part, with its problems', () => {
-  const rows = keyRows(
-    qa,
-    [
-      field({}),
-      field({
-        question_id: 'q3a',
-        label: '3a',
-        prompt: 'Part q3a',
-        points: 3,
-        answers: [],
-      }),
-    ],
-    [
-      { question_id: 'q3a', version: null, message: 'is worth 0 points' },
-      { question_id: 'q1', version: 'B', message: 'is for another version' },
-    ]
-  );
-  expect(rows.map((row) => [row.number, row.title, row.points])).toEqual([
-    ['1', 'What is 2+2?', 4],
-    ['3a', 'Part q3a', 3],
+it('makes one row per gradable question or part', () => {
+  const rows = keyRows(qa, [
+    field({}),
+    field({
+      question_id: 'q3a',
+      label: '3a',
+      prompt: 'Part q3a',
+      points: 3,
+      answers: [],
+    }),
+  ]);
+  expect(rows.map((row) => [row.number, row.points])).toEqual([
+    ['1', 4],
+    ['3a', 3],
   ]);
   expect(rows[0].rubric).toEqual(rubric);
-  expect(rows[0].problems).toEqual([]);
-  expect(rows[1].problems).toEqual(['is worth 0 points']);
-});
-
-it('shortens a long title to its first line', () => {
-  expect(shortTitle('\n  First   line\nsecond')).toBe('First line');
-  expect(shortTitle('x'.repeat(200))).toHaveLength(80);
 });
 
 it('finds a part with the question it belongs to', () => {
@@ -181,18 +166,6 @@ it('turns the option lines of a drafted question into choices', () => {
   });
 });
 
-it('rescales the rubric with the points, and a stated total follows its parts', () => {
-  const [edit] = pointsEdits(findKeyItem(qa, 'q1', null)!, null, 8);
-  expect(edit.points).toBe(8);
-  expect(edit.rubric.map((item) => item.points_delta)).toEqual([0, -4, -8]);
-
-  const edits = pointsEdits(findKeyItem(qa, 'q3b', null)!, null, 4);
-  expect(edits.map((item) => [item.source_line, item.points])).toEqual([
-    [22, 4],
-    [12, 7],
-  ]);
-});
-
 it('bands rubric items by credit, whichever way the rubric scores', () => {
   const credits = (items: typeof rubric, points: number) =>
     items.map((item) => itemCredit(items, points, item));
@@ -206,4 +179,14 @@ it('bands rubric items by credit, whichever way the rubric scores', () => {
   expect(itemCredit(rubric, 4, { label: 'Bonus', points_delta: 1 })).toBe(
     'bonus'
   );
+});
+
+it('counts only the largest criterion of a group with one choice', () => {
+  const items = [
+    { label: 'Mostly', points_delta: -1 },
+    { label: 'Barely', points_delta: -3 },
+  ];
+  const group = { label: 'Logic', group: true, subitems: items };
+  expect(worth(group)).toBe(-4);
+  expect(worth({ ...group, pick_one: true })).toBe(-3);
 });

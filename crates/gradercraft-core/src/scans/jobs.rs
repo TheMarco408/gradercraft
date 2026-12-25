@@ -600,16 +600,18 @@ impl Worker<'_> {
         let id = {
             let _guard = coordinate();
             self.check_running(batch)?;
+            let group = &batch.groups[index];
             // Another paper of this scan may be the same student's.
-            if let Some(student) = &paper.student {
+            if let Some(student) = paper.student.as_ref().filter(|_| !group.additional) {
                 crop::check_has_no_paper(self.course(), self.assignment_id, student)?;
             }
-            submissions::publish(
+            submissions::publish_marked(
                 self.course(),
                 self.assignment_id,
                 paper.document,
                 &paper.sizes,
-                &paper_key(batch, &batch.groups[index]),
+                &paper_key(batch, group),
+                group.late,
             )?
         };
         // Circled choices, and text that matches the key, are scored at once.

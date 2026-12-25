@@ -25,6 +25,8 @@ use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 
 const BASE: &str = "/api/assignments/{assignment_id}/scans";
+const LATE_FORBIDDEN: &str = "Only instructors can mark a submission late.";
+const ANOTHER_FORBIDDEN: &str = "Only instructors can add a second submission for a student.";
 
 pub fn routes() -> Router<crate::AppState> {
     Router::new()
@@ -142,8 +144,15 @@ async fn list(
 /// (`application/pdf`), not a form. It is written to disk as it arrives, so
 /// a 250 MB scan never sits in memory; nothing limits the body but
 /// [`scans::MAX_SCAN_BYTES`].
+///
+/// Without more, the PDF is a class scan, to be split. It is one student's
+/// whole paper when `student_id` says whose, or with `whole_paper=true` (the
+/// paper is then read to say whose) or `late=true`. Only instructors may mark
+/// a paper late, or add one with `allow_duplicate=true` for a student who
+/// already has a submission.
 async fn upload(
     Extension(opened): Extension<Arc<OpenCourse>>,
+    Extension(caller): Extension<CourseCaller>,
     Path((_, assignment_id)): Path<(String, String)>,
     Query(query): Query<HashMap<String, String>>,
     body: Body,
@@ -170,6 +179,23 @@ async fn upload(
     let filename = length("filename", 1, 255);
     let student_id = length("student_id", 1, 64);
     let version = length("assignment_version", 0, 20).filter(|version| !version.is_empty());
+    let mut flag = |name: &str| match query.get(name).map(String::as_str) {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => {
+            problems.push(issue(
+                "bool_parsing",
+                &["query", name],
+                "Input should be a valid boolean",
+            ));
+            false
+        }
+    };
+    let whole_paper = flag("whole_paper");
+    let marks = split::PaperMarks {
+        late: flag("late"),
+        additional: flag("allow_duplicate"),
+    };
     if filename.is_none() {
         problems.insert(
             0,
@@ -180,6 +206,17 @@ async fn upload(
         return validation(problems);
     }
     let filename = filename.unwrap_or_default();
+    // Refused before the body is read, so nothing is kept of it.
+    if marks.late
+        && let Err(refusal) = caller.require_instructor(LATE_FORBIDDEN)
+    {
+        return refusal;
+    }
+    if marks.additional
+        && let Err(refusal) = caller.require_instructor(ANOTHER_FORBIDDEN)
+    {
+        return refusal;
+    }
 
     let course = opened.clone();
     let id = assignment_id.clone();
@@ -236,17 +273,25 @@ async fn upload(
         return detail(StatusCode::BAD_REQUEST, "The upload was interrupted.");
     }
     let course = opened.clone();
-    let accepted = run(move || match student_id {
-        None => scans::accept(&course.course, &assignment_id, received, &name),
-        Some(student) => split::accept_paper(
+    // A late paper is one student's, never a class scan to split.
+    let one_paper = whole_paper || marks.late || student_id.is_some();
+    let accepted = run(move || {
+        if !one_paper {
+            return scans::accept(&course.course, &assignment_id, received, &name);
+        }
+        let whose = student_id
+            .as_deref()
+            .map_or(split::Whose::Unknown, split::Whose::Chosen);
+        split::accept_paper(
             &course.course,
             &assignment_id,
             received,
             &name,
-            split::Whose::Chosen(&student),
+            whose,
             version.as_deref(),
+            marks,
         )
-        .map(|(batch, job)| (batch, Some(job))),
+        .map(|(batch, job)| (batch, Some(job)))
     })
     .await;
     started(&opened, accepted, StatusCode::OK)

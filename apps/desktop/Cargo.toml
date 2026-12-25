@@ -25,8 +25,20 @@ gradercraft-core = { path = "../../crates/gradercraft-core" }
 gradercraft-server = { path = "../../crates/gradercraft-server" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 serde_json = "1"
+
+# Whether the app's disk can be written to, without unsafe code of our own.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+# An app without a window, and signing made-up updates.
+tauri = { version = "2", features = ["test"] }
+base64 = "0.23"
+minisign = "0.11"
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

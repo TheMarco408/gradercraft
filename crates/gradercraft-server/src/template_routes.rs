@@ -1,8 +1,9 @@
 //! An assignment's PDFs and template under `/courses/{id}/api`:
 //! its printed PDF, the template the questions are drawn on (read, replaced,
 //! generated, or an assignment made from the teacher's own PDF or from a
-//! folder's answer key), and question pictures. Rules live in `gradercraft_core::{assignment_pdf, template,
-//! question_images}`; these routes only translate HTTP.
+//! folder's answer key), question pictures and formula sheets. Rules live in
+//! `gradercraft_core::{assignment_pdf, template, question_images,
+//! formula_sheets}`; these routes only translate HTTP.
 //!
 //! The two `drafts` routes that print an answer key still being written are
 //! in `draft_routes`; they share the helpers here.
@@ -26,6 +27,7 @@ use axum::{
 use gradercraft_core::answer_areas;
 use gradercraft_core::assignment_pdf::TemplateError;
 use gradercraft_core::folder_intake::{create_from_key, typed_folder};
+use gradercraft_core::formula_sheets::{self, FORMULA_SHEET_TOO_LARGE, MAX_FORMULA_SHEET_BYTES};
 use gradercraft_core::outline::AssignmentOutline;
 use gradercraft_core::question_images::{self, MAX_IMAGE_BYTES};
 use gradercraft_core::template::{self, MAX_TEMPLATE_BYTES};
@@ -38,6 +40,7 @@ pub fn routes() -> Router<crate::AppState> {
         .route("/api/assignments/from-template", post(from_template))
         .route("/api/assignments/from-folder-key", post(from_folder_key))
         .route("/api/assignments/{assignment_id}/pdf", get(assignment_pdf))
+        .route("/api/assignments/{assignment_id}/blank-pdf", get(blank_pdf))
         .route(
             "/api/assignments/{assignment_id}/template",
             get(get_template).put(put_template),
@@ -47,6 +50,7 @@ pub fn routes() -> Router<crate::AppState> {
             post(generate),
         )
         .route("/api/question-images", post(question_image))
+        .route("/api/formula-sheets", post(formula_sheet))
 }
 
 /// A template error in the shape the web app reads.
@@ -172,6 +176,24 @@ async fn assignment_pdf(
         work(move || template::assignment_pdf(&opened.course, &assignment_id, version.as_deref()))
             .await;
     match made {
+        Ok(pdf) => assignment_pdf_response(pdf),
+        Err(e) => template_failed(e),
+    }
+}
+
+/// `GET .../blank-pdf?version=`: the PDF students write on, exactly as Download
+/// folder saves it: the template, or one made from the answer key.
+async fn blank_pdf(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Path((_, assignment_id)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let version = query.get("version").cloned();
+    let found = work(move || {
+        template::blank_assignment(&opened.course, &assignment_id, version.as_deref())
+    })
+    .await;
+    match found {
         Ok(pdf) => assignment_pdf_response(pdf),
         Err(e) => template_failed(e),
     }
@@ -396,6 +418,35 @@ async fn question_image(
         work(move || question_images::add_question_image(&opened.course, &bytes, &filename)).await;
     match stored {
         Ok(image) => (StatusCode::CREATED, Json(image)).into_response(),
+        Err(e) => template_failed(e),
+    }
+}
+
+/// `POST .../formula-sheets?filename=`: keep the PDF in the body as a course
+/// asset, to be printed at the end of an assignment, and say where.
+async fn formula_sheet(
+    Extension(caller): Extension<CourseCaller>,
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Body,
+) -> Response {
+    // Graders may not change the answer key.
+    if let Err(refusal) = caller.require_instructor("Only instructors can change answer keys.") {
+        return refusal;
+    }
+    let mut problems = Vec::new();
+    let filename = text_query(&query, "filename", true, NO_LENGTH, &mut problems);
+    let (Some(filename), true) = (filename, problems.is_empty()) else {
+        return validation(problems);
+    };
+    let bytes = match upload(body, MAX_FORMULA_SHEET_BYTES, FORMULA_SHEET_TOO_LARGE).await {
+        Ok(bytes) => bytes,
+        Err(response) => return response,
+    };
+    let stored =
+        work(move || formula_sheets::add_formula_sheet(&opened.course, &bytes, &filename)).await;
+    match stored {
+        Ok(sheet) => (StatusCode::CREATED, Json(sheet)).into_response(),
         Err(e) => template_failed(e),
     }
 }

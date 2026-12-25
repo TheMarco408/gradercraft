@@ -205,6 +205,9 @@ export function PreviewEditOverlay({
             anchor={target.element}
             side="right"
             align="start"
+            // With no room beside the page, it lies over it rather than
+            // being squeezed above or below.
+            collisionAvoidance={{ side: 'shift', align: 'shift' }}
             className="w-[26rem]"
             aria-label={`Edit ${target.name}`}
           >

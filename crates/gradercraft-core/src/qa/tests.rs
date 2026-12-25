@@ -35,6 +35,8 @@ pub(super) fn flat(
         kind,
         selection_mode: mode,
         default_comment: None,
+        group: None,
+        pick_one: false,
     }
 }
 
@@ -1432,5 +1434,199 @@ fn every_sample_answer_key_parses() {
             .unwrap_or_else(|e| panic!("{}: {e} ({:?})", file.display(), e.location));
         assert!(!document.questions.is_empty(), "{}", file.display());
         qa_line_notes(&content).unwrap();
+    }
+}
+
+// Groups of criteria
+
+/// A 10-point question whose Partially Correct holds `criteria`, the lines
+/// written at its level.
+fn grouped(criteria: &str) -> String {
+    let lines: String = criteria
+        .lines()
+        .map(|line| format!("      {line}\n"))
+        .collect();
+    format!(
+        "---\ntitle: T\n---\n\n- (10 points) Sort a list.\n  - **Rubric**\n    - Correct (+0)\n    - Partially Correct\n{lines}    - Incorrect (-10)\n"
+    )
+}
+
+pub(super) const GROUPS: &str = "\
+- **Group** Syntax
+  - Missing semicolon (-1)
+    - **Comment** End each statement.
+  - Minor (-1)
+- **Group** Logic (pick one)
+  - Minor (-1)
+  - Barely started (-3)
+- No comments (-1)";
+
+pub(super) fn grouped_key() -> String {
+    grouped(GROUPS)
+}
+
+#[test]
+fn groups_of_criteria_are_read_and_name_their_criteria() {
+    let document = parse(&grouped_key());
+    let partial = &document.questions[0].rubric[1];
+    let groups: Vec<_> = partial
+        .subitems
+        .iter()
+        .map(|item| (item.label.as_str(), item.group, item.pick_one))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("Syntax", true, false),
+            ("Logic", true, true),
+            ("No comments", false, false)
+        ]
+    );
+    assert_eq!(partial.criteria().count(), 5);
+
+    let options = flatten_rubric_options(&document.questions[0].rubric);
+    let options: Vec<_> = options
+        .iter()
+        .filter(|option| option.kind == RubricOptionKind::Partial)
+        .map(|option| {
+            let label = option.label.strip_prefix("Partially Correct - ").unwrap();
+            let group = option.group.as_deref().unwrap_or("");
+            (label, option.points_delta, group, option.pick_one)
+        })
+        .collect();
+    assert_eq!(
+        options,
+        [
+            ("Syntax - Missing semicolon", -1.0, "Syntax", false),
+            ("Syntax - Minor", -1.0, "Syntax", false),
+            ("Logic - Minor", -1.0, "Logic", true),
+            ("Logic - Barely started", -3.0, "Logic", true),
+            ("No comments", -1.0, "", false),
+        ]
+    );
+}
+
+#[test]
+fn groups_that_could_not_be_graded_by_are_refused() {
+    let one = "\n  - Minor (-1)";
+    for (criteria, fragment) in [
+        (format!("- **Group**{one}"), "without a name"),
+        (
+            format!("- **Group** Syntax (-2){one}"),
+            "can't have points of its own",
+        ),
+        (
+            format!("- **Group** Syntax - C{one}"),
+            "dash between spaces",
+        ),
+        (
+            format!("- **Group** Syntax{one}\n- **Group** syntax{one}"),
+            "two rubric groups called",
+        ),
+        ("- **Group** Syntax".to_string(), "has no criteria"),
+        (
+            "- **Group** Syntax\n  - **Group** Inner\n    - Minor (-1)".to_string(),
+            "inside another group",
+        ),
+        (
+            "- **Group** Syntax\n  - Minor (-1)\n  - Minor (-2)".to_string(),
+            "twice",
+        ),
+    ] {
+        let error = fails_with(&grouped(&criteria), fragment);
+        assert!(error.location.line.is_some(), "{criteria}");
+    }
+}
+
+// What prints besides the questions
+
+#[test]
+fn a_key_without_the_new_fields_says_nothing_of_them() {
+    let value = serde_json::to_value(parse(&points_key("5"))).unwrap();
+    for name in [
+        "show_date",
+        "show_time_limit",
+        "heading",
+        "heading_image",
+        "instructions_image",
+        "blank_pages",
+        "formula_sheet",
+    ] {
+        assert!(value.get(name).is_none(), "{name}");
+    }
+    let rubric = parse(&rubric_with_comments()).questions[0].rubric.clone();
+    let text = serde_json::to_string(&flatten_rubric_options(&rubric)).unwrap()
+        + &serde_json::to_string(&rubric).unwrap();
+    assert!(!text.contains("group") && !text.contains("pick_one"));
+}
+
+#[test]
+fn heading_pictures_and_extra_pages_are_read() {
+    let document = parse(
+        "---\ntitle: T\nheading: |\n  Lincoln High School\n  **Science**\nheading_image: ![Logo](assets/logo.png){width=30%}\ninstructions_image: \"![Setup](assets/setup.png){width=40% place=right}\"\ndate: March 3\nshow_date: no\ntime_limit: 1 hour\nblank_pages: 2\nformula_sheet: assets/formulas.pdf\n---\n\n- (1 point) One?\n",
+    );
+    assert_eq!(
+        document.heading.as_deref().map(str::trim),
+        Some("Lincoln High School\n**Science**")
+    );
+    let logo = document.heading_image.as_ref().unwrap();
+    assert_eq!((logo.src.as_str(), logo.width), ("assets/logo.png", 30));
+    let setup = document.instructions_image.as_ref().unwrap();
+    assert_eq!((setup.image.width, setup.place), (40, Place::Right));
+    assert_eq!(document.printed_date(), None);
+    assert_eq!(document.printed_time_limit(), Some("1 hour"));
+    assert_eq!(document.blank_pages, 2);
+    assert_eq!(
+        document.formula_sheet.as_deref(),
+        Some("assets/formulas.pdf")
+    );
+}
+
+#[test]
+fn a_wrong_heading_line_is_refused_with_its_place() {
+    for (line, fragment) in [
+        ("show_date: maybe", "write yes or no"),
+        ("blank_pages: 21", "from 0 to 20"),
+        ("blank_pages: -1", "from 0 to 20"),
+        ("formula_sheet: assets/f.docx", "formula_sheet"),
+        ("formula_sheet: ../f.pdf", "formula_sheet"),
+        ("heading_image: logo.png", "heading_image"),
+        (
+            "instructions_image: ![a](a.png){place=middle}",
+            "instructions_image",
+        ),
+    ] {
+        let error = fails_with(
+            &format!("---\ntitle: T\n{line}\n---\n\n- (1 point) One?\n"),
+            fragment,
+        );
+        assert_eq!(error.location.line, Some(3), "{line}");
+    }
+}
+
+/// The guide shows keys that GraderCraft itself accepts.
+#[test]
+fn the_format_guides_examples_can_be_read() {
+    let guide = include_str!("../../../../guides/qa-format.md");
+    let examples: Vec<&str> = guide
+        .split("```md\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap())
+        .filter(|text| text.starts_with("- (") || text.starts_with("---"))
+        .collect();
+    assert!(examples.len() > 6);
+    for example in examples {
+        let text = if example.starts_with("---") {
+            // One example is only the front matter.
+            let question = if example.contains("- (") {
+                ""
+            } else {
+                "\n- (1 point) One?\n"
+            };
+            format!("{example}{question}")
+        } else {
+            format!("---\ntitle: T\n---\n\n{example}")
+        };
+        parse(&text);
     }
 }

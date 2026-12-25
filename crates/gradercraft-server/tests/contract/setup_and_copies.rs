@@ -221,7 +221,14 @@ async fn an_upload_the_browser_gives_up_leaves_no_file() {
     }
     upload.abort();
     assert!(upload.await.is_err());
-    assert_eq!(files(), 0);
+    // The upload runs as a task of its own, which ends a moment later.
+    let started = std::time::Instant::now();
+    while files() != 0 {
+        assert!(started.elapsed().as_secs() < 20, "the file is still there");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // Nor does it go on holding back an update.
+    assert!(scratch.state.pause_for_update().await.is_ok());
 }
 
 #[tokio::test]
@@ -581,6 +588,20 @@ async fn others_cannot_change_setup_take_copies_or_see_this_computer() {
         (&admin, "GET", "/api/help/health".into(), Value::Null, 403),
         (&admin, "GET", "/api/help/update".into(), Value::Null, 403),
         (&admin, "POST", "/api/help/update".into(), Value::Null, 403),
+        (
+            &admin,
+            "GET",
+            "/api/help/update/install".into(),
+            Value::Null,
+            403,
+        ),
+        (
+            &admin,
+            "POST",
+            "/api/help/update/install".into(),
+            Value::Null,
+            403,
+        ),
         (&admin, "POST", help("show-folder"), Value::Null, 403),
     ];
     for (cookie, method, uri, body, expected) in cases {
@@ -622,4 +643,243 @@ async fn others_cannot_change_setup_take_copies_or_see_this_computer() {
     .await;
     let (_, uploaded) = upload(&scratch, "a.gradercraft-copy", bytes).await;
     assert_eq!(uploaded["remembered"], false, "{uploaded}");
+}
+
+const INSTALL: &str = "/api/help/update/install";
+
+/// Make this server able to update itself, as the desktop app does, and keep
+/// each update it starts, as if it went on.
+fn installs(
+    scratch: &Scratch,
+) -> Arc<std::sync::Mutex<Vec<gradercraft_core::update_install::InstallRun>>> {
+    let runs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = runs.clone();
+    let installer = &scratch.state.inner.installer;
+    installer.set(move |run| kept.lock().unwrap().push(run));
+    runs
+}
+
+#[tokio::test]
+async fn a_server_outside_the_desktop_app_cannot_update_itself() {
+    let scratch = Scratch::new(None);
+    let (status, state) = call(&scratch, "GET", INSTALL, None).await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(keys(&state), schema_keys("UpdateInstall"));
+    assert_eq!(
+        (&state["available"], &state["status"], &state["busy"]),
+        (&json!(false), &json!("idle"), &json!([]))
+    );
+    let (status, refused) = call(&scratch, "POST", INSTALL, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        refused["detail"].as_str().unwrap().contains("by hand"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn two_requests_start_one_update_and_a_failed_one_can_be_tried_again() {
+    let scratch = Scratch::new(None);
+    let runs = installs(&scratch);
+    let (one, two) = tokio::join!(
+        call(&scratch, "POST", INSTALL, None),
+        call(&scratch, "POST", INSTALL, None)
+    );
+    let mut statuses = [one.0, two.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+    let begun = if one.0 == StatusCode::ACCEPTED {
+        one.1
+    } else {
+        two.1
+    };
+    assert_eq!(keys(&begun), schema_keys("UpdateInstall"));
+    assert_eq!(begun["status"], "downloading");
+    assert_eq!(runs.lock().unwrap().len(), 1);
+
+    let run = runs.lock().unwrap().pop().unwrap();
+    run.found("999.0.0");
+    run.received(5, Some(10));
+    let (_, state) = call(&scratch, "GET", INSTALL, None).await;
+    assert_eq!(
+        (&state["version"], &state["downloaded"], &state["total"]),
+        (&json!("999.0.0"), &json!(5), &json!(10))
+    );
+    run.failed("No internet.");
+    let (_, state) = call(&scratch, "GET", INSTALL, None).await;
+    assert_eq!(
+        (&state["status"], &state["message"]),
+        (&json!("failed"), &json!("No internet."))
+    );
+    let (status, again) = call(&scratch, "POST", INSTALL, None).await;
+    assert_eq!(
+        (status, &again["message"]),
+        (StatusCode::ACCEPTED, &json!(""))
+    );
+}
+
+#[tokio::test]
+async fn an_update_waits_for_background_work_and_feedback_pdfs() {
+    let scratch = Scratch::new(None);
+    let runs = installs(&scratch);
+    let work = scratch
+        .state
+        .inner
+        .activities
+        .begin("Scans are being processed");
+    let (_, state) = call(&scratch, "GET", INSTALL, None).await;
+    assert_eq!(state["busy"], json!(["Scans are being processed"]));
+    let (status, refused) = call(&scratch, "POST", INSTALL, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Scans are being processed"),
+        "{refused}"
+    );
+    drop(work);
+
+    // A feedback PDF that waits for its moment, in an open course.
+    let (id, folder) = course_in(&scratch, "CS 146", "cs146").await;
+    let open = format!("/courses/{id}/api/workspace");
+    assert_eq!(call(&scratch, "GET", &open, None).await.0, StatusCode::OK);
+    let course = gradercraft_core::course::Course::open(&folder).unwrap();
+    let mark = |sql: &'static str| {
+        course.write(|db| Ok(db.execute_batch(sql)?)).unwrap();
+    };
+    mark(
+        "INSERT INTO assignments VALUES ('a', 'Quiz', '');
+         INSERT INTO submissions VALUES ('a', 1, '{}', NULL, 'scan-1', 0);
+         INSERT INTO feedback_jobs VALUES ('a', 1, 1, 'pending', '', NULL, 9e12);",
+    );
+    let (_, state) = call(&scratch, "GET", INSTALL, None).await;
+    assert_eq!(state["busy"], json!(["Feedback PDFs are being made"]));
+    assert!(scratch.state.pause_for_update().await.is_err());
+    // One that failed, or was left marked as running, holds nothing back.
+    for left in [
+        "UPDATE feedback_jobs SET status='failed', error='Broken.'",
+        "UPDATE feedback_jobs SET status='running', error=''",
+    ] {
+        mark(left);
+        let (_, state) = call(&scratch, "GET", INSTALL, None).await;
+        assert_eq!(state["busy"], json!([]), "{left}");
+    }
+    assert!(runs.lock().unwrap().is_empty());
+    assert_eq!(
+        call(&scratch, "POST", INSTALL, None).await.0,
+        StatusCode::ACCEPTED
+    );
+}
+
+/// The check just before installing: work that began during the download
+/// stops the update, and nothing new begins once it is certain.
+#[tokio::test]
+async fn while_an_update_is_installed_nothing_can_be_changed() {
+    let scratch = Scratch::new(None);
+    let (id, folder) = course_in(&scratch, "CS 146", "cs146").await;
+    let open = format!("/courses/{id}/api/workspace");
+    let change = format!("/api/workspaces/{id}");
+    let form = || Some(json!({"number": "CS 147", "name": "Data", "term": null, "year": null}));
+    assert_eq!(call(&scratch, "GET", &open, None).await.0, StatusCode::OK);
+
+    let work = scratch
+        .state
+        .inner
+        .activities
+        .begin("The AI is drafting grades");
+    let busy = scratch.state.pause_for_update().await.err().unwrap();
+    assert_eq!(busy, ["The AI is drafting grades"]);
+    // Everything goes on as before.
+    assert_eq!(
+        call(&scratch, "PUT", &change, form()).await.0,
+        StatusCode::OK
+    );
+    drop(work);
+
+    let paused = scratch.state.pause_for_update().await.ok().unwrap();
+    assert!(scratch.state.pause_for_update().await.is_err());
+    for (method, uri, body) in [
+        ("PUT", change.as_str(), form()),
+        ("GET", open.as_str(), None),
+    ] {
+        let (status, refused) = call(&scratch, method, uri, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+        assert!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("being updated"),
+            "{refused}"
+        );
+    }
+    // The page can still ask how far the update is.
+    assert_eq!(call(&scratch, "GET", INSTALL, None).await.0, StatusCode::OK);
+    // The course's lock was let go, as when the server has stopped.
+    drop(gradercraft_core::course_service::lock_course(&folder).unwrap());
+    drop(paused);
+    assert_eq!(call(&scratch, "GET", &open, None).await.0, StatusCode::OK);
+}
+
+/// A course whose safety copy cannot be saved stays closed, and says why.
+#[tokio::test]
+async fn an_old_course_that_cannot_be_copied_says_why() {
+    use gradercraft_core::course::{BACKUPS, Course, DATABASE};
+    let scratch = Scratch::new(None);
+    let (id, folder) = course_in(&scratch, "CS 146", "cs146").await;
+    Course::open(&folder)
+        .unwrap()
+        .write(|db| {
+            Ok(db.execute_batch(
+                "ALTER TABLE submissions DROP COLUMN late; PRAGMA user_version = 22;",
+            )?)
+        })
+        .unwrap();
+    let blocked = folder.join(DATABASE).with_file_name(BACKUPS);
+    std::fs::write(&blocked, "in the way").unwrap();
+    let open = format!("/courses/{id}/api/workspace");
+    let (status, refused) = call(&scratch, "GET", &open, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        refused["detail"].as_str().unwrap().contains("safety copy"),
+        "{refused}"
+    );
+    std::fs::remove_file(&blocked).unwrap();
+    assert_eq!(call(&scratch, "GET", &open, None).await.0, StatusCode::OK);
+}
+
+/// A change whose browser goes away is finished, and an update waits for it.
+#[tokio::test]
+async fn an_update_waits_for_a_change_nobody_waits_for_any_more() {
+    use std::sync::mpsc::channel;
+    let scratch = Scratch::new(None);
+    // The folder window stands in for slow work on a waiting thread.
+    let (opened, is_open) = channel::<()>();
+    let (answer, answered) = channel::<()>();
+    let answered = std::sync::Mutex::new(answered);
+    scratch.state.inner.folder_window.set(move |_, _| {
+        opened.send(()).unwrap();
+        let _ = answered.lock().unwrap().recv();
+        Ok(None)
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/folder-intake/browse")
+        .header("host", "127.0.0.1:8100")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"path": "/"}"#))
+        .unwrap();
+    let asking = tokio::spawn(scratch.app("127.0.0.1:50000").oneshot(request));
+    let within = std::time::Duration::from_secs(20);
+    tokio::task::spawn_blocking(move || is_open.recv_timeout(within).unwrap())
+        .await
+        .unwrap();
+    asking.abort();
+    assert!(asking.await.is_err());
+    assert_eq!(
+        scratch.state.busy().await,
+        ["A window to choose a folder is open"]
+    );
+    answer.send(()).unwrap();
+    assert!(scratch.state.pause_for_update().await.is_ok());
 }

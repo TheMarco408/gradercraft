@@ -2,7 +2,13 @@
  * The grading side of the Grade page: the score, the rubric and the feedback
  * of one answer, saved as they change.
  */
-import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorAlert } from '@/components/error-alert';
 import {
@@ -18,7 +24,12 @@ import {
 } from 'lucide-react';
 import { type Answer, type Question } from '@/api/queries';
 import { parseAiDraft } from '@/lib/ai-draft';
-import { rubricItemCredit, scoreCredit, type Credit } from '@/lib/grading';
+import {
+  criterionName,
+  rubricItemCredit,
+  scoreCredit,
+  type Credit,
+} from '@/lib/grading';
 import { usePreferences } from '@/stores/preferences';
 import {
   rubricEditorQuery,
@@ -368,59 +379,76 @@ export function GradePanel({
           const selected = !draft.manual && draft.labels.includes(option.label);
           const credit = rubricItemCredit(question, option);
           const CreditIcon = creditIcons[credit];
+          // The first criterion of a group brings the group's heading.
+          const heading =
+            option.group && option.group !== question.rubric[index - 1]?.group
+              ? option.group
+              : null;
           return (
-            <div
-              key={index}
-              data-credit={credit}
-              data-selected={selected || undefined}
-              data-draft={unreviewed || undefined}
-              className={`credit-item border has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:ring-1 has-[>button:focus-visible]:ring-ring/50 ${selected ? 'border-foreground bg-muted' : 'border-border'} ${selected && unreviewed ? 'border-dashed' : ''}`}
-            >
-              <Button
-                variant="ghost"
-                type="button"
-                aria-keyshortcuts={
-                  rubricActions[index]
-                    ? shortcutAria(rubricActions[index])
-                    : undefined
-                }
-                aria-pressed={selected}
-                onClick={() => choose(index)}
-                className="block h-auto w-full px-3 py-2.5 text-start whitespace-normal focus-visible:border-transparent focus-visible:ring-0"
-              >
-                <span className="flex items-start gap-3">
-                  <span
-                    className="credit-badge flex min-h-6 min-w-6 shrink-0 items-center justify-center border px-1 text-xs"
-                    aria-hidden="true"
-                  >
-                    {selected ? (
-                      <Check size={14} />
-                    ) : rubricActions[index] ? (
-                      shortcut(rubricActions[index])
-                    ) : null}
+            <Fragment key={index}>
+              {heading && (
+                <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm">
+                  <span className="font-medium wrap-anywhere">{heading}</span>
+                  <span className="text-muted-foreground">
+                    {option.pick_one ? 'Choose one' : 'Choose all that apply'}
                   </span>
-                  <span className="min-w-0 flex-1 wrap-anywhere">
-                    {option.label}
-                  </span>
-                  <span className="credit-points shrink-0 tabular-nums">
-                    <CreditIcon
-                      className="credit-icon size-3.5"
-                      aria-hidden="true"
-                    />
-                    {option.points_delta > 0 ? '+' : ''}
-                    {option.points_delta}
-                    {modern && (
-                      <span className="sr-only">, {creditNames[credit]}</span>
-                    )}
-                  </span>
-                </span>
-              </Button>
-              {option.default_comment && (
-                <div className="px-3 pb-3 text-xs text-muted-foreground">
-                  <GradingText>{option.default_comment}</GradingText>
-                </div>
+                </p>
               )}
-            </div>
+              <div
+                data-credit={credit}
+                data-selected={selected || undefined}
+                data-draft={unreviewed || undefined}
+                className={`credit-item border has-[>button:focus-visible]:border-ring has-[>button:focus-visible]:ring-1 has-[>button:focus-visible]:ring-ring/50 ${selected ? 'border-foreground bg-muted' : 'border-border'} ${selected && unreviewed ? 'border-dashed' : ''}`}
+              >
+                <Button
+                  variant="ghost"
+                  type="button"
+                  aria-keyshortcuts={
+                    rubricActions[index]
+                      ? shortcutAria(rubricActions[index])
+                      : undefined
+                  }
+                  aria-pressed={selected}
+                  onClick={() => choose(index)}
+                  className="block h-auto w-full px-3 py-2.5 text-start whitespace-normal focus-visible:border-transparent focus-visible:ring-0"
+                >
+                  <span className="flex items-start gap-3">
+                    <span
+                      className="credit-badge flex min-h-6 min-w-6 shrink-0 items-center justify-center border px-1 text-xs"
+                      aria-hidden="true"
+                    >
+                      {selected ? (
+                        <Check size={14} />
+                      ) : rubricActions[index] ? (
+                        shortcut(rubricActions[index])
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      {option.group && (
+                        <span className="sr-only">{option.group}: </span>
+                      )}
+                      {criterionName(option)}
+                    </span>
+                    <span className="credit-points shrink-0 tabular-nums">
+                      <CreditIcon
+                        className="credit-icon size-3.5"
+                        aria-hidden="true"
+                      />
+                      {option.points_delta > 0 ? '+' : ''}
+                      {option.points_delta}
+                      {modern && (
+                        <span className="sr-only">, {creditNames[credit]}</span>
+                      )}
+                    </span>
+                  </span>
+                </Button>
+                {option.default_comment && (
+                  <div className="px-3 pb-3 text-xs text-muted-foreground">
+                    <GradingText>{option.default_comment}</GradingText>
+                  </div>
+                )}
+              </div>
+            </Fragment>
           );
         })}
         {!question.rubric.length && (

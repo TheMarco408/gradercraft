@@ -57,7 +57,7 @@ pub use editing::{
     edit_qa_markdown,
 };
 pub use error::{QaEditError, QaErrorLocation, QaLookupError, QaParseError};
-pub use media::{QaCode, QaImage};
+pub use media::{Place, QaCode, QaImage, QaPlacedImage};
 pub use model::{
     OrderedMap, QaChoice, QaDocument, QaItem, QaLineNote, QaLineNoteKind, QaQuestion,
     QaRubricFlatOption, QaRubricItem, QaSubquestion, SourceLine, Space,

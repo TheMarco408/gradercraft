@@ -11,10 +11,13 @@ type Picture = { src: string; alt?: string; width?: number };
 export function QuestionPictures({
   images,
   sized = true,
+  eager = false,
 }: {
   images: readonly Picture[];
   /** Show each at its printed width; otherwise as large as fits. */
   sized?: boolean;
+  /** Load at once: a picture that is only printed would never load otherwise. */
+  eager?: boolean;
 }) {
   if (!images.length) return null;
   return (
@@ -29,7 +32,7 @@ export function QuestionPictures({
                 <img
                   src={url}
                   alt={label}
-                  loading="lazy"
+                  loading={eager ? 'eager' : 'lazy'}
                   className="max-h-[32rem] border bg-white object-contain"
                   style={{
                     width: sized ? `${image.width ?? 60}%` : undefined,

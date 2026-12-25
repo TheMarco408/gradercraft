@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { duplicateAssignment } from '@/api/assignment-duplicate';
-import { DuplicateAssignmentButton } from './duplicate-assignment-dialog';
+import {
+  DuplicateAssignmentDialog,
+  useDuplicableAssignment,
+} from './duplicate-assignment-dialog';
 
 const state = vi.hoisted(() => ({
   auth: { enabled: false } as { enabled: boolean; role?: string },
@@ -61,11 +64,28 @@ async function settle() {
     });
 }
 
+/** What the page does: an action when a copy is offered, then the dialog. */
+function Screen() {
+  const assignment = useDuplicableAssignment('a1');
+  const [open, setOpen] = useState(false);
+  if (!assignment) return null;
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Duplicate as new assignment</button>
+      <DuplicateAssignmentDialog
+        assignment={assignment}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </>
+  );
+}
+
 async function show() {
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
-        <DuplicateAssignmentButton assignmentId="a1" />
+        <Screen />
       </QueryClientProvider>
     )
   );

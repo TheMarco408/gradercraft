@@ -8,8 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authQuery, type AuthStatus } from '@/api/auth';
 import { serverInfoQuery, type ServerInfo } from '@/api/server';
 import type { HealthReport } from '@/api/setup';
-import type { UpdateCheck } from '@/api/updates';
+import type { UpdateCheck, UpdateInstall } from '@/api/updates';
 import { coursesQuery } from '@/api/workspace';
+import { repositoryUrl } from '@/lib/repository';
 import { createAppRouter } from '@/router';
 import { setPreference } from '@/stores/preferences';
 
@@ -43,7 +44,23 @@ const report: HealthReport = {
   ],
 };
 
+/** An app that can replace itself, with nothing going on. */
+const ready: UpdateInstall = {
+  available: true,
+  status: 'idle',
+  version: null,
+  downloaded: 0,
+  total: null,
+  message: '',
+  busy: [],
+};
+
 let root: Root;
+/** What reading and starting the update answer; reading may also throw. */
+let installState: () => Response;
+let started: () => Response;
+/** The page's cache, to stand in for work left by another page. */
+let cache: QueryClient;
 let container: HTMLDivElement;
 /** The addresses asked for; only the health check has an answer. */
 let asked: string[];
@@ -53,6 +70,9 @@ let checked: () => Response;
 beforeEach(() => {
   asked = [];
   checked = () => Response.json(newer);
+  installState = () => Response.json({ ...ready, available: false });
+  started = () =>
+    Response.json({ ...ready, status: 'downloading' }, { status: 202 });
   setPreference('checkForUpdates', false);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (request: Request) => {
@@ -60,6 +80,8 @@ beforeEach(() => {
     asked.push(request.method === 'POST' ? `POST ${path}` : path);
     if (path === '/api/help/update')
       return request.method === 'POST' ? checked() : Response.json(null);
+    if (path === '/api/help/update/install')
+      return request.method === 'POST' ? started() : installState();
     return path === '/api/help/health'
       ? Response.json(report)
       : Response.json({ detail: 'Not in this test.' }, { status: 404 });
@@ -91,6 +113,7 @@ async function open(path: string, atComputer: boolean) {
     can_quit: atComputer,
   } as ServerInfo);
   client.setQueryData(coursesQuery.queryKey, []);
+  cache = client;
   const router = createAppRouter(client);
   await act(async () => {
     root.render(
@@ -139,6 +162,20 @@ it('has the icon beside an empty course list, for the person at this computer on
   expect(icon()).toBeNull();
 });
 
+it('has the GitHub link left of the icon, and a title that opens the courses', async () => {
+  await open('/computer', true);
+  await vi.waitFor(() => expect(icon()).not.toBeNull());
+  const github = icon()!.previousElementSibling;
+  expect(github?.getAttribute('href')).toBe(repositoryUrl);
+  // In the desktop app only a new-tab link opens the person's own browser.
+  expect(github?.getAttribute('target')).toBe('_blank');
+  expect(
+    container
+      .querySelector('a[aria-label="GraderCraft: all courses"]')
+      ?.getAttribute('href')
+  ).toBe('/courses');
+});
+
 const button = (text: string) =>
   [...container.querySelectorAll('button')].find(
     (item) => item.textContent === text
@@ -154,9 +191,12 @@ it('asks for a newer version only when told to, then offers its installer', asyn
   await vi.waitFor(() =>
     expect(container.textContent).toContain('Version 0.2.0 is available.')
   );
-  expect(
-    container.querySelector(`a[href="${newer.download_url}"]`)?.textContent
-  ).toContain('Download version 0.2.0');
+  await vi.waitFor(() =>
+    expect(
+      container.querySelector(`a[href="${newer.download_url}"]`)?.textContent
+    ).toContain('Download version 0.2.0')
+  );
+  expect(button('Update and restart')).toBeUndefined();
   expect(container.textContent).toContain('drag GraderCraft to Applications');
   expect(icon()?.title).toBe('This computer: update available');
 });
@@ -200,4 +240,140 @@ it('offers no updates to someone away from this computer', async () => {
   );
   expect(button('Check for updates')).toBeUndefined();
   expect(asked).not.toContain('POST /api/help/update');
+});
+
+/** Longer than the two seconds between reads. */
+const slow = { timeout: 5000 };
+const starts = () => asked.filter((a) => a === 'POST /api/help/update/install');
+const dialog = () => document.querySelector('[role="alertdialog"]');
+const inDialog = (text: string) =>
+  [...(dialog()?.querySelectorAll('button') ?? [])].find(
+    (item) => item.textContent === text
+  );
+const bar = () => container.querySelector('[role="progressbar"]');
+const shows = (text: string) =>
+  vi.waitFor(() => expect(container.textContent).toContain(text), slow);
+
+/** Open the page of an app that can update itself, with a newer version. */
+async function openUpdatable() {
+  setPreference('checkForUpdates', true);
+  await open('/computer', true);
+  await vi.waitFor(() => expect(button('Update and restart')).toBeDefined());
+}
+
+/** Press the button named `text`, then confirm. */
+async function update(text = 'Update and restart') {
+  await act(async () => button(text)!.click());
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  await act(async () => inDialog('Update and restart')!.click());
+}
+
+it('updates and restarts only after a confirmation', async () => {
+  installState = () => Response.json(ready);
+  await openUpdatable();
+  expect(container.textContent).toContain('closes and opens again');
+  expect(container.textContent).toContain('See what changed');
+  expect(container.textContent).not.toContain('Download version');
+
+  await act(async () => button('Update and restart')!.click());
+  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  expect(dialog()?.textContent).toContain('should save their work first');
+  await act(async () => inDialog('Cancel')!.click());
+  expect(starts()).toHaveLength(0);
+
+  installState = () => Response.json({ ...ready, status: 'downloading' });
+  await update();
+  await vi.waitFor(() => expect(bar()).not.toBeNull());
+  expect(starts()).toHaveLength(1);
+});
+
+it('waits for running work, and enables itself when it is done', async () => {
+  let busy = ['Reading answers for Quiz 1.'];
+  installState = () => Response.json({ ...ready, busy });
+  await openUpdatable();
+  await shows('Reading answers for Quiz 1.');
+  expect(button('Update and restart')!.disabled).toBe(true);
+  busy = [];
+  await vi.waitFor(
+    () => expect(button('Update and restart')!.disabled).toBe(false),
+    slow
+  );
+});
+
+it('waits for rubric edits that are not saved', async () => {
+  installState = () => Response.json(ready);
+  await openUpdatable();
+  await act(async () => {
+    cache.setQueryData(['rubric-editor', 'quiz', '1', null], {
+      opened: [],
+      rubric: [{ label: 'A' }],
+      aiDraft: null,
+      generation: { status: 'idle' },
+    });
+  });
+  await shows('A rubric has changes that are not saved.');
+  expect(button('Update and restart')!.disabled).toBe(true);
+});
+
+it('shows the download’s progress, then installing, then closing', async () => {
+  let state: Partial<UpdateInstall> = {};
+  let gone = false;
+  installState = () => {
+    if (gone) throw new TypeError('Failed to fetch');
+    return Response.json({ ...ready, ...state });
+  };
+  await openUpdatable();
+  state = { status: 'downloading', downloaded: 25, total: 100 };
+  await update();
+  await shows('Downloading… 25%');
+  expect(bar()?.getAttribute('aria-valuenow')).toBe('25');
+  expect(button('Update and restart')!.disabled).toBe(true);
+  expect(button('Check for updates')!.disabled).toBe(true);
+
+  state = { status: 'downloading', downloaded: 2048, total: null };
+  await shows('Downloading… 2.0 KB');
+  expect(bar()?.hasAttribute('aria-valuenow')).toBe(false);
+  state = { status: 'installing' };
+  await shows('Installing…');
+  gone = true;
+  await shows('GraderCraft is closing and will open again.');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  // Reachable again: the real state is shown.
+  gone = false;
+  state = {};
+  await vi.waitFor(
+    () => expect(container.textContent).not.toContain('is closing'),
+    slow
+  );
+  expect(bar()).toBeNull();
+}, 20_000);
+
+it('says why an update failed, offers the download and tries again', async () => {
+  let state: Partial<UpdateInstall> = {
+    status: 'failed',
+    message: 'The download did not match its signature.',
+  };
+  installState = () => Response.json({ ...ready, ...state });
+  setPreference('checkForUpdates', true);
+  await open('/computer', true);
+  await shows('The download did not match its signature.');
+  expect(
+    container.querySelector(`a[href="${newer.download_url}"]`)
+  ).not.toBeNull();
+  state = { status: 'downloading' };
+  await update('Try again');
+  await vi.waitFor(() => expect(bar()).not.toBeNull());
+  expect(container.textContent).not.toContain('did not match');
+  expect(starts()).toHaveLength(1);
+});
+
+it('shows why the server refused to start', async () => {
+  installState = () => Response.json(ready);
+  started = () =>
+    Response.json({ detail: 'A scan is being split.' }, { status: 409 });
+  await openUpdatable();
+  await update();
+  await shows('A scan is being split.');
+  expect(bar()).toBeNull();
 });

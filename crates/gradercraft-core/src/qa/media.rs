@@ -22,6 +22,11 @@
 //! `draw`: `![Axes](assets/axes.png){width=60% draw}`. Its answer box then
 //! includes the picture, so the drawing reaches the grader. Other pictures
 //! stay out of the box, so printed material is not taken for an answer.
+//!
+//! The front matter may name a picture above the title (`heading_image`), one
+//! by the instructions (`instructions_image`, which also says where it goes:
+//! `![Map](assets/map.png){width=40% place=right}`) and a PDF printed at the
+//! end (`formula_sheet`). They follow the same rules for paths.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -64,6 +69,46 @@ pub struct QaImage {
     pub draw: bool,
 }
 
+/// Where the picture by the instructions is printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Above,
+    #[default]
+    Below,
+    Left,
+    Right,
+}
+
+impl Place {
+    /// The word the answer key uses for this place.
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Above => "above",
+            Place::Below => "below",
+            Place::Left => "left",
+            Place::Right => "right",
+        }
+    }
+
+    /// The place a word of the answer key means, if any.
+    fn named(word: &str) -> Option<Place> {
+        [Place::Above, Place::Below, Place::Left, Place::Right]
+            .into_iter()
+            .find(|place| place.name() == word)
+    }
+}
+
+/// The picture by the instructions: a picture and its place. In JSON the
+/// place stands beside the picture's own fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QaPlacedImage {
+    #[serde(flatten)]
+    pub image: QaImage,
+    #[serde(default)]
+    pub place: Place,
+}
+
 /// The width of a picture, in percent of the line, when none is given.
 fn default_image_width() -> u32 {
     DEFAULT_IMAGE_WIDTH
@@ -80,6 +125,21 @@ pub struct QaCode {
 /// Why `src` can't be an image path, or `None`. Only relative paths inside the
 /// answer key's folder; never a web address or a path that climbs out.
 pub fn image_path_error(src: &str) -> Option<&'static str> {
+    folder_path_error(src).or_else(|| {
+        (!IMAGE_SUFFIXES.contains(&suffix_of(src).as_str()))
+            .then_some("Images must be PNG, JPEG or PDF files.")
+    })
+}
+
+/// Why `src` can't be a formula sheet's path, or `None`: the rules of an
+/// image's path, but only a PDF.
+pub fn formula_sheet_error(src: &str) -> Option<&'static str> {
+    folder_path_error(src)
+        .or_else(|| (suffix_of(src) != ".pdf").then_some("A formula sheet must be a PDF file."))
+}
+
+/// Why `src` does not stay inside the answer key's folder, or `None`.
+fn folder_path_error(src: &str) -> Option<&'static str> {
     if src.contains("://")
         || src.starts_with(['/', '\\'])
         || src.starts_with("data:")
@@ -94,20 +154,22 @@ pub fn image_path_error(src: &str) -> Option<&'static str> {
         .filter(|part| !part.is_empty() && *part != ".")
         .collect();
     if parts.is_empty() || parts.contains(&"..") {
-        return Some("An image path can't leave the answer key's folder.");
+        return Some("The path can't leave the answer key's folder.");
     }
+    None
+}
+
+/// The extension of a path's file name, lowercase with its dot; empty when it
+/// has none.
+fn suffix_of(src: &str) -> String {
     let name = src
         .split('/')
         .rfind(|part| !part.is_empty() && *part != ".")
         .unwrap_or("");
-    let suffix = match name.rfind('.') {
+    match name.rfind('.') {
         Some(i) if i > 0 && i + 1 < name.len() => name[i..].to_lowercase(),
         _ => String::new(),
-    };
-    if !IMAGE_SUFFIXES.contains(&suffix.as_str()) {
-        return Some("Images must be PNG, JPEG or PDF files.");
     }
-    None
 }
 
 /// An `![alt](path){width=60%}` bullet. The error is the teacher's message
@@ -158,14 +220,65 @@ pub fn parse_image(text: &str) -> Result<QaImage, String> {
     })
 }
 
-/// `markdown` with each picture path that is a key of `paths` replaced by its
-/// value. Only lines that are a picture bullet change; line endings stay.
+/// The picture by the instructions, `![alt](path){width=40% place=right}`: a
+/// picture that may also say its place, in any order. The error is the
+/// teacher's message.
+pub fn parse_placed_image(text: &str) -> Result<QaPlacedImage, String> {
+    let trimmed = strip(text);
+    // The place is taken out of the braces; the rest is an ordinary picture.
+    static PLACE_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s*\bplace\s*=\s*([^\s}]*)").expect("place regex"));
+    let options = trimmed.rfind("){").map_or(trimmed.len(), |at| at + 1);
+    let (picture, options) = trimmed.split_at(options);
+    let place = match PLACE_RE.captures(options) {
+        None => Place::default(),
+        Some(found) => Place::named(&found[1].to_lowercase()).ok_or_else(|| {
+            format!(
+                "place must be above, below, left or right, not {}",
+                quoted(&found[1])
+            )
+        })?,
+    };
+    let options = PLACE_RE.replace(options, "");
+    // Nobody writes an answer on this picture.
+    let image = QaImage {
+        draw: false,
+        ..parse_image(&format!("{picture}{options}"))?
+    };
+    Ok(QaPlacedImage { image, place })
+}
+
+/// The picture by the instructions as the answer key writes it.
+pub fn render_placed_image(placed: &QaPlacedImage) -> String {
+    let picture = render_image(&QaImage {
+        draw: false,
+        ..placed.image.clone()
+    });
+    let inside = picture.strip_suffix('}').unwrap_or(&picture);
+    format!("{inside} place={}}}", placed.place.name())
+}
+
+/// `markdown` with each picture or formula sheet path that is a key of
+/// `paths` replaced by its value. Only picture bullets and the front matter's
+/// own lines for them change; line endings stay.
 pub fn replace_image_paths(markdown: &str, paths: &HashMap<String, String>) -> String {
     markdown
         .split_inclusive('\n')
         .map(|line| {
-            let bullet = line.trim_start_matches(['-', '*', '+', ' ', '\t']);
-            match parse_image(bullet).ok().and_then(|found| {
+            if let Some(sheet) = line.strip_prefix("formula_sheet:") {
+                let path = strip(sheet);
+                return match paths.get(path) {
+                    Some(new) => line.replacen(path, new, 1),
+                    None => line.to_string(),
+                };
+            }
+            let bullet = ["heading_image:", "instructions_image:"]
+                .iter()
+                .find_map(|field| line.strip_prefix(field))
+                .unwrap_or(line)
+                .trim_start_matches(['-', '*', '+', ' ', '\t']);
+            match parse_placed_image(bullet).ok().and_then(|found| {
+                let found = found.image;
                 let new = paths.get(&found.src)?;
                 // With the brackets, so a description naming the file stays.
                 Some(line.replacen(&format!("]({})", found.src), &format!("]({new})"), 1))

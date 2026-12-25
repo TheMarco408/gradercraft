@@ -481,6 +481,7 @@ mod tests {
             key_changed: Vec::new(),
             regrades_open: Vec::new(),
             own_paper: None,
+            late: false,
         }
     }
 

@@ -255,8 +255,8 @@ pub fn rescale_rubric(rubric: &[QaRubricItem], previous: f64, points: f64) -> Ve
                 // Each criterion keeps its own share; they need not add up to
                 // the points, so no remainder goes onto the last one.
                 let target = if positive { points } else { -points };
-                let count = item.subitems.len() as f64;
-                for child in &mut item.subitems {
+                let count = item.criteria().count() as f64;
+                for child in item.criteria_mut() {
                     child.points_delta = Some(if previous > 0.0 {
                         scale(child.points_delta.unwrap_or(0.0))
                     } else {
@@ -1329,10 +1329,7 @@ mod tests {
         let item = |label: &str, delta: Option<f64>| QaRubricItem {
             label: label.into(),
             points_delta: delta,
-            notes: vec![],
-            subitems: vec![],
-            default_comment: None,
-            source_line: Default::default(),
+            ..QaRubricItem::default()
         };
         let rubric = vec![
             item("Correct", Some(4.0)),
@@ -1344,6 +1341,23 @@ mod tests {
         let deltas: Vec<_> = scaled.iter().map(|i| i.points_delta).collect();
         assert_eq!(deltas, [Some(2.0), Some(-0.5), Some(1.0), Some(0.0)]);
         assert_eq!(rescale_rubric(&rubric, 4.0, 4.0), rubric);
+
+        // Criteria inside a group follow too; the group itself has no points.
+        let group = QaRubricItem {
+            group: true,
+            subitems: vec![item("a", Some(-1.0)), item("b", Some(-2.0))],
+            ..item("Syntax", None)
+        };
+        let partial = QaRubricItem {
+            subitems: vec![group, item("c", Some(-1.0))],
+            ..item("Partially Correct", None)
+        };
+        for (previous, expected) in [(3.0, [-2.0, -4.0, -2.0]), (0.0, [-2.0; 3])] {
+            let scaled = rescale_rubric(std::slice::from_ref(&partial), previous, 6.0);
+            let deltas: Vec<_> = scaled[0].criteria().map(|c| c.points_delta).collect();
+            assert_eq!(deltas, expected.map(Some));
+            assert_eq!(scaled[0].subitems[0].points_delta, None);
+        }
     }
 
     #[test]

@@ -4,9 +4,10 @@
 //! The form of every line is fixed, so a key that is read and written again
 //! keeps its content (`parse(render(parse(x))) == parse(x)`).
 
-use super::media::{QaCode, QaImage, render_code, render_image};
+use super::media::{QaCode, QaImage, render_code, render_image, render_placed_image};
 use super::model::{QaChoice, QaDocument, QaQuestion, QaRubricItem, QaSubquestion, Space};
 use super::points::{Points, format_points};
+use super::rubric::group_name;
 use super::text::{format_g_signed, rstrip, splitlines, strip};
 
 /// How `**Space**` writes a value: `12 lines`, `1 line` or `rest of page`.
@@ -28,6 +29,8 @@ pub(crate) fn render_frontmatter_field(lines: &mut Vec<String>, key: &str, value
     lines.push(format!("{key}: {}", if multiline { "|" } else { "" }));
     if multiline {
         for line in value.split('\n') {
+            // A line of just "---" would end the front matter.
+            let line = if strip(line) == "---" { "----" } else { line };
             lines.push(format!("  {line}"));
         }
     } else {
@@ -61,9 +64,54 @@ fn render_frontmatter(document: &QaDocument) -> String {
     if let Some(limit) = document.time_limit.as_deref().filter(|v| !v.is_empty()) {
         render_frontmatter_field(&mut lines, "time_limit", limit);
     }
+    for (name, value) in printed_extras(document) {
+        if !value.is_empty() {
+            render_frontmatter_field(&mut lines, name, &value);
+        }
+    }
     lines.push("---".to_string());
     lines.push(String::new());
     lines.join("\n")
+}
+
+/// The front matter fields for what an assignment prints besides its
+/// questions, in the order they are written, each with its value as text. An
+/// empty value means the field is left out, as in a key that does not use it.
+pub(crate) fn printed_extras(document: &QaDocument) -> [(&'static str, String); 7] {
+    // Only "no" is written: showing them is what happens anyway.
+    let shown = |show: bool| if show { "" } else { "no" }.to_string();
+    [
+        ("show_date", shown(document.show_date)),
+        ("show_time_limit", shown(document.show_time_limit)),
+        ("heading", document.heading.clone().unwrap_or_default()),
+        (
+            "heading_image",
+            document
+                .heading_image
+                .as_ref()
+                .map(render_image)
+                .unwrap_or_default(),
+        ),
+        (
+            "instructions_image",
+            document
+                .instructions_image
+                .as_ref()
+                .map(render_placed_image)
+                .unwrap_or_default(),
+        ),
+        (
+            "blank_pages",
+            match document.blank_pages {
+                0 => String::new(),
+                count => count.to_string(),
+            },
+        ),
+        (
+            "formula_sheet",
+            document.formula_sheet.clone().unwrap_or_default(),
+        ),
+    ]
 }
 
 /// `(5 points) prompt`, or `(1 point) prompt`.
@@ -176,24 +224,43 @@ pub(crate) fn render_rubric(lines: &mut Vec<String>, rubric_items: &[QaRubricIte
             append_bullet(lines, indent + 4, note);
         }
 
-        for (index, subitem) in item.subitems.iter().enumerate() {
-            let Some(delta) = subitem.points_delta else {
-                continue;
+        render_criteria(lines, &item.subitems, indent + 4);
+    }
+}
+
+/// The criteria and groups under a category, or the criteria of one group.
+fn render_criteria(lines: &mut Vec<String>, items: &[QaRubricItem], indent: usize) {
+    for (index, item) in items.iter().enumerate() {
+        if item.group {
+            // A group left without a name in an editor is saved under one.
+            let name = match group_name(&item.label) {
+                name if name.is_empty() => format!("Group {}", index + 1),
+                name => name,
             };
-            // A criterion left blank in an editor is saved under a name.
-            let label = match strip(&subitem.label) {
-                "" => format!("Criterion {}", index + 1),
-                label => label.to_string(),
-            };
-            append_bullet(
-                lines,
-                indent + 4,
-                &format!("{label} ({})", render_points_delta(delta)),
-            );
-            render_rubric_comment(lines, subitem.default_comment.as_deref(), indent + 6);
-            for note in &subitem.notes {
-                append_bullet(lines, indent + 6, note);
+            let rule = if item.pick_one { " (pick one)" } else { "" };
+            append_bullet(lines, indent, &format!("**Group** {name}{rule}"));
+            for note in &item.notes {
+                append_bullet(lines, indent + 2, note);
             }
+            render_criteria(lines, &item.subitems, indent + 2);
+            continue;
+        }
+        let Some(delta) = item.points_delta else {
+            continue;
+        };
+        // A criterion left blank in an editor is saved under a name.
+        let label = match strip(&item.label) {
+            "" => format!("Criterion {}", index + 1),
+            label => label.to_string(),
+        };
+        append_bullet(
+            lines,
+            indent,
+            &format!("{label} ({})", render_points_delta(delta)),
+        );
+        render_rubric_comment(lines, item.default_comment.as_deref(), indent + 2);
+        for note in &item.notes {
+            append_bullet(lines, indent + 2, note);
         }
     }
 }

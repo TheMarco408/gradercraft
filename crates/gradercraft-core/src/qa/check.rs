@@ -68,8 +68,7 @@ fn standard_deltas(rubric: &[QaRubricItem]) -> Vec<f64> {
             if item.subitems.is_empty() {
                 vec![item.points_delta.unwrap_or(0.0)]
             } else {
-                item.subitems
-                    .iter()
+                item.criteria()
                     .map(|sub| sub.points_delta.unwrap_or(0.0))
                     .collect()
             }

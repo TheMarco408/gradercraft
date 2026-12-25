@@ -1,3 +1,4 @@
+/** Copying an assignment as a new one: who may, and the dialog that names it. */
 import { useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
@@ -120,37 +121,15 @@ export function DuplicateAssignmentDialog({
   );
 }
 
-/** The Answers & rubric page's link: shown to instructors once the assignment
- * has submissions, because a copy is how a graded assignment gets improved. */
-export function DuplicateAssignmentButton({
-  assignmentId,
-}: {
-  assignmentId: string;
-}) {
+/** The assignment, when the Answers & rubric page should offer to copy it: to
+ * instructors once it has submissions, because a copy is how a graded
+ * assignment gets improved. */
+export function useDuplicableAssignment(assignmentId: string) {
   const canDuplicate = useCanDuplicate();
   const summary = useQuery(assignmentSummariesQuery).data?.find(
     (item) => item.id === assignmentId
   );
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  if (!canDuplicate || !summary || summary.submission_count === 0) return null;
-  return (
-    <>
-      <Button
-        ref={triggerRef}
-        type="button"
-        variant="outline"
-        data-tone="violet"
-        onClick={() => setOpen(true)}
-      >
-        Duplicate as new assignment
-      </Button>
-      <DuplicateAssignmentDialog
-        assignment={summary}
-        open={open}
-        onOpenChange={setOpen}
-        finalFocus={triggerRef}
-      />
-    </>
-  );
+  return canDuplicate && summary && summary.submission_count > 0
+    ? summary
+    : undefined;
 }

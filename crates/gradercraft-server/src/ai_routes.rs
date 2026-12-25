@@ -158,11 +158,12 @@ pub struct AiWork {
     starting: Mutex<()>,
 }
 
-/// Run a job in the background. Closing the course stops it and waits.
+/// Run a job, called `what` for the person, in the background. Closing the course stops it and waits.
 fn background<J: Progress>(
     state: AppState,
     opened: Arc<OpenCourse>,
     running: Running<J>,
+    what: &'static str,
     work: impl FnOnce(&Course, &AiSetup, &Mutex<J>, &(dyn Fn() -> bool + Sync)) + Send + 'static,
 ) {
     /// A job that panicked must not look as if it ran for ever.
@@ -175,7 +176,9 @@ fn background<J: Progress>(
             }
         }
     }
+    let doing = opened.activities.begin(what);
     tokio::task::spawn_blocking(move || {
+        let _doing = doing;
         let _working = held(&opened.ai_working);
         let ended = Ended(running.job.clone());
         let stopped = || running.cancelled.load(Ordering::SeqCst) || opened.is_closing();
@@ -342,6 +345,7 @@ async fn start_reading(
         state,
         opened,
         running,
+        "Handwritten answers are being read",
         move |course, setup, job, stopped| {
             reading::read_answers(course, &assignment_id, setup, job, stopped);
         },
@@ -438,6 +442,7 @@ async fn start_drafts(
         state,
         opened,
         running,
+        "The AI is drafting grades",
         move |course, setup, job, stopped| {
             grades::draft_grades(course, &assignment_id, setup, job, stopped);
         },

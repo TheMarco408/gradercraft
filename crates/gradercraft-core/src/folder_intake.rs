@@ -7,20 +7,31 @@
 //! the teacher change it before anything is created.
 //!
 //! Looking writes nothing, and reads to a fixed depth and file count, so a
-//! whole home folder picked by mistake stays quick. Only `create_from_key`
-//! writes: it makes the assignment of a chosen answer key, and copies the
-//! pictures that key names into the course.
+//! whole home folder picked by mistake stays quick. Two things write:
+//! `create_from_key` makes the assignment of a chosen answer key, and
+//! `review_folder_key` compares a folder's answer key with an assignment's.
+//! Both copy the pictures that key names into the course.
+//!
+//! A folder that was downloaded from GraderCraft (see
+//! [`crate::assignment_folder`]) is recognised by its file names.
 
+use crate::assignment_folder::{KEY_FILE, README_FILE, TEMPLATE_STEM, VERSION_WORD, safe_name};
 use crate::assignment_pdf::TemplateError;
 use crate::assignments;
 use crate::course::Course;
 use crate::course_folder::resolved;
+use crate::formula_sheets::{FORMULA_SHEET_TOO_LARGE, MAX_FORMULA_SHEET_BYTES, add_formula_sheet};
 use crate::pdf;
+use crate::qa::answer_fields;
+use crate::qa::answer_import::{ImportReview, review_import};
 use crate::qa::media::replace_image_paths;
 use crate::qa::parse_qa_markdown;
-use crate::question_images::{MAX_IMAGE_BYTES, add_question_image};
+use crate::question_images::{
+    MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, add_question_image, normalize_question_image,
+};
 use crate::registry::user_home;
 use crate::styles::STYLE_SUFFIX;
+use crate::template::{add_asset, sha256_hex};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -56,6 +67,9 @@ pub struct FolderFile {
     pub kind: Kind,
     pub detail: String,
     pub pages: Option<usize>,
+    /// The version whose blank assignment this is, in a downloaded folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(skip)]
     has_text: bool,
 }
@@ -81,6 +95,12 @@ pub enum FolderError {
     Outside,
     #[error("GraderCraft does not read that kind of file.")]
     Unsupported,
+    #[error("There is no answer key in that folder. Choose the folder that holds answer-key.md.")]
+    NoKey,
+    #[error(
+        "That folder has more than one answer key. Choose the key with the file button instead."
+    )]
+    ManyKeys,
 }
 
 /// The folder a person typed: `~` expanded, and a full path.
@@ -132,7 +152,11 @@ pub fn scan_folder(folder: &Path) -> Result<FolderContents, FolderError> {
         .iter()
         .filter_map(|path| describe(&root, path))
         .collect();
+    let named = named_by_keys(&root, &files);
+    // What a key prints itself comes along with the key: nothing to choose.
+    files.retain(|item| !named.contains(&item.name));
     settle_pdfs(&mut files);
+    settle_downloaded(&root, &mut files);
     files.sort_by_cached_key(|item| (item.kind, item.name.to_lowercase()));
     Ok(FolderContents {
         path: root.to_string_lossy().into_owned(),
@@ -151,8 +175,9 @@ pub fn scan_folder(folder: &Path) -> Result<FolderContents, FolderError> {
 pub struct CreatedFromKey {
     pub id: String,
     pub title: String,
-    /// One message for each picture that could not be brought in. Its path
-    /// stays in the answer key, so the editor shows where it belongs.
+    /// One message for each picture, or the formula sheet, that could not be
+    /// brought in. Its path stays in the answer key, so the editor shows
+    /// where it belongs.
     pub picture_problems: Vec<String>,
 }
 
@@ -167,27 +192,9 @@ pub fn create_from_key(
     folder: &Path,
     name: &str,
 ) -> Result<CreatedFromKey, TemplateError> {
-    let path = resolve_inside(folder, name).map_err(|e| TemplateError::NotFound(e.to_string()))?;
-    let source = read_text(&path)
-        .ok_or_else(|| TemplateError::Invalid("That answer key could not be read.".into()))?;
-    let preview = assignments::preview_qa(&source)?;
-    let beside = Path::new(name).parent().unwrap_or(Path::new(""));
-    // Each picture once, though several questions may show it.
-    let wanted: BTreeSet<&str> = assignments::pictures(&preview.document)
-        .into_iter()
-        .map(|image| image.src.as_str())
-        .collect();
-    let mut kept = HashMap::new();
-    let mut picture_problems = Vec::new();
-    for src in wanted {
-        match keep_picture(course, folder, &beside.join(src)) {
-            Ok(stored) => {
-                kept.insert(src.to_string(), stored);
-            }
-            Err(why) => picture_problems.push(format!("Picture {src}: {why}")),
-        }
-    }
-    let made = assignments::create(course, &replace_image_paths(&source, &kept))?;
+    let source = key_text(folder, name)?;
+    let (source, picture_problems) = bring_in(course, folder, name, &source)?;
+    let made = assignments::create(course, &source)?;
     Ok(CreatedFromKey {
         id: made.id,
         title: made.title,
@@ -195,19 +202,165 @@ pub fn create_from_key(
     })
 }
 
+/// What importing the answer key of `folder` would change in an assignment,
+/// for Import answers. The assignment is not changed.
+///
+/// Only when the assignment has no questions yet is the whole key taken, so
+/// only then are its pictures and formula sheet copied into the course. A
+/// file that could not be brought in is listed with the other problems.
+/// Fails when the folder holds no answer key, or more than one.
+pub fn review_folder_key(
+    course: &Course,
+    assignment_id: &str,
+    folder: &Path,
+) -> Result<ImportReview, TemplateError> {
+    let current = assignments::source(course, assignment_id)?;
+    let name = find_key(folder).map_err(|e| TemplateError::Invalid(e.to_string()))?;
+    let mut source = key_text(folder, &name)?;
+    let mut problems = Vec::new();
+    let empty = answer_fields(&current)
+        .map_err(assignments::AssignmentError::from)?
+        .is_empty();
+    if empty {
+        (source, problems) = bring_in(course, folder, &name, &source)?;
+        // It reads as a GraderCraft key; its opening `---` block tells the
+        // importer to take it whole, pictures and all.
+        if !source
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with("---")
+        {
+            source = format!("---\n---\n\n{source}");
+        }
+    }
+    let mut review = review_import(&current, &source, false).map_err(TemplateError::Invalid)?;
+    review.problems.extend(problems);
+    Ok(review)
+}
+
+/// The answer key of `folder`: `answer-key.md`, or else the only Markdown
+/// file in it that reads as an answer key.
+fn find_key(folder: &Path) -> Result<String, FolderError> {
+    // Also when it cannot be read as a key, so that the message says why.
+    if inside(folder, Path::new(KEY_FILE)).is_ok() {
+        return Ok(KEY_FILE.into());
+    }
+    let mut keys = scan_folder(folder)?
+        .files
+        .into_iter()
+        .filter(|item| item.kind == Kind::AnswerKey);
+    match (keys.next(), keys.next()) {
+        (Some(key), None) => Ok(key.name),
+        (None, _) => Err(FolderError::NoKey),
+        _ => Err(FolderError::ManyKeys),
+    }
+}
+
+/// The text of the answer key `name` in `folder`.
+fn key_text(folder: &Path, name: &str) -> Result<String, TemplateError> {
+    let path = resolve_inside(folder, name).map_err(|e| TemplateError::NotFound(e.to_string()))?;
+    read_text(&path)
+        .ok_or_else(|| TemplateError::Invalid("That answer key could not be read.".into()))
+}
+
+/// Copy the pictures and formula sheet the key `source` names into the course.
+/// Returns the key with its paths pointing at those copies, and a sentence for
+/// each file that could not be brought in (its path stays as it was).
+fn bring_in(
+    course: &Course,
+    folder: &Path,
+    name: &str,
+    source: &str,
+) -> Result<(String, Vec<String>), TemplateError> {
+    let preview = assignments::preview_qa(source)?;
+    let beside = Path::new(name).parent().unwrap_or(Path::new(""));
+    // Each picture once, though several questions may show it.
+    let wanted: BTreeSet<&str> = assignments::pictures(&preview.document)
+        .into_iter()
+        .map(|image| image.src.as_str())
+        .collect();
+    let mut kept = HashMap::new();
+    let mut problems = Vec::new();
+    for src in wanted {
+        match keep_picture(course, folder, &beside.join(src)) {
+            Ok(stored) => {
+                kept.insert(src.to_string(), stored);
+            }
+            Err(why) => problems.push(format!("Picture {src}: {why}")),
+        }
+    }
+    if let Some(src) = preview.document.formula_sheet.as_deref() {
+        match keep_formula_sheet(course, folder, &beside.join(src)) {
+            Ok(stored) => {
+                kept.insert(src.to_string(), stored);
+            }
+            Err(why) => problems.push(format!("Formula sheet {src}: {why}")),
+        }
+    }
+    Ok((replace_image_paths(source, &kept), problems))
+}
+
 /// Copy the picture `name` from `folder` into the course and return its path
 /// there, or why it could not be kept.
 fn keep_picture(course: &Course, folder: &Path, name: &Path) -> Result<String, String> {
-    let path = inside(folder, name).map_err(|e| e.to_string())?;
-    let unreadable = |e: std::io::Error| format!("That file could not be read ({e}).");
-    // Checked before reading, so a huge file is never loaded.
-    if path.metadata().map_err(unreadable)?.len() > MAX_IMAGE_BYTES as u64 {
-        return Err("A picture can be at most 10 MB.".into());
+    let too_large = "A picture can be at most 10 MB.";
+    let (path, bytes) = read_inside(folder, name, MAX_IMAGE_BYTES, too_large)?;
+    if let Some(extension) = ready_picture(&path, &bytes) {
+        return add_asset(course, &bytes, extension).map_err(|e| e.to_string());
     }
-    let bytes = std::fs::read(&path).map_err(unreadable)?;
     add_question_image(course, &bytes, &path.to_string_lossy())
         .map(|image| image.src)
         .map_err(|e| e.to_string())
+}
+
+/// The extension of a picture that GraderCraft already made ready to print:
+/// its name is the fingerprint of its bytes, as in a downloaded folder. Such a
+/// file is kept byte for byte, so that a photo is not compressed again each
+/// time it is used. It is still opened, to be sure it is a picture that fits.
+fn ready_picture(path: &Path, bytes: &[u8]) -> Option<&'static str> {
+    let extension = match suffix(path).as_str() {
+        "png" => "png",
+        "jpg" => "jpg",
+        "pdf" => "pdf",
+        _ => return None,
+    };
+    if path.file_stem()?.to_str()? != sha256_hex(bytes) {
+        return None;
+    }
+    let fits = if extension == "pdf" {
+        pdf::page_count(bytes).ok()? == 1 && normalize_question_image(bytes, "a.pdf").is_ok()
+    } else {
+        let image = crate::question_images::decoded(bytes).ok()?;
+        image.width().max(image.height()) <= MAX_IMAGE_SIDE
+    };
+    fits.then_some(extension)
+}
+
+/// The same for the formula sheet, which is kept whole.
+fn keep_formula_sheet(course: &Course, folder: &Path, name: &Path) -> Result<String, String> {
+    let limit = MAX_FORMULA_SHEET_BYTES;
+    let (path, bytes) = read_inside(folder, name, limit, FORMULA_SHEET_TOO_LARGE)?;
+    add_formula_sheet(course, &bytes, &path.to_string_lossy())
+        .map(|sheet| sheet.src)
+        .map_err(|e| e.to_string())
+}
+
+/// Read a file of the folder, or say why not; `too_large` is the message for
+/// one over `limit` bytes.
+fn read_inside(
+    folder: &Path,
+    name: &Path,
+    limit: usize,
+    too_large: &str,
+) -> Result<(PathBuf, Vec<u8>), String> {
+    let path = inside(folder, name).map_err(|e| e.to_string())?;
+    let unreadable = |e: std::io::Error| format!("That file could not be read ({e}).");
+    // Checked before reading, so a huge file is never loaded.
+    if path.metadata().map_err(unreadable)?.len() > limit as u64 {
+        return Err(too_large.into());
+    }
+    let bytes = std::fs::read(&path).map_err(unreadable)?;
+    Ok((path, bytes))
 }
 
 fn suffix(path: &Path) -> String {
@@ -270,12 +423,18 @@ fn describe(root: &Path, path: &Path) -> Option<FolderFile> {
         kind: Kind::Other,
         detail: String::new(),
         pages: None,
+        version: None,
         has_text: false,
         name,
     };
     if item.name.to_lowercase().ends_with(STYLE_SUFFIX) {
         item.kind = Kind::Style;
         item.detail = "Assignment style".into();
+        return Some(item);
+    }
+    // The note a downloaded folder carries is never a list of students.
+    if item.name.eq_ignore_ascii_case(README_FILE) {
+        item.detail = "Notes".into();
         return Some(item);
     }
     match suffix(path).as_str() {
@@ -320,7 +479,11 @@ fn describe_table(path: &Path, item: &mut FolderFile) {
 fn describe_markdown(path: &Path, item: &mut FolderFile) {
     let Some(text) = read_text(path) else { return };
     // Any other Markdown is just "other".
-    let questions = parse_qa_markdown(&text).map_or(0, |document| document.questions.len());
+    // A key with versions lists its questions under each version.
+    let questions = parse_qa_markdown(&text).map_or(0, |document| {
+        let versioned: usize = document.version_questions.values().map(Vec::len).sum();
+        document.questions.len() + versioned
+    });
     if questions > 0 {
         item.kind = Kind::AnswerKey;
         item.detail = counted(questions, "question");
@@ -334,6 +497,33 @@ fn read_text(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+}
+
+/// The PDFs that the folder's answer keys print themselves (a formula sheet,
+/// or a picture), with their names relative to the folder.
+fn named_by_keys(root: &Path, files: &[FolderFile]) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    for key in files.iter().filter(|item| item.kind == Kind::AnswerKey) {
+        let Some(document) =
+            read_text(&root.join(&key.name)).and_then(|text| parse_qa_markdown(&text).ok())
+        else {
+            continue;
+        };
+        // The key writes paths from its own folder.
+        let beside = key.name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let pictures = assignments::pictures(&document)
+            .into_iter()
+            .map(|image| image.src.as_str());
+        for src in pictures.chain(document.formula_sheet.as_deref()) {
+            let src = src.trim_start_matches("./");
+            named.insert(if beside.is_empty() {
+                src.to_string()
+            } else {
+                format!("{beside}/{src}")
+            });
+        }
+    }
+    named
 }
 
 /// Pick the blank assignment among the PDFs; the rest that look like paper
@@ -379,6 +569,51 @@ fn settle_pdfs(files: &mut [FolderFile]) {
                     .push_str(&format!(" (about {})", counted(pages / b, "student")));
             }
         }
+    }
+}
+
+/// A folder downloaded from GraderCraft names its blank assignments
+/// `assignment.pdf`, or `assignment version B.pdf` for each version. They are
+/// blank assignments even when they are pictures of paper (no typed text).
+fn settle_downloaded(root: &Path, files: &mut [FolderFile]) {
+    if !files.iter().any(|item| item.name == KEY_FILE) {
+        return;
+    }
+    let versions: Vec<String> = read_text(&root.join(KEY_FILE))
+        .and_then(|text| parse_qa_markdown(&text).ok())
+        .map(|document| document.version_questions.keys().cloned().collect())
+        .unwrap_or_default();
+    let found: Vec<(usize, Option<String>)> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let stem = item.name.strip_suffix(".pdf")?;
+            if stem == TEMPLATE_STEM && versions.is_empty() {
+                return Some((i, None));
+            }
+            let label = stem
+                .strip_prefix(TEMPLATE_STEM)?
+                .strip_prefix(VERSION_WORD)?;
+            let version = versions
+                .iter()
+                .find(|version| safe_name(version) == label)?;
+            Some((i, Some(version.clone())))
+        })
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    // Any other PDF guessed as the blank assignment gives way.
+    for item in files.iter_mut().filter(|item| item.kind == Kind::Blank) {
+        item.kind = Kind::Other;
+    }
+    for (i, version) in found {
+        let item = &mut files[i];
+        item.kind = Kind::Blank;
+        if let Some(version) = &version {
+            item.detail = format!("Version {version}, {}", item.detail);
+        }
+        item.version = version;
     }
 }
 
@@ -565,6 +800,55 @@ mod tests {
             resolve_inside(&folder, "a.key"),
             Err(FolderError::Unsupported)
         ));
+    }
+
+    #[test]
+    fn an_answer_key_brings_what_prints_around_its_questions() {
+        use crate::pdf::generate::{TemplateSpec, generate_template_pdf};
+        let home = tempfile::tempdir().unwrap();
+        let course = Course::create(&home.path().join("course"), Some("t")).unwrap();
+        let folder = home.path().join("Quiz 3");
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbImage::new(20, 10)
+            .save(folder.join("logo.png"))
+            .unwrap();
+        image::RgbImage::new(30, 10)
+            .save(folder.join("setup.png"))
+            .unwrap();
+        let spec = TemplateSpec {
+            extra_pages: 1,
+            ..TemplateSpec::letter("Formulas")
+        };
+        let sheet = generate_template_pdf(&[], &spec).unwrap().pdf;
+        std::fs::write(folder.join("formulas.pdf"), &sheet).unwrap();
+        let key = "---\ntitle: Quiz\nheading_image: ![](logo.png)\ninstructions_image: ![](setup.png){place=left}\nformula_sheet: formulas.pdf\n---\n\n- (2 points) Q\n";
+        std::fs::write(folder.join("qa.md"), key).unwrap();
+
+        let made = create_from_key(&course, &folder, "qa.md").unwrap();
+        assert_eq!(made.picture_problems, Vec::<String>::new());
+        let stored = assignments::source(&course, &made.id).unwrap();
+        let document = parse_qa_markdown(&stored).unwrap();
+        let kept = document.formula_sheet.unwrap();
+        // Both of its pages, unlike a picture, which keeps the first.
+        let path = crate::styles::asset_path(&course, &kept).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), sheet);
+        // Course copies and next term's course bring the files the course
+        // names, also when only the key names them.
+        let named = crate::next_term::asset_names(&course).unwrap();
+        for src in [
+            &kept,
+            &document.heading_image.unwrap().src,
+            &document.instructions_image.unwrap().image.src,
+        ] {
+            assert!(named.contains(src), "{src}");
+        }
+
+        std::fs::remove_file(folder.join("formulas.pdf")).unwrap();
+        let made = create_from_key(&course, &folder, "qa.md").unwrap();
+        assert_eq!(
+            made.picture_problems,
+            ["Formula sheet formulas.pdf: That file is not in the folder."]
+        );
     }
 
     #[test]

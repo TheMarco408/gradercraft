@@ -337,7 +337,12 @@ pub struct Measured {
 /// The prompt wrapped to `max_width`; a word too long for a line is cut.
 /// Formatted text wraps by runs; text without markup keeps the
 /// plain wrapping.
-fn prompt_lines(prompt: &str, max_width: f64, fontsize: f64, fonts: &Fonts) -> Vec<Line> {
+pub(super) fn prompt_lines(
+    prompt: &str,
+    max_width: f64,
+    fontsize: f64,
+    fonts: &Fonts,
+) -> Vec<Line> {
     if has_markup(prompt) {
         return wrap_runs(&parse_rich(prompt), max_width, fontsize, fonts);
     }

@@ -5,6 +5,7 @@
 //! lines and boxes are in pixels, because the limits they are judged by are.
 
 use crate::outline::RegionBox;
+use crate::pdf::generate::extra_pages::is_extra_page_label;
 use gradercraft_vision::Shapes;
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -554,7 +555,16 @@ fn box_at_top(page: &PageText, top: f64, bottom: f64) -> Option<Norm> {
 /// `printed` is for a PDF GraderCraft made: parts get their own boxes, and
 /// boxes run right up to the next label and the footer, since the words'
 /// places are exact.
+///
+/// Extra answer pages and what follows them hold no questions: no box is put
+/// there, not even the rest of the last question's.
 pub fn find(pages: &[PageText], printed: bool) -> FoundAreas {
+    let extra = |page: &PageText| {
+        let lines = page.lines();
+        lines.iter().any(|line| is_extra_page_label(&line.text))
+    };
+    let end = pages.iter().position(extra).unwrap_or(pages.len());
+    let pages = &pages[..end];
     let mut found = FoundAreas::default();
     let Some(first) = pages.first() else {
         return found;
@@ -831,6 +841,22 @@ mod tests {
         let more = &found.questions[0].boxes[1];
         assert!(more.page == 2 && more.bbox[1] == 0.04 && more.bbox[3] > 0.40);
         assert!(found.reasons.iter().any(|r| r.contains("top of page 2")));
+    }
+
+    #[test]
+    fn extra_pages_and_the_formula_sheet_after_them_get_no_box() {
+        for printed in [false, true] {
+            let found = find(
+                &[
+                    page(&[LOW], &[]),
+                    page(&[(0.1, "EXTRA PAGE 1 of 1"), (0.5, "2. (4 pts) Mine")], &[]),
+                    page(&[(0.2, "3. (1 pts) Area of a circle")], &[]),
+                ],
+                printed,
+            );
+            assert_eq!(found.questions.len(), 1);
+            assert_eq!(found.questions[0].boxes.len(), 1);
+        }
     }
 
     #[test]

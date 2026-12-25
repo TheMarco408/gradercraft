@@ -9,7 +9,8 @@
 //!
 //! - **By choosing rubric items:** the same items stay chosen and the points
 //!   are worked out again. "Correct" on a question raised from 6 to 8 points
-//!   becomes 8.
+//!   becomes 8. A criterion put into a group, taken out of one or left in a
+//!   renamed group is still the same item, though its label changed.
 //! - **By the key alone** (a circled choice, or text that matched the key): the
 //!   new key scores it again. Text that no longer matches is ungraded, because
 //!   the key never says that a written answer is wrong.
@@ -25,6 +26,7 @@ use super::{
 use crate::answer_key::AnswerKeyReplaced;
 use crate::identity::longest_run;
 use crate::qa::QaDocument;
+use crate::qa::scoring::RubricOptionKind;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -135,6 +137,50 @@ fn reworded_items(before: &[RubricOption], after: &[RubricOption]) -> HashMap<St
     let mut renames = HashMap::new();
     pair_up(&items(before), &items(after), &mut renames);
     renames
+}
+
+/// A criterion's own name: its label without Partially Correct and without
+/// its group. `None` for an item that is no partial credit.
+fn criterion_name(option: &RubricOption) -> Option<&str> {
+    if option.kind != RubricOptionKind::Partial {
+        return None;
+    }
+    let label = option.label.strip_prefix("Partially Correct - ")?;
+    match &option.group {
+        None => Some(label),
+        Some(group) => label.strip_prefix(group.as_str())?.strip_prefix(" - "),
+    }
+}
+
+/// Old label to new label, for the criteria that only moved: into a group,
+/// out of one, or with their group's name. A criterion counts as moved when
+/// its label is gone, exactly one new label has its name, and no other label
+/// that is gone had that name. Otherwise nothing is guessed.
+fn moved_items(before: &[RubricOption], after: &[RubricOption]) -> HashMap<String, String> {
+    // The criteria of `rubric` whose label the `other` rubric does not have.
+    fn only_in<'a>(
+        rubric: &'a [RubricOption],
+        other: &[RubricOption],
+    ) -> Vec<(&'a str, &'a RubricOption)> {
+        rubric
+            .iter()
+            .filter(|option| !other.iter().any(|item| item.label == option.label))
+            .filter_map(|option| Some((criterion_name(option)?, option)))
+            .collect()
+    }
+    let (gone, new) = (only_in(before, after), only_in(after, before));
+    let mut moves = HashMap::new();
+    for (name, old) in &gone {
+        let mut named = new.iter().filter(|(other, _)| other == name);
+        let alone = gone.iter().filter(|(other, _)| other == name).count() == 1;
+        if let (Some((_, option)), None, true) = (named.next(), named.next(), alone)
+            // Without a group on either side it did not move.
+            && (old.group.is_some() || option.group.is_some())
+        {
+            moves.insert(old.label.clone(), option.label.clone());
+        }
+    }
+    moves
 }
 
 /// The answers whose latest grade the key gave, as (paper, question id).
@@ -300,11 +346,19 @@ pub(crate) fn carry_to_key(
         if before.question == *question {
             continue;
         }
-        let renames = if edited == Some((version, question.id.as_str())) {
-            reworded_items(&before.question.rubric, &question.rubric)
-        } else {
-            HashMap::new()
-        };
+        let (old, new) = (&before.question.rubric, &question.rubric);
+        let mut renames = moved_items(old, new);
+        if edited == Some((version, question.id.as_str())) {
+            // What moved is settled, so only the rest can be reworded.
+            let rest = |rubric: &[RubricOption], moved: &dyn Fn(&String) -> bool| {
+                let mut rest = rubric.to_vec();
+                rest.retain(|option| !moved(&option.label));
+                rest
+            };
+            let old = rest(old, &|label| renames.contains_key(label));
+            let new = rest(new, &|label| renames.values().any(|moved| moved == label));
+            renames.extend(reworded_items(&old, &new));
+        }
         let mut labels: Vec<String> = before
             .rubric_labels
             .iter()
@@ -393,7 +447,7 @@ fn store(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qa::scoring::{RubricOptionKind, RubricSelectionMode};
+    use crate::qa::scoring::RubricSelectionMode;
 
     fn rubric(items: &[(&str, f64)]) -> Vec<RubricOption> {
         items
@@ -404,8 +458,64 @@ mod tests {
                 kind: RubricOptionKind::Partial,
                 selection_mode: RubricSelectionMode::Checklist,
                 default_comment: None,
+                group: None,
+                pick_one: false,
             })
             .collect()
+    }
+
+    /// Partial credit as (group, criterion, points); no group for "".
+    fn partial(items: &[(&str, &str, f64)]) -> Vec<RubricOption> {
+        items
+            .iter()
+            .flat_map(|(group, name, points)| {
+                let inside = if group.is_empty() {
+                    String::new()
+                } else {
+                    format!("{group} - ")
+                };
+                let mut options =
+                    rubric(&[(&format!("Partially Correct - {inside}{name}"), *points)]);
+                options[0].group = Some(group.to_string()).filter(|group| !group.is_empty());
+                options
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_criterion_moved_into_a_group_or_with_a_renamed_group_is_the_same_item() {
+        let moved = |before: &[(&str, &str, f64)], after: &[(&str, &str, f64)]| {
+            let mut found: Vec<_> = moved_items(&partial(before), &partial(after))
+                .into_iter()
+                .map(|(old, new)| format!("{old} > {new}").replace("Partially Correct - ", ""))
+                .collect();
+            found.sort();
+            found
+        };
+        let flat = [("", "Semicolon", -1.0), ("", "Loop", -2.0)];
+        let grouped = [("Syntax", "Semicolon", -1.0), ("Logic", "Loop", -2.0)];
+        assert_eq!(
+            moved(&flat, &grouped),
+            ["Loop > Logic - Loop", "Semicolon > Syntax - Semicolon"]
+        );
+        assert_eq!(moved(&grouped, &flat).len(), 2);
+        // The group was renamed, though another group has the same criterion.
+        assert_eq!(
+            moved(
+                &[("Syntax", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+                &[("Form", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+            ),
+            ["Syntax - Minor > Form - Minor"]
+        );
+        // Two of one name: nobody can tell which became which.
+        assert!(
+            moved(
+                &[("Syntax", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+                &[("Form", "Minor", -1.0), ("Thought", "Minor", -2.0)],
+            )
+            .is_empty()
+        );
+        assert!(moved(&flat, &[("Syntax", "Colon", -1.0)]).is_empty());
     }
 
     #[test]

@@ -24,6 +24,51 @@ can agree on the approach before you spend time on it.
 5. Open a pull request that says what the change does and why. CI then runs
    these checks and the full test suite.
 
+## Releasing (maintainers)
+
+Installed copies of GraderCraft update themselves, and accept only files signed
+with the project's update key. This key is not an Apple or Windows
+code-signing certificate.
+
+### Once: create the key
+
+1. In a folder outside the repository, run:
+
+   ```sh
+   mkdir -p ~/.tauri
+   npx @tauri-apps/cli@2.13.1 signer generate -w ~/.tauri/gradercraft.key
+   ```
+
+   Choose a password when asked. You get `gradercraft.key` (private) and
+   `gradercraft.key.pub` (public).
+2. Paste the content of the `.pub` file into `plugins.updater.pubkey` in
+   `apps/desktop/tauri.conf.json`, and commit that.
+3. In the repository on GitHub, under **Settings → Secrets and variables →
+   Actions**, add `TAURI_SIGNING_PRIVATE_KEY` (the content of the private key
+   file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the password).
+4. **Back up the private key and the password** somewhere safe, apart from this
+   computer, such as a password manager. If either is lost, installed copies
+   can no longer be updated: everyone would have to download and install a
+   version with a new key by hand. Never commit or share the private key.
+
+### Each release
+
+1. Set the new version in `apps/desktop/Cargo.toml` (and add its release notes
+   in `web/src/lib/release-notes.ts`), then commit.
+2. Push a tag with the same version, for example `v0.4.0`. The Installers
+   workflow builds, signs and checks the files and makes a **draft** release.
+3. Try the installers, then press **Publish** on the draft. Installed copies
+   are offered the version from then on. Publish it as the latest release, not
+   as a pre-release, and keep all its files: `latest.json` is what installed
+   copies read.
+
+Versions up to 0.3.0 cannot update themselves; their users install the first
+newer version by hand once.
+
+A local `tauri build` has no key. Add
+`--config ../../packaging/unsigned-build.json` (from `apps/desktop`) to build
+without update files. `make-app.sh` needs nothing extra.
+
 ## Branch names
 
 | Prefix | For |

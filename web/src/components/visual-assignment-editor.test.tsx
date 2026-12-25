@@ -187,3 +187,44 @@ it('offers no parts on a locked assignment', () => {
 
   expect(button('Add parts (1a, 1b)')).toBeUndefined();
 });
+
+it('sends page setup only when it differs from the saved key', async () => {
+  act(() =>
+    root.render(
+      <VisualAssignmentEditor
+        source="- (4 points) Solve"
+        preview={preview([question(1, 'Solve')])}
+        disabled={false}
+        structureLocked={false}
+        setupOpen
+        onOutlineChange={() => {}}
+        onActiveChange={() => {}}
+        onPending={() => {}}
+        onResult={() => {}}
+        onFailure={() => {}}
+      />
+    )
+  );
+  const pages = container.querySelector<HTMLInputElement>(
+    'input[type="number"][id$="-pages"]'
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(pages, '2');
+    pages.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  const metadata = draft.mock.lastCall![2];
+  expect(metadata).toMatchObject({ blank_pages: 2, title: 'Quiz' });
+  for (const field of [
+    'show_date',
+    'show_time_limit',
+    'heading',
+    'heading_image',
+    'instructions_image',
+    'formula_sheet',
+  ])
+    expect(metadata).not.toHaveProperty(field);
+});

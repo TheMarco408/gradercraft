@@ -2,16 +2,15 @@
 //! refused when the answer changed meanwhile.
 
 use super::{
-    Answer, MARKED_CHOICE, Question, READ_ROUGHLY, SubmissionError, actor_or_owner,
-    context_revision, model::READ_WELL_ENOUGH, queue_feedback, stored_answer, to_json, transact,
+    Answer, MARKED_CHOICE, Question, READ_ROUGHLY, RubricClash, RubricOption, SubmissionError,
+    actor_or_owner, context_revision, model::READ_WELL_ENOUGH, queue_feedback, rubric_clash,
+    stored_answer, to_json, transact,
 };
 use crate::ai_work::tag;
 use crate::course::Course;
 use crate::qa::numeric::{parse_numeric_answer, parse_numeric_answers};
 use crate::qa::question_types::{QuestionType, normalize_boolean};
-use crate::qa::scoring::{
-    RubricOptionKind, RubricSelectionMode, awarded_points_for_rubric_selection,
-};
+use crate::qa::scoring::{RubricOptionKind, awarded_points_for_rubric_selection};
 use crate::qa::{QaChoice, QaDocument, parse_qa_markdown};
 use crate::registry::utc_now_iso;
 use rusqlite::{Connection, OptionalExtension};
@@ -90,17 +89,23 @@ fn grade_points(question: &Question, edit: &GradeEdit) -> Result<Option<f64>, Su
     {
         return refuse("Choose rubric items from the current question.");
     }
-    let (bonus, base): (Vec<_>, Vec<_>) = options
+    let chosen: Vec<&RubricOption> = options
         .iter()
         .filter(|option| labels.contains(&option.label))
-        .partition(|option| option.kind == RubricOptionKind::Bonus);
-    if base.len() > 1
-        && base
-            .iter()
-            .any(|option| option.selection_mode == RubricSelectionMode::Exclusive)
-    {
-        return refuse("An exclusive rubric item cannot be combined with other base items.");
+        .collect();
+    // Every saved grade passes here, whoever or whatever made it.
+    match rubric_clash(&chosen) {
+        Some(RubricClash::Exclusive) => {
+            return refuse("An exclusive rubric item cannot be combined with other base items.");
+        }
+        Some(RubricClash::PickOne(group)) => {
+            return refuse(&format!("Choose only one rubric item under “{group}”."));
+        }
+        None => {}
     }
+    let (bonus, base): (Vec<_>, Vec<_>) = chosen
+        .into_iter()
+        .partition(|option| option.kind == RubricOptionKind::Bonus);
     if edit.score_mode == ScoreMode::Manual {
         if !labels.is_empty() {
             return refuse("Clear rubric selections before entering a manual score.");

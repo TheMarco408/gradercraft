@@ -1,3 +1,7 @@
+/**
+ * The "More" menu of an assignment's Answers & rubric page, and the question
+ * asked before an assignment is deleted.
+ */
 import { errorMessage } from '@/lib/error-message';
 import { useRef, useState } from 'react';
 import { useRouter } from '@tanstack/react-router';
@@ -9,6 +13,7 @@ import {
   type Assignment,
 } from '@/api/queries';
 import { ErrorAlert } from '@/components/error-alert';
+import { useDownloadFolder } from './download-folder';
 import { ChevronDown } from 'lucide-react';
 import { Button } from './ui/button';
 import {
@@ -32,11 +37,17 @@ import {
 export function AssignmentActions({
   assignment,
   disabled,
+  unsaved = false,
+  items = [],
   onReplace,
   onDeleted,
 }: {
   assignment: Assignment;
   disabled: boolean;
+  /** Whether the page has changes that are not saved. */
+  unsaved?: boolean;
+  /** The page's own actions, listed first. */
+  items?: { label: string; disabled?: boolean; onSelect: () => void }[];
   onReplace?: () => void;
   onDeleted: () => void;
 }) {
@@ -44,9 +55,10 @@ export function AssignmentActions({
   const [busy, setBusy] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const canDelete = useCanDeleteAssignment();
+  const download = useDownloadFolder(assignment, unsaved);
 
   // A grader with nothing else to choose from gets no menu at all.
-  if (!canDelete && !onReplace) return null;
+  if (!canDelete && !onReplace && !items.length) return null;
 
   return (
     <>
@@ -63,14 +75,26 @@ export function AssignmentActions({
           className="w-56"
           finalFocus={confirmOpen ? false : undefined}
         >
+          {items.map((item) => (
+            <DropdownMenuItem
+              key={item.label}
+              disabled={item.disabled}
+              onClick={item.onSelect}
+            >
+              {item.label}
+            </DropdownMenuItem>
+          ))}
           {onReplace && (
-            <>
-              <DropdownMenuItem onClick={onReplace}>
-                Replace answer key…
-              </DropdownMenuItem>
-              {canDelete && <DropdownMenuSeparator />}
-            </>
+            <DropdownMenuItem onClick={onReplace}>
+              Replace answer key…
+            </DropdownMenuItem>
           )}
+          {canDelete && (items.length > 0 || onReplace) && (
+            <DropdownMenuSeparator />
+          )}
+          {/* Instructors only, like deleting: the folder holds the answers. */}
+          {canDelete && download.item}
+          {canDelete && <DropdownMenuSeparator />}
           {canDelete && (
             <DropdownMenuItem
               variant="destructive"
@@ -81,6 +105,7 @@ export function AssignmentActions({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {download.dialog}
       <DeleteAssignmentDialog
         assignment={assignment}
         open={confirmOpen}

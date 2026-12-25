@@ -11,7 +11,8 @@
 //! | `input` | the answer key's questions, ready to print |
 //! | `style` | a teacher's own header |
 //! | `built_header` | a header made of rows, and the footer |
-//! | `header` | the standard header |
+//! | `header` | the standard header, the heading and the instructions |
+//! | `extra_pages` | extra answer pages and the formula sheet, at the end |
 //! | `questions` | measuring and drawing questions |
 //! | `layout` | where everything was printed |
 //! | this file | putting the pages together |
@@ -32,6 +33,7 @@ pub mod answer_boxes;
 pub mod built_header;
 pub mod canvas;
 pub mod constants;
+pub mod extra_pages;
 pub mod fonts;
 mod header;
 pub mod input;
@@ -42,6 +44,8 @@ pub mod rich_text;
 pub mod style;
 
 #[cfg(test)]
+mod extras_tests;
+#[cfg(test)]
 mod style_tests;
 #[cfg(test)]
 mod tests;
@@ -49,13 +53,14 @@ mod tests;
 pub use answer_boxes::{AnswerBoxStyle, AnswerSpace, LabelFormat, STANDARD_BOXES};
 pub use built_header::HeaderDetails;
 pub use canvas::{Op, PageOps, Rect};
+pub use header::HeaderExtras;
 pub use input::{ImageResolver, QuestionInput, template_questions};
 pub use layout::{DrawnPart, DrawnQuestion, Fields, LayoutBox, MappedQuestion, TemplateLayout};
 pub use style::AppliedStyle;
 
 use crate::qa::{QaDocument, QaLookupError};
 
-use constants::{LETTER_H, LETTER_W};
+use constants::{LETTER_H, LETTER_W, PRINT_SAFE_MARGIN};
 use fonts::Fonts;
 
 /// Why an assignment could not be generated, with a message for the teacher.
@@ -110,8 +115,15 @@ pub struct TemplateSpec<'a> {
     /// `style.boxes`, and its page size replaces the page size for an own
     /// header.
     pub applied: Option<&'a AppliedStyle>,
-    /// What a built header fills in; without it the title is `title`.
+    /// What a built header fills in; without it the title is `title`. The
+    /// standard header prints its date and time limit.
     pub details: Option<HeaderDetails>,
+    /// The heading above the title and the picture by the instructions.
+    pub extras: HeaderExtras,
+    /// How many extra answer pages follow the questions.
+    pub extra_pages: u32,
+    /// The formula sheet for the end: its file's name and bytes.
+    pub formula_sheet: Option<(String, Vec<u8>)>,
 }
 
 impl<'a> TemplateSpec<'a> {
@@ -126,6 +138,9 @@ impl<'a> TemplateSpec<'a> {
             style: AssignmentStyle::default(),
             applied: None,
             details: None,
+            extras: HeaderExtras::default(),
+            extra_pages: 0,
+            formula_sheet: None,
         }
     }
 }
@@ -185,10 +200,18 @@ pub fn generate_template_pdf(
             page_h,
             &values,
             spec.instructions,
+            &spec.extras,
             &fonts,
         )?
     } else if let Some(own) = own_header {
-        style::draw_styled_header(&mut pages[0], own, spec.title, spec.instructions, &fonts)?
+        style::draw_styled_header(
+            &mut pages[0],
+            own,
+            spec.title,
+            spec.instructions,
+            &spec.extras,
+            &fonts,
+        )?
     } else {
         header::build_info_section(
             &mut pages[0],
@@ -196,10 +219,23 @@ pub fn generate_template_pdf(
             "",
             page_w,
             spec.title,
+            &spec
+                .details
+                .as_ref()
+                .map(HeaderDetails::line)
+                .unwrap_or_default(),
             spec.instructions,
+            &spec.extras,
             &fonts,
         )
     };
+    if !spec.extras.is_empty() && start_y > page_h - PRINT_SAFE_MARGIN {
+        return Err(GenerateError::Invalid(
+            "The heading, the instructions and their pictures don't fit on page 1. \
+             Make a picture smaller or shorten the text."
+                .to_string(),
+        ));
+    }
 
     let mut remaining = questions;
     let mut page_number = 1;
@@ -218,7 +254,10 @@ pub fn generate_template_pdf(
         // first question, which then starts on page 2; so can a first
         // question whose answer space the teacher sized.
         let page_may_be_empty = page_number == 1
-            && (own_header.is_some() || built.is_some() || has_sized_space(&remaining[0]));
+            && (own_header.is_some()
+                || built.is_some()
+                || !spec.extras.is_empty()
+                || has_sized_space(&remaining[0]));
         let page = pages.last_mut().expect("there is always a page");
         let (count, meta) = questions::draw_questions_on_page(
             page,
@@ -248,8 +287,35 @@ pub fn generate_template_pdf(
         pages.push(page);
     }
 
+    let version = spec.details.as_ref().map_or("", |d| d.version.as_str());
+    for number in 1..=spec.extra_pages {
+        let mut page = PageOps::default();
+        let top = header::draw_continued_page_header(&mut page, page_w, &continued, &fonts);
+        extra_pages::draw_extra_page(
+            &mut page,
+            (number, spec.extra_pages),
+            version,
+            (page_w, page_h),
+            top,
+            boxes,
+            &fonts,
+        );
+        pages.push(page);
+        if built.is_none() {
+            let place = pages.len();
+            let page = pages.last_mut().expect("just added");
+            questions::draw_page_number(page, place, page_w, page_h, &fonts);
+        }
+    }
+    // The teacher's sheet is printed untouched, so it gets no page number,
+    // but its pages count in "Page 1 of 5".
+    let formula_pages = match &spec.formula_sheet {
+        Some((name, bytes)) => extra_pages::formula_pages(name, bytes.clone(), page_w, page_h)?,
+        None => Vec::new(),
+    };
+
     if let Some(header) = built {
-        let total = pages.len();
+        let total = pages.len() + formula_pages.len();
         for (index, page) in pages.iter_mut().enumerate() {
             built_header::draw_footer(
                 page,
@@ -262,6 +328,8 @@ pub fn generate_template_pdf(
             );
         }
     }
+
+    pages.extend(formula_pages);
 
     let pdf = canvas::render_pdf(&pages, page_w, page_h, &fonts).map_err(GenerateError::Write)?;
     Ok(GeneratedAssignment {
@@ -282,8 +350,9 @@ pub fn generate_template_pdf(
 /// `version` (the first when `None`), titled and instructed as the key says.
 ///
 /// `resolve_image` finds the key's pictures; without it a key with pictures
-/// is refused. The version letter is part of the printed title
-/// ("Quiz 1 (A)"), and is "A" for a key without versions.
+/// is refused, as is one with a formula sheet. The version is part of the
+/// printed title ("Quiz 1 (A)"); a key without versions prints none, and
+/// takes "A" or nothing as its `version`.
 pub fn render_assignment(
     document: &QaDocument,
     version: Option<&str>,
@@ -304,7 +373,7 @@ pub fn render_assignment_styled(
 ) -> Result<GeneratedAssignment, GenerateError> {
     let selected = match version {
         Some(version) => {
-            // A key without versions has the one version "A".
+            // The one version of a key without versions may be called "A".
             let known = if document.versions.is_empty() {
                 version == "A"
             } else {
@@ -325,7 +394,44 @@ pub fn render_assignment_styled(
     };
     let questions = template_questions(document, Some(&selected), resolve_image)?;
     let base_title = document.title.as_deref().unwrap_or("Untitled assignment");
-    let title = format!("{base_title} ({selected})");
+    // Students only see a version when there are several to tell apart.
+    let (title, version) = if document.versions.is_empty() {
+        (base_title.to_string(), String::new())
+    } else {
+        (format!("{base_title} ({selected})"), selected)
+    };
+    let extras = HeaderExtras {
+        heading: document.heading.clone(),
+        heading_image: document
+            .heading_image
+            .as_ref()
+            .map(|image| input::load_image(image, resolve_image))
+            .transpose()?,
+        instructions_image: document
+            .instructions_image
+            .as_ref()
+            .map(|placed| {
+                Ok::<_, GenerateError>((
+                    input::load_image(&placed.image, resolve_image)?,
+                    placed.place,
+                ))
+            })
+            .transpose()?,
+    };
+    let formula_sheet = document
+        .formula_sheet
+        .as_ref()
+        .map(|src| {
+            let missing = || {
+                GenerateError::Invalid(format!(
+                    "Formula sheet not found: {src}. Remove it and add the PDF again."
+                ))
+            };
+            let bytes = resolve_image.ok_or_else(missing)?(src).map_err(|_| missing())?;
+            let name = src.rsplit(['/', '\\']).next().unwrap_or(src);
+            Ok::<_, GenerateError>((name.to_string(), bytes))
+        })
+        .transpose()?;
     let spec = TemplateSpec {
         title: &title,
         instructions: document.instructions.as_deref(),
@@ -337,10 +443,15 @@ pub fn render_assignment_styled(
         applied,
         details: Some(HeaderDetails {
             title: base_title.to_string(),
-            version: selected,
+            version,
             date: document.date.clone(),
             time_limit: document.time_limit.clone(),
+            hide_date: !document.show_date,
+            hide_time_limit: !document.show_time_limit,
         }),
+        extras,
+        extra_pages: document.blank_pages,
+        formula_sheet,
     };
     generate_template_pdf(&questions, &spec)
 }

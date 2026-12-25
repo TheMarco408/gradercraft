@@ -11,10 +11,13 @@ use super::bullets::{
     section_key, section_values, split_version_sections, strip_bold,
 };
 use super::error::{Fail, QaErrorLocation, QaParseError};
-use super::media::{QaCode, QaImage, parse_code, parse_image};
+use super::media::{
+    QaCode, QaImage, QaPlacedImage, formula_sheet_error, parse_code, parse_image,
+    parse_placed_image,
+};
 use super::model::{
-    MAX_SPACE_LINES, OrderedMap, QaChoice, QaDocument, QaLineNote, QaLineNoteKind, QaQuestion,
-    QaRubricItem, QaSubquestion, SourceLine, Space,
+    MAX_BLANK_PAGES, MAX_SPACE_LINES, OrderedMap, QaChoice, QaDocument, QaLineNote, QaLineNoteKind,
+    QaQuestion, QaRubricItem, QaSubquestion, SourceLine, Space,
 };
 use super::points::{Points, normalize_points};
 use super::question_types::{
@@ -705,6 +708,105 @@ fn parse_frontmatter_questions_start_page(
     }
 }
 
+/// What the front matter asks to print besides the questions.
+struct PrintedExtras {
+    show_date: bool,
+    show_time_limit: bool,
+    heading: Option<String>,
+    heading_image: Option<QaImage>,
+    instructions_image: Option<QaPlacedImage>,
+    blank_pages: u32,
+    formula_sheet: Option<String>,
+}
+
+/// Reads the front matter fields of [`PrintedExtras`]. `lines` are the front
+/// matter's, for the line an error points at.
+fn parse_printed_extras(frontmatter: &Frontmatter, lines: &[&str]) -> Result<PrintedExtras, Fail> {
+    let text = |name: &str| {
+        let value = frontmatter.get(name)?.to_text();
+        Some(strip(&value).to_string()).filter(|value| !value.is_empty())
+    };
+    let wrong = |name: &str, message: String| {
+        let line = lines
+            .iter()
+            .position(|text| {
+                text.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(':'))
+            })
+            .map(|index| index + 1);
+        Fail::Parse(QaParseError {
+            message: format!("{name}: {message}"),
+            location: QaErrorLocation {
+                line,
+                ..QaErrorLocation::default()
+            },
+        })
+    };
+    let shown = |name: &str| match text(name).map(|value| value.to_lowercase()).as_deref() {
+        None | Some("yes" | "true" | "on") => Ok(true),
+        Some("no" | "false" | "off") => Ok(false),
+        Some(other) => Err(wrong(
+            name,
+            format!("write yes or no, not {}", quoted(other)),
+        )),
+    };
+    // Quotes around a picture are not part of it: many tools write them,
+    // since a value may not start with "!" elsewhere.
+    let picture = |name: &str| {
+        let value = text(name)?;
+        let inner = ['"', '\'']
+            .iter()
+            .find_map(|&quote| value.strip_prefix(quote)?.strip_suffix(quote));
+        Some(inner.unwrap_or(&value).to_string())
+    };
+    let heading_image = picture("heading_image")
+        .map(|value| parse_image(&value).map_err(|message| wrong("heading_image", message)))
+        .transpose()?
+        // Nobody writes an answer on it.
+        .map(|image| QaImage {
+            draw: false,
+            ..image
+        });
+    let instructions_image = picture("instructions_image")
+        .map(|value| {
+            parse_placed_image(&value).map_err(|message| wrong("instructions_image", message))
+        })
+        .transpose()?;
+    let blank_pages = match text("blank_pages") {
+        None => 0,
+        Some(value) => value
+            .parse::<u32>()
+            .ok()
+            .filter(|&count| count <= MAX_BLANK_PAGES)
+            .ok_or_else(|| {
+                wrong(
+                    "blank_pages",
+                    format!(
+                        "write a number of pages from 0 to {MAX_BLANK_PAGES}, not {}",
+                        quoted(&value)
+                    ),
+                )
+            })?,
+    };
+    let formula_sheet = text("formula_sheet");
+    if let Some(problem) = formula_sheet.as_deref().and_then(formula_sheet_error) {
+        return Err(wrong("formula_sheet", problem.to_string()));
+    }
+    Ok(PrintedExtras {
+        show_date: shown("show_date")?,
+        show_time_limit: shown("show_time_limit")?,
+        // Its own spaces and blank lines between lines are kept.
+        heading: frontmatter
+            .get("heading")
+            .map(FrontValue::to_text)
+            .filter(|value| !strip(value).is_empty()),
+        heading_image,
+        instructions_image,
+        blank_pages,
+        formula_sheet,
+    })
+}
+
 fn validate_unique_ids(questions: &[QaQuestion], context: Option<&str>) -> Result<(), Fail> {
     let prefix = context.map_or_else(String::new, |c| format!("{c}: "));
     let mut seen: Vec<&str> = Vec::new();
@@ -758,6 +860,26 @@ fn parse_document(content: &str) -> Result<QaDocument, Fail> {
     let questions_start_page = parse_frontmatter_questions_start_page(&frontmatter, &lines[..i])?;
     let date = frontmatter_text(&frontmatter, "date");
     let time_limit = frontmatter_text(&frontmatter, "time_limit");
+    let extras = parse_printed_extras(&frontmatter, &lines[..i])?;
+    // The document around the questions, which are filled in below.
+    let document = QaDocument {
+        questions: Vec::new(),
+        title,
+        instructions,
+        continued_page_header,
+        versions: Vec::new(),
+        version_questions: OrderedMap::new(),
+        questions_start_page,
+        date,
+        time_limit,
+        show_date: extras.show_date,
+        show_time_limit: extras.show_time_limit,
+        heading: extras.heading,
+        heading_image: extras.heading_image,
+        instructions_image: extras.instructions_image,
+        blank_pages: extras.blank_pages,
+        formula_sheet: extras.formula_sheet,
+    };
 
     let (sections, has_version_headers) = split_version_sections(&lines[i..], i + 1)?;
 
@@ -795,14 +917,9 @@ fn parse_document(content: &str) -> Result<QaDocument, Fail> {
         let questions = version_questions.get(first).cloned().unwrap_or_default();
         return Ok(QaDocument {
             questions,
-            title,
-            instructions,
-            continued_page_header,
             versions,
             version_questions,
-            questions_start_page,
-            date,
-            time_limit,
+            ..document
         });
     }
 
@@ -811,14 +928,7 @@ fn parse_document(content: &str) -> Result<QaDocument, Fail> {
 
     Ok(QaDocument {
         questions,
-        title,
-        instructions,
-        continued_page_header,
-        versions: Vec::new(),
-        version_questions: OrderedMap::new(),
-        questions_start_page,
-        date,
-        time_limit,
+        ..document
     })
 }
 

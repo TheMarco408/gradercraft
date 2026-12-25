@@ -136,7 +136,10 @@ async fn make_copy(
     };
     let program = program(&state, asked.confirm_unfenced);
     let make = move |course: &Course| copies::make(course, &id, &asked, &program);
+    // Listed on its own: the work can outlast the start of its answer.
+    let doing = opened.activities.begin(crate::updating::MAKING_COPY);
     patient(PATIENCE, async move {
+        let _doing = doing;
         owner(&opened, &caller, StatusCode::CREATED, make).await
     })
     .await

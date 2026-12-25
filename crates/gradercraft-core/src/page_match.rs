@@ -255,7 +255,15 @@ pub(crate) fn listed(numbers: &[u32]) -> String {
 
 /// Which version a group is, and whether its pages are all there, once, in
 /// order. With `reorder`, pages that are only out of order are put right.
-pub fn check_group(pages: &[u32], scores: &TemplateScores, reorder: bool) -> GroupCheck {
+///
+/// `expected` is how many pages each student hands in, when known. Printed
+/// pages after those, such as a formula sheet students keep, are not missed.
+pub fn check_group(
+    pages: &[u32],
+    scores: &TemplateScores,
+    expected: Option<usize>,
+    reorder: bool,
+) -> GroupCheck {
     let mut check = GroupCheck {
         pages: pages.to_vec(),
         version: group_version(pages, scores),
@@ -328,7 +336,7 @@ pub fn check_group(pages: &[u32], scores: &TemplateScores, reorder: bool) -> Gro
                 "Scan pages {} {both} look like page {number} of {label}.",
                 listed(&copies)
             ));
-        } else if copies.is_empty() {
+        } else if copies.is_empty() && expected.is_none_or(|most| number as usize <= most) {
             check
                 .warnings
                 .push(format!("No scan page looks like page {number} of {label}."));
@@ -637,32 +645,47 @@ mod tests {
     #[test]
     fn a_group_is_checked_against_its_version() {
         let good = scores(&[Some(1), Some(2)], 2);
-        let check = check_group(&[1, 2], &good, true);
+        let check = check_group(&[1, 2], &good, None, true);
         assert_eq!(check.version.as_deref(), Some(""));
         assert!(check.warnings.is_empty());
 
         let swapped = scores(&[Some(2), Some(1)], 2);
-        let check = check_group(&[1, 2], &swapped, true);
+        let check = check_group(&[1, 2], &swapped, None, true);
         assert_eq!(check.pages, vec![2, 1]);
         assert_eq!(
             check.warnings,
             vec!["Pages were reordered to match the assignment."]
         );
-        let check = check_group(&[1, 2], &swapped, false);
+        let check = check_group(&[1, 2], &swapped, None, false);
         assert_eq!(check.pages, vec![1, 2]);
         assert!(check.out_of_order && check.warnings.is_empty());
 
         let twice = scores(&[Some(1), Some(1)], 2);
         assert_eq!(
-            check_group(&[1, 2], &twice, true).warnings,
+            check_group(&[1, 2], &twice, None, true).warnings,
             vec![
                 "Scan pages 1 and 2 both look like page 1 of the assignment.",
                 "No scan page looks like page 2 of the assignment.",
             ]
         );
+        // Pages students keep are not missed.
+        let kept = scores(&[Some(1), Some(2)], 3);
+        assert_eq!(
+            check_group(&[1, 2], &kept, None, true).warnings,
+            vec!["No scan page looks like page 3 of the assignment."]
+        );
+        assert!(
+            check_group(&[1, 2], &kept, Some(2), true)
+                .warnings
+                .is_empty()
+        );
         // One version and a page not recognised: nothing is judged.
         let unsure = scores(&[Some(1), None], 2);
-        assert!(check_group(&[1, 2], &unsure, true).warnings.is_empty());
+        assert!(
+            check_group(&[1, 2], &unsure, None, true)
+                .warnings
+                .is_empty()
+        );
     }
 
     #[test]
@@ -673,7 +696,7 @@ mod tests {
             (2, "A", &[0, 10]),
             (2, "B", &[0, 200]),
         ]);
-        let check = check_group(&[1, 2], &mixed, true);
+        let check = check_group(&[1, 2], &mixed, None, true);
         assert_eq!(check.version, None);
         assert_eq!(
             check.warnings,
@@ -688,7 +711,7 @@ mod tests {
             (2, "B", &[0, 100]),
         ]);
         assert_eq!(
-            check_group(&[1, 2], &mostly, true).warnings,
+            check_group(&[1, 2], &mostly, None, true).warnings,
             vec![
                 "Scan page 2 looks like Version B, not Version A.",
                 "No scan page looks like page 2 of Version A.",

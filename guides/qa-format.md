@@ -18,14 +18,43 @@ Supported fields:
 - `instructions` - Assignment instructions
 - `continued_page_header` - Optional text for continued pages
 - `questions_start_page` - `1` or `2`
-- `date` - Optional date, printed where an assignment style's header says `{date}`
-- `time_limit` - Optional time limit (for example `50 minutes`), printed where the header says `{time_limit}`
+- `date` - Optional date. The standard header prints it under the title; a header built in an assignment style prints it where it says `{date}`
+- `time_limit` - Optional time limit (for example `50 minutes`), printed the same way or where a built header says `{time_limit}`
+- `show_date`, `show_time_limit` - `no` keeps the date or time limit in the answer key but does not print it. Both are printed when these are left out
+- `heading` - Optional text printed above the title, such as a school or course name
+- `heading_image` - Optional picture printed above the title: `![School logo](assets/logo.png){width=30%}`
+- `instructions_image` - Optional picture printed by the instructions: `![Setup](assets/setup.png){width=40% place=right}`. `place` is `below` (the default), `above`, `left` or `right`
+- `blank_pages` - Optional number of extra answer pages after the questions, 0 to 20
+- `formula_sheet` - Optional PDF printed at the very end: `assets/<name>.pdf`
 
 > [!NOTE]
 > All fields are optional except for `title`.
 
 > [!TIP]
 > Use `|` for multi-line text.
+
+```md
+---
+title: Midterm 1
+heading: |
+  Lincoln High School
+  Computer Science Department
+heading_image: ![School logo](assets/logo.png){width=30%}
+instructions: Show your work.
+instructions_image: ![Setup](assets/setup.png){width=40% place=right}
+date: March 3
+time_limit: 50 minutes
+show_time_limit: no
+blank_pages: 2
+formula_sheet: assets/formulas.pdf
+---
+```
+
+Each extra answer page prints a large `EXTRA PAGE 1 of 2` and a pattern of its
+own, so GraderCraft recognizes it in a scan and does not look for questions on
+it. Extra pages and the formula sheet count as pages of the assignment. When
+students keep the formula sheet, set **Pages each student hands in** to the
+number they give back.
 
 ---
 
@@ -38,7 +67,8 @@ To define multiple versions, group each version under an `##` header:
 
 The `Version` prefix is optional in parsing, but recommended for readability.
 
-If there is only one version, the `##` header is optional.
+Without versions, leave the `##` header out. The version is printed after the
+title, as in `Quiz 1 (A)`, only when the assignment has versions.
 
 ---
 
@@ -67,7 +97,7 @@ Use a `**Correct**` section under a question or subquestion. Multiple correct an
 
 ### Multiple Choice
 
-Use a `**Choices**` section under a question or subquestion to define a single-select multiple-choice question.
+Use a `**Choices**` section under a question or subquestion to define a multiple-choice question.
 
 - `- **Choices**`
   - `- A) option text`
@@ -76,10 +106,9 @@ Use a `**Choices**` section under a question or subquestion to define a single-s
 Rules:
 
 - `**Choices**` implies the question is multiple choice.
-- Multiple choice is currently **single-select only**.
 - Choices must use contiguous labels starting at `A`.
 - Supported choice formats are `A) text`, `A. text`, or `A: text`.
-- For multiple-choice questions, `**Correct**` must contain **exactly one** option label, such as `B`.
+- For multiple-choice questions, `**Correct**` lists the label of every correct choice, such as `B`, at least one.
 - A question cannot mix `**Choices**` with nested subquestions.
 
 ### Formatting Text
@@ -101,8 +130,8 @@ Text that is not meant as formatting prints as typed:
 ### Code and Pictures
 
 A question or subquestion can show code and pictures. They print under its
-text, before the space students write in, and the region map leaves them out
-of what is cut from each scan, except pictures marked `draw` (below).
+text, before the space students write in, and are left out of what is cut
+from each scan, except pictures marked `draw` (below).
 
 ````markdown
 - (5 points) What does this code print?
@@ -143,6 +172,7 @@ A **rubric item** is a grading category. Top-level rubric categories are fixed t
 - `Incorrect`
 
 Each question/subquestion rubric must have **exactly one** of each top-level category.
+It may also have one `Bonus`, whose points are added on top.
 
 A point value is the score associated with a category or subitem. A rubric can use
 one of two scoring modes:
@@ -164,7 +194,8 @@ Supported formats:
 `Correct` and `Incorrect` are exclusive shortcut rows in the grading UI. A direct
 top-level `Partially Correct (+/-N)` value is also exclusive. Nested subitems
 under `Partially Correct` are checklist rows, so graders can select multiple
-items for partial credit or deductions.
+items for partial credit or deductions, unless they are in a group with one
+choice (see [Groups of Criteria](#groups-of-criteria)).
 
 Weighted criteria are expressed as **subitems** under `Partially Correct`:
 
@@ -194,13 +225,38 @@ You may also put a direct value on a top-level category:
   - `Partially Correct (+3)`
   - `Incorrect (+0)`
 
-Nested `Partially Correct` checklist subitems must exactly cover the full question
-value:
+The criteria under `Partially Correct` **need not add up** to the question's
+points. List the mistakes (or achievements) you expect, each with what it is
+worth. A score never goes below 0 or above the question's points, whatever is
+chosen together.
 
-- Negative-deduction checklist subitems must sum to `-points`.
-- Positive-award checklist subitems must sum to `+points`.
-- Direct top-level partial rows are exempt because they are single exclusive
-  choices.
+### Groups of Criteria
+
+Criteria under `Partially Correct` can be put in named groups, such as one for
+syntax and one for logic:
+
+```md
+- (10 points) Write a function that returns the largest number in a list.
+  - **Rubric**
+    - Correct (+0)
+    - Partially Correct
+      - **Group** Syntax
+        - Missing semicolon (-1)
+        - Missing return variable (-1)
+      - **Group** Logic (pick one)
+        - Mostly correct (-1)
+        - Barely started (-3)
+      - No comments (-1)
+    - Incorrect (-10)
+```
+
+- Graders may choose any criteria of a group. With `(pick one)` they choose at
+  most one: choosing another replaces it.
+- A group has a name and no points of its own.
+- A name is used once per rubric and does not contain ` - ` (a dash with
+  spaces around it). Two groups may each have a criterion of the same name.
+- Groups are optional, stand only under `Partially Correct`, and do not hold
+  other groups. Criteria in no group can stand beside them.
 
 ### Award Checklist Example
 
@@ -242,12 +298,12 @@ value:
     - Incorrect (-10)
 ```
 
-### Default Comments (auto-inserted feedback)
+### Comments
 
 Any rubric option — a top-level `Correct`/`Incorrect`, a direct `Partially Correct`,
-or a checklist subitem — may carry a `**Comment**` bullet. When a grader selects
-that option in the TUI, its comment text is appended to the question's comment box
-automatically, so the most common feedback is written with a single keystroke.
+or a criterion — may carry a `**Comment**` bullet: feedback that goes with that
+option. It is shown under the option while grading and is not copied into the
+answer's feedback box. A group has no comment; its criteria do.
 
 ```md
 - (10 points) Explain recursion.
@@ -264,21 +320,16 @@ automatically, so the most common feedback is written with a single keystroke.
 
 Behavior:
 
-- **Append-only and de-duplicated.** The comment is added only when it is not
-  already present, so re-picking or toggling an option never repeats it, and
-  switching options never deletes text you have already written or edited.
-- **Distinct from grader notes.** Other bullets under an option remain
-  grader-facing notes; only the `**Comment**` bullet is auto-inserted.
-- **Optional.** An option with no `**Comment**` bullet inserts nothing.
+- **Distinct from grader notes.** Other bullets under an option are notes on
+  how to use it.
+- **Optional.** An option without a `**Comment**` bullet shows none.
 - The inline form (`**Comment** text`) shown above is canonical; the text
   round-trips onto one line when the QA file is re-saved.
 
 ### Learning Outcomes (`**Outcome**`)
 
 Any question may be tagged with the learning outcomes it measures, using an
-optional, repeatable `**Outcome**` bullet. This is what turns a pile of graded
-assignments into the per-outcome mastery evidence a programme or accreditation review
-asks for.
+optional, repeatable `**Outcome**` bullet.
 
 ```md
 - (10 points) Derive the recurrence for merge sort.
@@ -320,37 +371,18 @@ Behavior:
       - **Outcome** CLO4        # overrides for (b)
   ```
 - **Costs nothing when unused.** A QA file with no `**Outcome**` bullets is
-  byte-identical after a load/save, and every consumer below simply omits the
-  outcome section.
-
-Where the tags show up (all read the answer key, since that is where the tags
-live — the submissions carry only points):
-
-| Where | How |
-| --- | --- |
-| `gradercraft item-analysis --solutions solutions.md` | a per-outcome mastery section |
-| `gradercraft grades-export --solutions solutions.md` | one `outcome:<NAME> %` column per outcome |
-| `gradercraft return-bundle --solutions solutions.md` | a Learning outcomes page in the analysis PDF |
-| `gradercraft course-grades --course course.toml` | mastery pooled across every assignment |
-
-Mastery is measured in **points, not questions** — an outcome carried by a
-20-point essay and a 2-point definition is dominated by the essay, which is what
-your own point weighting already said. A student is counted as having mastered
-an outcome at 70% of its points by default (`--mastery-threshold`), and a
-question nobody has graded yet contributes nothing rather than a zero.
+  byte-identical after a load/save.
 
 ### Saved Rubric Labels
 
-Student submission markdown stores the selected rubric labels in the `Rubric:`
-field:
+A grade keeps the labels of the chosen options. A criterion's label starts with
+`Partially Correct` and, when it is in a group, the group's name:
 
-```md
-- Points: 3
-- Rubric: ["Partially Correct - Wrong binary digit","Partially Correct - Incorrect place values"]
-```
+- `Partially Correct - Wrong binary digit`
+- `Partially Correct - Syntax - Missing semicolon`
 
-No selected labels are saved as `Rubric: `. One selected label is saved as plain
-text. Multiple labels are saved as a compact JSON array.
+Renaming a group, or moving a criterion into or out of one, keeps the grades
+that chose it.
 
 ---
 

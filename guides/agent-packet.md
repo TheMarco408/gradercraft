@@ -61,7 +61,8 @@ folder.
 
 4. Choose the rubric option(s) that the answer clearly earns. Use the labels
    exactly as listed. For `exclusive` options pick one. `checklist` and
-   `bonus` options may be combined.
+   `bonus` options may be combined, but of a group whose options say
+   `pick_one`, choose at most one.
 
    ```
    og agent grade og-1a2b3c4d/q2 --rubric "Partially correct" --confidence 0.85 --comment "Right idea, but the loop runs one time too many."

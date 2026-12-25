@@ -1,3 +1,8 @@
+/**
+ * The question editor: the Answers & rubric page of a saved assignment, and
+ * the writing view of a new one. It edits the answer key as questions or as
+ * Markdown, saves it, and offers a Preview of the result.
+ */
 import type React from 'react';
 import { ErrorAlert } from '@/components/error-alert';
 import {
@@ -16,28 +21,25 @@ import {
   type Ref,
 } from 'react';
 import { Link } from '@tanstack/react-router';
-import {
-  ArrowLeft,
-  CircleHelp,
-  FileText,
-  LoaderCircle,
-  Plus,
-  Upload,
-} from 'lucide-react';
+import { CircleHelp, Eye, LoaderCircle, Plus, Upload } from 'lucide-react';
 import { PageHeading } from '@/components/page-heading';
 import { PaneLoading } from '@/components/loading';
 import { AssignmentPanes, sidePanelId } from '@/components/assignment-panes';
-import {
-  AssignmentPreview,
-  type SidePanelView,
-} from '@/components/assignment-preview';
+import { FormatGuidePanel } from '@/components/format-guide-panel';
 import { AssignmentActions } from '@/components/assignment-actions';
-import { AnswerKeyView } from '@/components/answer-key-view';
+import { AddStandardRubricsDialog } from '@/components/add-standard-rubrics';
 import {
-  QAOutlinePopover,
-  QAOutlineRail,
-  type OutlineProps,
-} from '@/components/qa-outline';
+  DuplicateAssignmentDialog,
+  useDuplicableAssignment,
+} from '@/components/duplicate-assignment-dialog';
+import { ImportAnswersButton } from '@/components/import-answers-dialog';
+import { KeyPreviewDialog } from '@/components/key-preview-dialog';
+import {
+  PrintedPagesDialog,
+  printableVersions,
+} from '@/components/printed-pages-dialog';
+import { KeySaveNotice } from '@/components/key-save-notice';
+import { QAOutlinePopover, type OutlineProps } from '@/components/qa-outline';
 import {
   ValidationStatus,
   validationMessageId,
@@ -59,13 +61,11 @@ import {
   type AssignmentDraftOptions,
 } from '@/hooks/use-assignment-draft';
 import { setPreference } from '@/stores/preferences';
+import { keyRows } from '@/lib/answer-key-rows';
+import { standardRubricFills } from '@/lib/standard-rubric';
 import { useCoursePoints } from '@/hooks/use-course-points';
 import { DEFAULT_POINTS, starterKey } from '@/lib/standard-rubric';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-
-const railShownClassName = 'hidden @min-[46rem]:flex';
-const railHiddenClassName = '@min-[46rem]:hidden';
-const railGutterClassName = '@min-[46rem]:ps-4';
 
 const loadMarkdownEditor = () =>
   import('@/components/markdown-editor').then(({ MarkdownEditor }) => ({
@@ -82,14 +82,14 @@ type ActiveOutlineNavigation = {
   setActiveKey: (key: string | null) => void;
 };
 
-const ActiveQAOutline = memo(function ActiveQAOutline({
+/** The Questions button, told which question is in view without drawing the
+ * whole editor again. */
+const ActiveQuestions = memo(function ActiveQuestions({
   ref,
-  variant,
   footer,
   ...props
 }: Omit<OutlineProps, 'activeKey'> & {
   ref?: Ref<ActiveOutlineNavigation>;
-  variant: 'popover' | 'rail';
   footer?: ReactNode;
 }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -101,11 +101,7 @@ const ActiveQAOutline = memo(function ActiveQAOutline({
   useImperativeHandle(ref, () => ({ setActiveKey: updateActiveKey }), [
     updateActiveKey,
   ]);
-  return variant === 'rail' ? (
-    <QAOutlineRail {...props} activeKey={activeKey} footer={footer} />
-  ) : (
-    <QAOutlinePopover {...props} activeKey={activeKey} />
-  );
+  return <QAOutlinePopover {...props} activeKey={activeKey} footer={footer} />;
 });
 
 /** Whether a drag carries pictures to a question's picture area or into
@@ -136,7 +132,6 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
     visualBaseline,
     valid,
     dirty,
-    readOnly,
     markdownErrorLine,
     mode,
     openedModes,
@@ -171,16 +166,21 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
     setScrollReady(!!element);
   }, []);
   const visualEditorRef = useRef<VisualEditorNavigation>(null);
-  const outlineRailRef = useRef<ActiveOutlineNavigation>(null);
   const outlinePopoverRef = useRef<ActiveOutlineNavigation>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [visualOutline, setVisualOutline] = useState<OutlineEntry[]>([]);
   const [visualVersion, setVisualVersion] = useState('');
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelView, setPanelView] = useState<SidePanelView>('pdf');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [pagesOpen, setPagesOpen] = useState(false);
+  const [rubricsOpen, setRubricsOpen] = useState(false);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [sheetName, setSheetName] = useState('');
+  const duplicable = useDuplicableAssignment(assignmentId ?? '');
   const [dragging, setDragging] = useState(false);
   const [pictureError, setPictureError] = useState('');
-  const canImport = !readOnly && !busy && !visualPending;
+  const canImport = !busy && !visualPending;
   const acceptOutline = useCallback(
     (entries: OutlineEntry[], version: string) => {
       startTransition(() => {
@@ -191,7 +191,6 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
     []
   );
   const updateActiveKey = useCallback((key: string | null) => {
-    outlineRailRef.current?.setActiveKey(key);
     outlinePopoverRef.current?.setActiveKey(key);
   }, []);
 
@@ -331,27 +330,52 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
     },
   };
 
-  const sideView: SidePanelView =
-    mode === 'markdown' && !readOnly ? panelView : 'pdf';
-  function togglePanel(view: SidePanelView) {
-    if (panelOpen && sideView === view) setPanelOpen(false);
-    else {
-      setPanelView(view);
-      setPanelOpen(true);
-    }
-  }
   // Adding a question changes the structure the outline or the scans fix.
   const canAddQuestion =
-    mode === 'visual' &&
-    !readOnly &&
-    !!visualBaseline &&
-    !overview?.structureLocked;
-  const showRail = visibleOutlineEntries.length > 0 || canAddQuestion;
+    mode === 'visual' && !!visualBaseline && !overview?.structureLocked;
+  const showQuestions = visibleOutlineEntries.length > 0 || canAddQuestion;
+  // The saved questions, for "Add standard rubrics".
+  const savedRows = overview?.fields
+    ? keyRows(overview.qa, overview.fields)
+    : [];
+  const missingRubrics =
+    standardRubricFills(savedRows, coursePoints.partial_fraction).length > 0;
+  // Actions on the saved key wait for unsaved changes, which they would lose.
+  const menuItems = overview
+    ? [
+        ...(missingRubrics
+          ? [
+              {
+                label: 'Add standard rubrics…',
+                disabled: dirty,
+                onSelect: () => setRubricsOpen(true),
+              },
+            ]
+          : []),
+        ...(duplicable
+          ? [
+              {
+                label: 'Duplicate as new assignment…',
+                disabled: dirty,
+                onSelect: () => setDuplicateOpen(true),
+              },
+            ]
+          : []),
+      ]
+    : [];
+  // Not for a PDF the teacher uploaded: its students get that one instead.
+  const printable = outline
+    ? printableVersions(
+        outline.document.versions ?? [],
+        overview?.versionsWithOwnPdf ?? []
+      )
+    : null;
   const importLabel = overview ? 'Replace answer key' : 'Import answer key';
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      // Not too wide, so lines stay short; the format guide needs the width.
+      className={`relative flex min-h-0 w-full flex-1 flex-col ${panelOpen ? '' : 'max-w-6xl'}`}
       onDragOver={(event) => {
         if (!canImport || !event.dataTransfer.types.includes('Files')) return;
         if (droppingPicture(event)) return setDragging(false);
@@ -373,30 +397,15 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
       }}
     >
       <PageHeading
-        className="mb-8"
-        title={overview ? 'Edit questions & layout' : 'Create assignment'}
+        className="mb-4"
+        title={overview ? 'Answers & rubric' : 'Create assignment'}
         description={
           overview
-            ? undefined
+            ? 'Write each answer, its points and its rubric, then save.'
             : 'Build questions visually or write Markdown. You can also drop in an existing answer key.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {overview && (
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/assignments/$assignmentId"
-                    params={{ assignmentId: overview.assignment.id }}
-                  />
-                }
-              >
-                <ArrowLeft aria-hidden="true" />
-                Back to answers &amp; rubric
-              </Button>
-            )}
             {!overview && (
               <Button
                 type="button"
@@ -408,34 +417,90 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                 {reading ? 'Reading file…' : importLabel}
               </Button>
             )}
-            {!readOnly && (
-              <Button
-                type="submit"
-                form="assignment-form"
-                disabled={!valid || busy || (!!overview && !dirty)}
+            {overview && (
+              // A disabled fieldset disables the button inside it.
+              <fieldset
+                className="contents"
+                disabled={dirty || busy}
+                title={dirty ? 'Save your changes first' : undefined}
               >
-                {saving && (
-                  <LoaderCircle
-                    className="motion-safe:animate-spin"
-                    aria-hidden="true"
-                  />
-                )}
-                {overview ? 'Save changes' : 'Create assignment'}
-              </Button>
+                <ImportAnswersButton assignmentId={overview.assignment.id} />
+              </fieldset>
             )}
+            <Button
+              type="submit"
+              form="assignment-form"
+              disabled={!valid || busy || (!!overview && !dirty)}
+            >
+              {saving && (
+                <LoaderCircle
+                  className="motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              {overview ? 'Save changes' : 'Create assignment'}
+            </Button>
             {overview && (
               <AssignmentActions
                 assignment={overview.assignment}
                 disabled={saving}
-                onReplace={
-                  readOnly ? undefined : () => fileInputRef.current?.click()
-                }
+                unsaved={dirty}
+                items={menuItems}
+                onReplace={() => fileInputRef.current?.click()}
                 onDeleted={allowLeave}
               />
             )}
           </div>
         }
       />
+      {overview && (
+        <>
+          <KeySaveNotice
+            assignmentId={overview.assignment.id}
+            blocked={dirty}
+          />
+          <AddStandardRubricsDialog
+            assignmentId={overview.assignment.id}
+            rows={savedRows}
+            open={rubricsOpen}
+            onOpenChange={setRubricsOpen}
+          />
+          {duplicable && (
+            <DuplicateAssignmentDialog
+              assignment={duplicable}
+              open={duplicateOpen}
+              onOpenChange={setDuplicateOpen}
+            />
+          )}
+        </>
+      )}
+      {outline && (
+        <KeyPreviewDialog
+          open={previewOpen}
+          onOpenChange={setPreviewOpen}
+          preview={outline}
+          current={valid}
+          blocked={busy || visualPending}
+        />
+      )}
+      {outline && printable && (
+        <PrintedPagesDialog
+          open={pagesOpen}
+          onOpenChange={setPagesOpen}
+          versions={printable}
+          source={source}
+          preview={outline}
+          current={valid}
+          blocked={busy || visualPending}
+          savedAssignment={
+            overview && assignmentId
+              ? { id: assignmentId, source: originalSource }
+              : undefined
+          }
+          styleId={overview?.styleId}
+          onEditSource={busy ? undefined : (next) => edit(next)}
+        />
+      )}
       <input
         ref={fileInputRef}
         type="file"
@@ -449,13 +514,13 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
         }}
       />
       <div className="space-y-3 empty:hidden">
-        {readOnly && (
-          <p className="text-muted-foreground">
-            {overview?.editUnavailableReason} Showing the answer key as graders
-            see it.
-          </p>
-        )}
-        {!readOnly && overview?.graded && (
+        {!dirty &&
+          overview?.check?.errors.map((message) => (
+            <p key={message} role="alert" className="text-destructive">
+              {message}
+            </p>
+          ))}
+        {overview?.graded && (
           <p className="text-muted-foreground">
             This assignment has scans or submissions. Change wording, pictures,
             points, correct answers and rubrics freely: saved grades follow the
@@ -464,7 +529,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
             the assignment.
           </p>
         )}
-        {!readOnly && !overview?.graded && overview?.hasOutline && (
+        {!overview?.graded && overview?.hasOutline && (
           <p className="text-muted-foreground">
             Each question's answer box on the PDF moves with it when you add,
             remove or reorder questions here. A new question has no box until
@@ -524,8 +589,8 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                   if (value === 'visual' || value === 'markdown') {
                     openMode(value);
                     setPreference('editorMode', value);
-                    if (value === 'visual' && sideView === 'format')
-                      setPanelOpen(false);
+                    // The format guide belongs to the Markdown view.
+                    if (value === 'visual') setPanelOpen(false);
                   }
                   updateActiveKey(null);
                 }}
@@ -538,262 +603,223 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                         Markdown
                       </TabsTrigger>
                     </TabsList>
-                    {!readOnly && (
-                      <ValidationStatus
-                        checking={checking}
-                        error={visualFailure || shownError}
-                        place={visualFailure ? null : errorPlace}
-                        preview={latestResult?.data}
-                        goTo={errorGoTo}
-                        onRetry={
-                          visualFailure
-                            ? () => visualEditorRef.current?.retry()
-                            : mode === 'markdown'
-                              ? retryValidation
-                              : undefined
-                        }
-                      />
-                    )}
+                    <ValidationStatus
+                      checking={checking}
+                      error={visualFailure || shownError}
+                      place={visualFailure ? null : errorPlace}
+                      preview={latestResult?.data}
+                      goTo={errorGoTo}
+                      onRetry={
+                        visualFailure
+                          ? () => visualEditorRef.current?.retry()
+                          : mode === 'markdown'
+                            ? retryValidation
+                            : undefined
+                      }
+                    />
                     <div className="ms-auto flex flex-wrap items-center gap-1">
-                      {visibleOutlineEntries.length > 0 && (
-                        <div className={showRail ? railHiddenClassName : ''}>
-                          <ActiveQAOutline
-                            ref={outlinePopoverRef}
-                            variant="popover"
-                            {...outlineProps}
-                          />
-                        </div>
+                      {showQuestions && (
+                        <ActiveQuestions
+                          ref={outlinePopoverRef}
+                          {...outlineProps}
+                          footer={
+                            canAddQuestion && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                data-tone="green"
+                                className="w-full justify-start"
+                                disabled={busy}
+                                onClick={() =>
+                                  visualEditorRef.current?.addQuestion()
+                                }
+                              >
+                                <Plus aria-hidden="true" />
+                                Add question
+                              </Button>
+                            )
+                          }
+                        />
                       )}
                       <Button
                         type="button"
-                        variant="ghost"
-                        aria-expanded={panelOpen && sideView === 'pdf'}
-                        aria-controls={sidePanelId}
-                        onClick={() => togglePanel('pdf')}
+                        variant="outline"
+                        disabled={!outline}
+                        onClick={() => setPreviewOpen(true)}
                       >
-                        <FileText aria-hidden="true" />
-                        PDF
+                        <Eye aria-hidden="true" />
+                        Preview
                       </Button>
                     </div>
                   </div>
                 </div>
-                <div className="flex min-h-0 flex-1">
-                  {showRail && (
-                    <aside
-                      aria-label="Question outline"
-                      className={`${railShownClassName} w-56 shrink-0 flex-col border-e pe-2 pb-2`}
-                    >
-                      <ActiveQAOutline
-                        ref={outlineRailRef}
-                        variant="rail"
-                        {...outlineProps}
-                        footer={
-                          canAddQuestion && (
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                  <TabsContent
+                    value="visual"
+                    keepMounted
+                    ref={attachEditorScroll}
+                    className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pe-4"
+                  >
+                    {openedModes.visual && scrollReady && (
+                      <Suspense
+                        fallback={
+                          <PaneLoading label="Loading Visual editor…" />
+                        }
+                      >
+                        <Activity
+                          mode={mode === 'visual' ? 'visible' : 'hidden'}
+                        >
+                          {visualBaseline ? (
+                            <VisualAssignmentEditor
+                              key={visualBaseline.source}
+                              ref={visualEditorRef}
+                              onOutlineChange={acceptOutline}
+                              onActiveChange={updateActiveKey}
+                              source={visualBaseline.source}
+                              preview={visualBaseline.preview}
+                              disabled={busy}
+                              structureLocked={!!overview?.structureLocked}
+                              hasOutline={!!overview?.hasOutline}
+                              scrollElementRef={editorScrollRef}
+                              onPending={markVisualPending}
+                              onResult={acceptVisualEdit}
+                              onFailure={failVisualEdit}
+                              errorKey={errorEntry?.key}
+                              validationError={shownError}
+                              problems={overview?.check?.problems}
+                              fields={overview?.fields}
+                              setupOpen={setupOpen}
+                              onSetupOpenChange={setSetupOpen}
+                              sheetName={sheetName}
+                              onSheetNameChange={setSheetName}
+                              onSeePages={
+                                printable ? () => setPagesOpen(true) : undefined
+                              }
+                            />
+                          ) : source.trim() ? (
+                            <div className="space-y-3 py-4">
+                              <p role="status">
+                                {result?.error || 'Reading assignment…'}
+                              </p>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => openMode('markdown')}
+                              >
+                                Open Markdown
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="space-y-4 py-8">
+                              <p>
+                                Start with a blank question, or import an
+                                existing Markdown answer key.
+                              </p>
+                              <Button
+                                type="button"
+                                onClick={() =>
+                                  // One question with no text and the
+                                  // standard rubric. A key
+                                  // needs at least one question.
+                                  edit(
+                                    starterKey(
+                                      coursePoints.default_points,
+                                      coursePoints.partial_fraction
+                                    )
+                                  )
+                                }
+                              >
+                                Start assignment
+                              </Button>
+                            </div>
+                          )}
+                        </Activity>
+                      </Suspense>
+                    )}
+                  </TabsContent>
+                  <TabsContent
+                    value="markdown"
+                    keepMounted
+                    className="flex min-h-0 flex-1 flex-col"
+                  >
+                    {openedModes.markdown && (
+                      <Suspense
+                        fallback={
+                          <PaneLoading label="Loading Markdown editor…" />
+                        }
+                      >
+                        <Field
+                          data-invalid={!!latestError}
+                          className="min-h-0 flex-1"
+                        >
+                          <div className="min-h-0 flex-1">
+                            <MarkdownEditor
+                              ref={editorRef}
+                              id="qaMarkdown"
+                              value={source}
+                              disabled={busy}
+                              onChange={edit}
+                              invalid={!!latestError}
+                              describedBy={
+                                latestError ? validationMessageId : undefined
+                              }
+                              errorLine={markdownErrorLine}
+                              navigation={markdownNavigation}
+                              outlineEntries={outlineEntries}
+                              lineHints={editorHints}
+                              active={mode === 'markdown' && valid}
+                              onActiveChange={updateActiveKey}
+                              onPictureError={setPictureError}
+                              className="h-full min-h-0"
+                              placeholder={
+                                '---\ntitle: Quiz 1\n---\n\n- (2 points) What is 1 + 1?\n  - **Correct**\n    - 2'
+                              }
+                            />
+                          </div>
+                          {pictureError && (
+                            <p
+                              role="alert"
+                              className="text-sm text-destructive"
+                            >
+                              {pictureError}
+                            </p>
+                          )}
+                          <div className="flex justify-end">
                             <Button
                               type="button"
                               variant="ghost"
-                              data-tone="green"
-                              className="w-full justify-start"
-                              disabled={busy}
-                              onClick={() =>
-                                visualEditorRef.current?.addQuestion()
-                              }
+                              size="xs"
+                              aria-expanded={panelOpen}
+                              aria-controls={sidePanelId}
+                              onClick={() => setPanelOpen((open) => !open)}
                             >
-                              <Plus aria-hidden="true" />
-                              Add question
+                              <CircleHelp aria-hidden="true" />
+                              Format guide
                             </Button>
-                          )
-                        }
-                      />
-                    </aside>
-                  )}
-                  <div
-                    className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${showRail ? railGutterClassName : ''}`}
-                  >
-                    <TabsContent
-                      value="visual"
-                      keepMounted
-                      ref={attachEditorScroll}
-                      className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pe-4"
-                    >
-                      {openedModes.visual &&
-                        scrollReady &&
-                        (readOnly && outline ? (
-                          <AnswerKeyView
-                            ref={visualEditorRef}
-                            preview={outline}
-                            active={mode === 'visual'}
-                            scrollElementRef={editorScrollRef}
-                            onOutlineChange={acceptOutline}
-                            onActiveChange={updateActiveKey}
-                          />
-                        ) : (
-                          <Suspense
-                            fallback={
-                              <PaneLoading label="Loading Visual editor…" />
-                            }
-                          >
-                            <Activity
-                              mode={mode === 'visual' ? 'visible' : 'hidden'}
-                            >
-                              {visualBaseline ? (
-                                <VisualAssignmentEditor
-                                  key={visualBaseline.source}
-                                  ref={visualEditorRef}
-                                  onOutlineChange={acceptOutline}
-                                  onActiveChange={updateActiveKey}
-                                  source={visualBaseline.source}
-                                  preview={visualBaseline.preview}
-                                  disabled={readOnly || busy}
-                                  structureLocked={!!overview?.structureLocked}
-                                  hasOutline={!!overview?.hasOutline}
-                                  scrollElementRef={editorScrollRef}
-                                  onPending={markVisualPending}
-                                  onResult={acceptVisualEdit}
-                                  onFailure={failVisualEdit}
-                                  errorKey={errorEntry?.key}
-                                  validationError={shownError}
-                                />
-                              ) : source.trim() ? (
-                                <div className="space-y-3 py-4">
-                                  <p role="status">
-                                    {result?.error || 'Reading assignment…'}
-                                  </p>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => openMode('markdown')}
-                                  >
-                                    Open Markdown
-                                  </Button>
-                                </div>
-                              ) : (
-                                <div className="space-y-4 py-8">
-                                  <p>
-                                    Start with a blank question, or import an
-                                    existing Markdown answer key.
-                                  </p>
-                                  <Button
-                                    type="button"
-                                    onClick={() =>
-                                      // One question with no text and the
-                                      // standard rubric. A key
-                                      // needs at least one question.
-                                      edit(
-                                        starterKey(
-                                          coursePoints.default_points,
-                                          coursePoints.partial_fraction
-                                        )
-                                      )
-                                    }
-                                  >
-                                    Start assignment
-                                  </Button>
-                                </div>
-                              )}
-                            </Activity>
-                          </Suspense>
-                        ))}
-                    </TabsContent>
-                    <TabsContent
-                      value="markdown"
-                      keepMounted
-                      className="flex min-h-0 flex-1 flex-col"
-                    >
-                      {openedModes.markdown && (
-                        <Suspense
-                          fallback={
-                            <PaneLoading label="Loading Markdown editor…" />
-                          }
-                        >
-                          <Field
-                            data-invalid={!!latestError}
-                            className="min-h-0 flex-1"
-                          >
-                            <div className="min-h-0 flex-1">
-                              <MarkdownEditor
-                                ref={editorRef}
-                                id="qaMarkdown"
-                                value={source}
-                                readOnly={readOnly}
-                                disabled={busy}
-                                onChange={edit}
-                                invalid={!!latestError}
-                                describedBy={
-                                  latestError ? validationMessageId : undefined
-                                }
-                                errorLine={markdownErrorLine}
-                                navigation={markdownNavigation}
-                                outlineEntries={outlineEntries}
-                                lineHints={editorHints}
-                                active={mode === 'markdown' && valid}
-                                onActiveChange={updateActiveKey}
-                                onPictureError={setPictureError}
-                                className="h-full min-h-0"
-                                placeholder={
-                                  '---\ntitle: Quiz 1\n---\n\n- (2 points) What is 1 + 1?\n  - **Correct**\n    - 2'
-                                }
-                              />
-                            </div>
-                            {pictureError && (
-                              <p
-                                role="alert"
-                                className="text-sm text-destructive"
-                              >
-                                {pictureError}
-                              </p>
-                            )}
-                            {!readOnly && (
-                              <div className="flex justify-end">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  aria-expanded={
-                                    panelOpen && sideView === 'format'
-                                  }
-                                  aria-controls={sidePanelId}
-                                  onClick={() => togglePanel('format')}
-                                >
-                                  <CircleHelp aria-hidden="true" />
-                                  Format guide
-                                </Button>
-                              </div>
-                            )}
-                          </Field>
-                        </Suspense>
-                      )}
-                    </TabsContent>
-                    {dragging && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-ring bg-background/90 text-base font-medium"
-                      >
-                        Drop to {overview ? 'replace the' : 'import an'} answer
-                        key
-                      </div>
+                          </div>
+                        </Field>
+                      </Suspense>
                     )}
-                  </div>
+                  </TabsContent>
+                  {dragging && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-ring bg-background/90 text-base font-medium"
+                    >
+                      Drop to {overview ? 'replace the' : 'import an'} answer
+                      key
+                    </div>
+                  )}
                 </div>
               </Tabs>
             </section>
           }
           panel={
-            <AssignmentPreview
-              source={source}
-              preview={outline}
-              current={valid}
-              blocked={busy || visualPending}
-              savedAssignment={
-                overview && assignmentId
-                  ? { id: assignmentId, source: originalSource }
-                  : undefined
-              }
-              styleId={overview?.styleId}
-              onEditSource={readOnly || busy ? undefined : (next) => edit(next)}
-              view={sideView}
-              onClose={() => setPanelOpen(false)}
-            />
+            // Drawn only while open: its examples would otherwise sit hidden
+            // in the page.
+            panelOpen && (
+              <FormatGuidePanel onClose={() => setPanelOpen(false)} />
+            )
           }
         />
       </form>

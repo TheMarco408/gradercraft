@@ -359,10 +359,8 @@ fn item(label: &str, points: Option<f64>, comment: Option<String>) -> QaRubricIt
     QaRubricItem {
         label: label.into(),
         points_delta: points,
-        notes: Vec::new(),
-        subitems: Vec::new(),
         default_comment: comment,
-        source_line: Default::default(),
+        ..QaRubricItem::default()
     }
 }
 

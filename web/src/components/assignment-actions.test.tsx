@@ -83,6 +83,7 @@ it('offers Delete assignment to an instructor', async () => {
   state.auth = { enabled: true, role: 'instructor' };
   await show();
   expect(labels()).toContain('Delete assignment…');
+  expect(labels()).toContain('Download folder…');
 });
 
 it('hides Delete assignment from a grader', async () => {
@@ -90,6 +91,7 @@ it('hides Delete assignment from a grader', async () => {
   await show(() => undefined);
   expect(labels()).toContain('Replace answer key…');
   expect(labels()).not.toContain('Delete assignment…');
+  expect(labels()).not.toContain('Download folder…');
 });
 
 it('shows a grader no menu when it would be empty', async () => {

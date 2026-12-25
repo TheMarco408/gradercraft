@@ -48,6 +48,7 @@ it('reads saved preferences and falls back to defaults for invalid values', asyn
     gradingSideWidth: 416,
     gradingBindings: {},
     editorWidth: 50,
+    outlineQuestionsWidth: 38,
     editorMode: 'visual',
     sidebarWidth: 256,
     sidebarExpanded: true,
@@ -77,6 +78,21 @@ it('keeps updates for this tab when storage is unavailable', async () => {
   setPreference('editorWidth', 40);
   expect(usePreferences.getState().editorWidth).toBe(40);
   expect(stored.has('gradercraft.assignment-editor-width')).toBe(false);
+});
+
+it('remembers the Outline divider and ignores a size that hides a side', async () => {
+  const first = await load();
+  first.setPreference('outlineQuestionsWidth', 45.5);
+  expect((await load()).usePreferences.getState().outlineQuestionsWidth).toBe(
+    45.5
+  );
+
+  for (const value of ['5', '90', 'wide']) {
+    stored.set('gradercraft.outline-questions-width', value);
+    expect((await load()).usePreferences.getState().outlineQuestionsWidth).toBe(
+      38
+    );
+  }
 });
 
 it('follows changes and removals from other tabs', async () => {

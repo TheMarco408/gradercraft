@@ -41,6 +41,15 @@ gh attestation verify GraderCraft-Mac.dmg --repo TheMarco408/gradercraft
 
 This works for every release after 0.1.0.
 
+### Updating
+
+On the **This computer** page, press **Check for updates**, then **Update and
+restart**. GraderCraft downloads the new version, checks that it was signed by
+this project, installs it and opens again. Your courses and grades are kept.
+
+If you have version 0.3.0 or earlier, update by hand once: download the file
+above and install it as you did the first time.
+
 ## Build it yourself
 
 You need Rust (1.94 or newer) and Node.js. Build the web app first: it is not

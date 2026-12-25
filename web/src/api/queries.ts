@@ -83,6 +83,25 @@ export function submissionsQuery(assignmentId: string) {
   });
 }
 
+/** Mark a submission as turned in late, or take the mark off. */
+export async function setLate(
+  assignmentId: string,
+  submissionId: number,
+  late: boolean
+) {
+  return readData(
+    await client.PUT(
+      '/api/assignments/{assignment_id}/submissions/{submission_id}/late',
+      {
+        params: {
+          path: { assignment_id: assignmentId, submission_id: submissionId },
+        },
+        body: { late },
+      }
+    )
+  );
+}
+
 export function questionsQuery(assignmentId: string, submissionId: number) {
   return queryOptions({
     queryKey: ['assignments', assignmentId, 'questions', submissionId],

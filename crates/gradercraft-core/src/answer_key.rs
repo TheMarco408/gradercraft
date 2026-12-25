@@ -440,10 +440,7 @@ mod tests {
             .map(|(label, delta)| QaRubricItem {
                 label: (*label).to_string(),
                 points_delta: Some(*delta),
-                notes: Vec::new(),
-                subitems: Vec::new(),
-                default_comment: None,
-                source_line: Default::default(),
+                ..QaRubricItem::default()
             })
             .collect()
     }
@@ -793,6 +790,60 @@ mod graded_tests {
         assert_eq!(graded.answer("q2").points_awarded, Some(6.0));
     }
 
+    /// Grades keep their items through every way the editor can arrange them:
+    /// into groups, under another group name, and out again.
+    #[test]
+    fn a_grade_follows_its_criteria_into_and_out_of_groups() {
+        let graded = Graded::new();
+        let criterion = |label: &str, points: f64| QaRubricItem {
+            label: label.into(),
+            points_delta: Some(points),
+            ..QaRubricItem::default()
+        };
+        let group = |label: &str, pick_one: bool, subitems: Vec<QaRubricItem>| QaRubricItem {
+            label: label.into(),
+            group: true,
+            pick_one,
+            subitems,
+            ..QaRubricItem::default()
+        };
+        let save = |criteria: Vec<QaRubricItem>| {
+            graded.edit_rubric(|rubric| {
+                rubric[1].points_delta = None;
+                rubric[1].subitems = criteria;
+            })
+        };
+        let flat = || vec![criterion("Semicolon", 1.0), criterion("Loop", 2.0)];
+        save(flat()).unwrap();
+        let chosen = ["Partially Correct - Semicolon", "Partially Correct - Loop"];
+        graded.grade("q2", &chosen, None);
+        let labels = || {
+            let answer = graded.answer("q2");
+            assert_eq!(answer.points_awarded, Some(3.0));
+            answer.rubric_labels
+        };
+
+        save(vec![
+            group("Syntax", false, vec![criterion("Semicolon", 1.0)]),
+            group("Logic", false, vec![criterion("Loop", 2.0)]),
+        ])
+        .unwrap();
+        assert_eq!(
+            labels(),
+            [
+                "Partially Correct - Syntax - Semicolon",
+                "Partially Correct - Logic - Loop"
+            ]
+        );
+        // In one group to pick one from, the grade would break the rule: the
+        // change is refused and nothing is touched.
+        let error = save(vec![group("Work", true, flat())]).unwrap_err();
+        assert!(error.to_string().contains("Choose only one"), "{error}");
+        assert_eq!(labels().len(), 2);
+        save(flat()).unwrap();
+        assert_eq!(labels(), chosen);
+    }
+
     #[test]
     fn a_typed_score_stays_and_is_marked_until_it_is_saved_again() {
         let graded = Graded::new();
@@ -859,10 +910,7 @@ mod graded_tests {
         let part = |label: &str, points| QaRubricItem {
             label: label.into(),
             points_delta: Some(points),
-            notes: Vec::new(),
-            subitems: Vec::new(),
-            default_comment: None,
-            source_line: Default::default(),
+            ..QaRubricItem::default()
         };
         // Split the partial credit in two, as a teacher grading by checklist.
         graded

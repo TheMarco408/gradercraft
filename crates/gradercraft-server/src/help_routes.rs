@@ -28,6 +28,10 @@ pub fn routes() -> Router<AppState> {
             "/api/help/update",
             get(last_update_check).post(check_for_update),
         )
+        .route(
+            "/api/help/update/install",
+            get(update_install_state).post(install_update),
+        )
         .route("/api/help/courses/{workspace_id}/storage", get(storage))
         .route(
             "/api/help/courses/{workspace_id}/show-folder",
@@ -96,6 +100,35 @@ async fn check_for_update(
         Ok(Ok(found)) => Json(found).into_response(),
         Ok(Err(why)) => detail(StatusCode::SERVICE_UNAVAILABLE, &why.to_string()),
         Err(e) => unavailable(e),
+    }
+}
+
+/// Whether this GraderCraft can update itself, what would be interrupted,
+/// and how far an update is. It asks the internet nothing.
+async fn update_install_state(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    let busy = state.busy().await;
+    Json(state.inner.installer.state(busy)).into_response()
+}
+
+/// Start installing the newest version, in the background: the answer is how
+/// far it is, at the start.
+async fn install_update(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    let busy = state.busy().await;
+    match state.inner.installer.begin(busy) {
+        Ok(begun) => (StatusCode::ACCEPTED, Json(begun)).into_response(),
+        Err(why) => detail(StatusCode::CONFLICT, &why.to_string()),
     }
 }
 

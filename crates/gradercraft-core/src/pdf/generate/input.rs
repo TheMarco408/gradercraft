@@ -80,33 +80,39 @@ fn check_lines(context: &str, lines: u32) -> Result<(), GenerateError> {
     }
 }
 
+/// Finds and opens one picture of the answer key.
+pub(super) fn load_image(
+    image: &crate::qa::QaImage,
+    resolve: Option<ImageResolver<'_>>,
+) -> Result<LoadedImage, GenerateError> {
+    let resolve = resolve.ok_or_else(|| {
+        GenerateError::Invalid(
+            "This answer key has images, but no folder to find them in.".to_string(),
+        )
+    })?;
+    let bytes = resolve(&image.src).map_err(GenerateError::Invalid)?;
+    let name = image.src.rsplit(['/', '\\']).next().unwrap_or(&image.src);
+    let (picture, aspect) = Picture::load(name, bytes).map_err(GenerateError::Invalid)?;
+    Ok(LoadedImage {
+        picture,
+        aspect,
+        width_percent: f64::from(image.width),
+        draw: image.draw,
+    })
+}
+
+/// A question's or part's code and pictures.
 fn load_media(
     item_code: Option<&str>,
     images: &[crate::qa::QaImage],
     resolve: Option<ImageResolver<'_>>,
 ) -> Result<Media, GenerateError> {
-    let mut loaded = Vec::new();
-    if !images.is_empty() {
-        let resolve = resolve.ok_or_else(|| {
-            GenerateError::Invalid(
-                "This answer key has images, but no folder to find them in.".to_string(),
-            )
-        })?;
-        for image in images {
-            let bytes = resolve(&image.src).map_err(GenerateError::Invalid)?;
-            let name = image.src.rsplit(['/', '\\']).next().unwrap_or(&image.src);
-            let (picture, aspect) = Picture::load(name, bytes).map_err(GenerateError::Invalid)?;
-            loaded.push(LoadedImage {
-                picture,
-                aspect,
-                width_percent: f64::from(image.width),
-                draw: image.draw,
-            });
-        }
-    }
     Ok(Media {
         code: item_code.unwrap_or_default().to_string(),
-        images: loaded,
+        images: images
+            .iter()
+            .map(|image| load_image(image, resolve))
+            .collect::<Result<_, _>>()?,
     })
 }
 

@@ -21,6 +21,7 @@ import { authQuery, isInstructor } from '@/api/auth';
 import { useAssignmentNavigation } from '@/hooks/use-assignment-navigation';
 import { QuitButton } from './quit-button';
 import { ComputerLink } from './computer-link';
+import { GithubLink } from './github-link';
 import { ModeToggle } from './mode-toggle';
 import { AuthControl } from './auth-control';
 import { ScansIcon } from './scans-icon';
@@ -144,9 +145,16 @@ export function AppSidebar() {
             className="h-11 w-12 shrink-0 active:translate-y-0!"
             aria-expanded={expanded}
           />
-          <span className="-ms-2 min-w-0 truncate text-sm font-medium group-data-[collapsible=icon]:hidden">
-            GraderCraft
-          </span>
+          {/* A plain link, not a router one: the course list lies outside the
+              open course's part of the app, so the page has to load again. */}
+          <a
+            href="/courses"
+            title="All courses"
+            aria-label="GraderCraft: all courses"
+            className="-ms-2 flex h-11 min-w-0 items-center rounded-sm text-sm font-medium underline-offset-4 outline-none group-data-[collapsible=icon]:hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <span className="truncate">GraderCraft</span>
+          </a>
         </SidebarHeader>
         <SidebarContent className="overflow-x-hidden pt-2">
           {(courseLinks || showPeople) && (
@@ -302,6 +310,7 @@ export function AppSidebar() {
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
             <AuthControl variant="sidebar" compact={!expanded} />
           </div>
+          <GithubLink className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent" />
           <ComputerLink
             onClick={close}
             className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"

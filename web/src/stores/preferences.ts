@@ -18,6 +18,8 @@ export type Preferences = {
   gradingSideWidth: number;
   gradingBindings: GradingBindings;
   editorWidth: number;
+  /** Outline, side by side: the questions' share of the width, in percent. */
+  outlineQuestionsWidth: number;
   editorMode: 'visual' | 'markdown';
   sidebarWidth: number;
   sidebarExpanded: boolean;
@@ -59,6 +61,13 @@ export const gradingPaneBounds = {
   gradingSideWidth: { min: 320, max: 800, default: 416 },
 } as const;
 
+/** How far the Outline page's divider can be moved: both sides stay usable. */
+export const outlineQuestionsBounds = {
+  min: 20,
+  max: 65,
+  default: 38,
+} as const;
+
 type Definition<T> = {
   storageKey: string;
   defaultValue: T;
@@ -66,7 +75,7 @@ type Definition<T> = {
   serialize: (value: T) => string;
 };
 
-/** A Grade page size, kept in this browser; one outside its bounds is ignored. */
+/** A pane size, kept in this browser; one outside its bounds is ignored. */
 function paneSize(
   storageKey: string,
   bounds: { min: number; max: number; default: number }
@@ -168,6 +177,10 @@ const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
     },
     serialize: String,
   },
+  outlineQuestionsWidth: paneSize(
+    'gradercraft.outline-questions-width',
+    outlineQuestionsBounds
+  ),
   editorMode: {
     storageKey: 'gradercraft.assignment-editor-mode',
     defaultValue: 'visual',

@@ -328,6 +328,8 @@ export function OutlineTemplate({
       return;
     }
     if (event.key === 'Escape') {
+      // The box used the key, so it does not also leave full height.
+      event.preventDefault();
       onLeave(item.owner);
       return;
     }

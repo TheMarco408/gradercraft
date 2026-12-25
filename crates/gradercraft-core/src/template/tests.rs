@@ -111,7 +111,7 @@ fn the_template_is_made_from_the_answer_key_with_its_boxes() {
     assert_eq!(outline.versions_with_template, [String::new()]);
     assert_eq!(outline.versions_with_regions, [String::new()]);
     let info = outline.template.unwrap();
-    assert_eq!(info.filename, "template-A.pdf");
+    assert_eq!(info.filename, "template.pdf");
     assert_eq!(info.page_count, 1);
     // q1, and the two parts of q2.
     let ids: Vec<_> = outline
@@ -140,8 +140,46 @@ fn the_template_is_made_from_the_answer_key_with_its_boxes() {
     assert_eq!(regions["questions"][2]["number"], 3);
     assert!(template.starts_with("assets/") && template.ends_with(".pdf"));
     let (bytes, name) = template_file(&course, &id, None).unwrap();
-    assert_eq!(name, "template-A.pdf");
+    assert_eq!(name, "template.pdf");
     assert!(bytes.starts_with(b"%PDF"));
+}
+
+#[test]
+fn an_uploaded_pdf_is_told_from_a_generated_one() {
+    let (_dir, course, id) = course_with(KEY);
+    let own = |outline: &outline::AssignmentOutline| outline.versions_with_own_pdf.clone();
+    let none = outline::assignment_outline(&course, &id, None).unwrap();
+    assert!(own(&none).is_empty());
+    let made = generate_template(&course, &id, None, None).unwrap();
+    assert!(own(&made).is_empty());
+    // The name an upload has does not matter, only that it was uploaded.
+    let uploaded = replace_template(&course, &id, None, "template.pdf", &blank_pdf(1)).unwrap();
+    assert_eq!(own(&uploaded), [String::new()]);
+    // Saving the outline keeps the answer.
+    let update = crate::outline_edit::OutlineUpdate {
+        version: String::new(),
+        revision: uploaded.revision.clone(),
+        outline: serde_json::from_value(serde_json::to_value(&uploaded.outline).unwrap()).unwrap(),
+    };
+    crate::outline_edit::save_outline(&course, &id, &update).unwrap();
+    let saved = outline::assignment_outline(&course, &id, None).unwrap();
+    assert_eq!(own(&saved), [String::new()]);
+
+    // A template saved before this was recorded is judged by its name.
+    for (name, expected) in [("template.pdf", vec![]), ("mine.pdf", vec![String::new()])] {
+        course
+            .write(|db| {
+                db.execute(
+                    "UPDATE outlines SET regions=json_set(json_remove(regions,
+                     '$.source.generated'), '$.source.filename', ?1)",
+                    [name],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let old = outline::assignment_outline(&course, &id, None).unwrap();
+        assert_eq!(own(&old), expected, "{name}");
+    }
 }
 
 #[test]

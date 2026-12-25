@@ -47,6 +47,9 @@ export function firstUngraded(
   return undefined;
 }
 
+/** The labels chosen after a click on the rubric item at `index`: it is added
+ * or taken away, and the items it cannot stand next to are dropped. In a group
+ * with one choice, that is the group's other criteria. */
 export function selectRubric(
   question: Question,
   labels: string[],
@@ -59,6 +62,13 @@ export function selectRubric(
     if (!item) return false;
     if (option.kind === 'bonus') return true;
     if (item.kind === 'bonus') return true;
+    if (
+      option.pick_one &&
+      item.pick_one &&
+      item.group === option.group &&
+      item.label !== option.label
+    )
+      return false;
     return (
       option.selection_mode === 'checklist' &&
       item.selection_mode === 'checklist'
@@ -70,6 +80,16 @@ export function selectRubric(
   return keep.includes(option.label)
     ? keep.filter((label) => label !== option.label)
     : [...keep, option.label];
+}
+
+/** A rubric item's name as shown under its group's heading: its label without
+ * "Partially Correct" and the group. An item in no group keeps its label. */
+export function criterionName(option: Question['rubric'][number]) {
+  if (!option.group) return option.label;
+  const prefix = `Partially Correct - ${option.group} - `;
+  return option.label.startsWith(prefix)
+    ? option.label.slice(prefix.length)
+    : option.label;
 }
 
 /** Preview the score the chosen rubric items give; the server calculates the saved score. */

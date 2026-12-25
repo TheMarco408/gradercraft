@@ -11,13 +11,20 @@ use super::media::{is_closing_fence, opening_fence};
 use super::text::{expandtabs, indent_width, lstrip, quoted_list, rstrip, strip};
 
 /// The front matter keys the parser knows (`FrontmatterMarker`).
-pub(crate) const FRONTMATTER_KEYS: [&str; 6] = [
+pub(crate) const FRONTMATTER_KEYS: [&str; 13] = [
     "title",
     "instructions",
     "continued_page_header",
     "questions_start_page",
     "date",
+    "show_date",
     "time_limit",
+    "show_time_limit",
+    "heading",
+    "heading_image",
+    "instructions_image",
+    "blank_pages",
+    "formula_sheet",
 ];
 
 static VERSION_HEADER_RE: LazyLock<Regex> =

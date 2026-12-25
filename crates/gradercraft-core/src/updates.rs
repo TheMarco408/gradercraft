@@ -1,6 +1,6 @@
 //! Whether a newer GraderCraft has been published, for the This computer
-//! page. It only finds out and says where the installer is: downloading and
-//! installing stay with the person.
+//! page. It only finds out and says where the installer is: installing is the
+//! person's, or `update_install`'s in the desktop app.
 //!
 //! The question goes to GitHub, where the installers are published, and
 //! carries nothing about the person, their courses or this version.

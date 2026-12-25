@@ -48,6 +48,22 @@ impl FeedbackWorker {
     }
 }
 
+impl FeedbackWorker {
+    /// Whether this course is left alone for now, because it could not be
+    /// read: its PDFs then wait, and nothing should wait for them.
+    pub fn rests(&self, course: &Arc<OpenCourse>) -> bool {
+        let courses = self.courses.lock().unwrap_or_else(|e| e.into_inner());
+        courses
+            .iter()
+            .filter(|served| std::ptr::eq(served.course.as_ptr(), Arc::as_ptr(course)))
+            .any(|served| {
+                served
+                    .rest_until
+                    .is_some_and(|until| until > Instant::now())
+            })
+    }
+}
+
 /// One PDF for each course that has one due. Returns whether any was made.
 fn pass(courses: &Mutex<Vec<Served>>) -> bool {
     let now = Instant::now();

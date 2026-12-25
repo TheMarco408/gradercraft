@@ -43,18 +43,18 @@ impl Rect {
     }
 }
 
-/// A picture to draw: a PNG or JPEG file, or the first page of a PDF.
+/// A picture to draw: a PNG or JPEG file, or one page of a PDF (from 0).
 #[derive(Clone)]
 pub enum Picture {
     Raster(Image),
-    PdfPage(PdfDocument),
+    PdfPage(PdfDocument, usize),
 }
 
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Picture::Raster(_) => f.write_str("Picture::Raster"),
-            Picture::PdfPage(_) => f.write_str("Picture::PdfPage"),
+            Picture::PdfPage(..) => f.write_str("Picture::PdfPage"),
         }
     }
 }
@@ -75,7 +75,7 @@ impl Picture {
                 return Err(format!("The image {name} is empty."));
             }
             let aspect = f64::from(h) / f64::from(w);
-            return Ok((Picture::PdfPage(PdfDocument::new(Arc::new(pdf))), aspect));
+            return Ok((Picture::PdfPage(PdfDocument::new(Arc::new(pdf)), 0), aspect));
         }
         let data: krilla::Data = Arc::new(bytes.clone()).into();
         let image = if lower.ends_with(".png") {
@@ -330,7 +330,7 @@ pub fn render_pdf(
                         .push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
                     match picture {
                         Picture::Raster(image) => surface.draw_image(image.clone(), size),
-                        Picture::PdfPage(pdf) => surface.draw_pdf_page(pdf, size, 0),
+                        Picture::PdfPage(pdf, index) => surface.draw_pdf_page(pdf, size, *index),
                     }
                     surface.pop();
                     surface.pop();
@@ -344,7 +344,7 @@ pub fn render_pdf(
                         .push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
                     match picture {
                         Picture::Raster(image) => surface.draw_image(image.clone(), size),
-                        Picture::PdfPage(pdf) => surface.draw_pdf_page(pdf, size, 0),
+                        Picture::PdfPage(pdf, index) => surface.draw_pdf_page(pdf, size, *index),
                     }
                     surface.pop();
                 }

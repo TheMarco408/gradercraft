@@ -251,7 +251,9 @@ async fn save(
     };
     // A thread of its own, so quitting does not wait for a large course; what
     // it leaves is removed at the next start.
+    let doing = state.inner.activities.begin("A course copy is being saved");
     std::thread::spawn(move || {
+        let _doing = doing;
         let inner = &state.inner;
         let work = std::panic::AssertUnwindSafe(|| {
             save_now(inner, &id, &item, &folder, passphrase.as_deref(), remember)

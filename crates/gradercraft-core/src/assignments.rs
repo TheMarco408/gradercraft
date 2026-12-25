@@ -57,34 +57,41 @@ impl From<rusqlite::Error> for AssignmentError {
     }
 }
 
-/// Every picture an answer key names, with its questions, parts and answers,
-/// in all versions.
+/// Every picture an answer key names: by its heading and instructions, and
+/// with its questions, parts and answers, in all versions.
 pub fn pictures(document: &QaDocument) -> Vec<&QaImage> {
     let lists: Vec<&Vec<QaQuestion>> = if document.version_questions.is_empty() {
         vec![&document.questions]
     } else {
         document.version_questions.values().collect()
     };
-    lists
-        .into_iter()
-        .flatten()
-        .flat_map(|question| {
-            let parts = question
-                .subquestions
-                .iter()
-                .flat_map(|part| part.images.iter().chain(&part.answer_images));
-            question
-                .images
-                .iter()
-                .chain(&question.answer_images)
-                .chain(parts)
-        })
-        .collect()
+    let placed = document.instructions_image.as_ref();
+    let printed_once = document
+        .heading_image
+        .iter()
+        .chain(placed.map(|placed| &placed.image));
+    let with_questions = lists.into_iter().flatten().flat_map(|question| {
+        let parts = question
+            .subquestions
+            .iter()
+            .flat_map(|part| part.images.iter().chain(&part.answer_images));
+        question
+            .images
+            .iter()
+            .chain(&question.answer_images)
+            .chain(parts)
+    });
+    printed_once.chain(with_questions).collect()
 }
 
 /// What the editor says about a picture that will not print.
 fn picture_warning(src: &str) -> String {
     format!("{src} isn't in this course yet. Remove it and add the picture again with Add image.")
+}
+
+/// The same about the formula sheet.
+fn formula_sheet_warning(src: &str) -> String {
+    format!("The formula sheet {src} isn't in this course yet. Remove it and add the PDF again.")
 }
 
 impl QaPreview {
@@ -101,6 +108,12 @@ impl QaPreview {
             .collect();
         let warnings: Vec<String> = missing.into_iter().map(picture_warning).collect();
         self.warnings.extend(warnings);
+        let sheet = self.document.formula_sheet.as_deref();
+        if let Some(src) = sheet.filter(|src| src.starts_with("assets/"))
+            && crate::styles::asset_path(course, src).is_err()
+        {
+            self.warnings.push(formula_sheet_warning(src));
+        }
         self
     }
 }
@@ -115,7 +128,16 @@ pub fn parse_preview(content: &str) -> Result<QaPreview, QaParseError> {
         .map(|image| image.src.as_str())
         .filter(|src| !src.starts_with("assets/"))
         .collect();
-    let warnings = outside.into_iter().map(picture_warning).collect();
+    let sheet = document.formula_sheet.as_deref();
+    let warnings = outside
+        .into_iter()
+        .map(picture_warning)
+        .chain(
+            sheet
+                .filter(|src| !src.starts_with("assets/"))
+                .map(formula_sheet_warning),
+        )
+        .collect();
     let notes = qa_line_notes(content)?;
     Ok(QaPreview {
         document,
@@ -310,7 +332,19 @@ pub fn update(
         if exists(db, "outlines", assignment_id)? {
             match edits {
                 Some(edits) => move_boxes(db, assignment_id, &stored, source, edits)?,
-                None => require_same_places(&parse_qa_markdown(&stored)?, &document)?,
+                None => {
+                    let before = parse_qa_markdown(&stored)?;
+                    // A key without questions yet (a blank PDF just uploaded)
+                    // has no answer boxes that could be left behind, so a
+                    // whole answer key may be imported into it. Not one with
+                    // versions: the template would belong to none of them.
+                    let first_questions = before.questions.is_empty()
+                        && before.version_questions.is_empty()
+                        && document.version_questions.is_empty();
+                    if !first_questions {
+                        require_same_places(&before, &document)?;
+                    }
+                }
             }
         }
         db.execute(

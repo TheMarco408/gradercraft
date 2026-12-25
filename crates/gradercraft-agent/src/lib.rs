@@ -361,7 +361,12 @@ fn show(out: &mut impl Write, task: &Task) -> std::io::Result<()> {
     for option in &question.rubric {
         let points = option.points_delta;
         let sign = if points < 0.0 { "" } else { "+" };
-        writeln!(out, "- {} ({sign}{})", option.label, format_g(points))?;
+        // Said on each criterion, since the group is only part of its label.
+        let rule = match &option.group {
+            Some(group) if option.pick_one => format!(", only one of {group}"),
+            _ => String::new(),
+        };
+        writeln!(out, "- {} ({sign}{}{rule})", option.label, format_g(points))?;
     }
     match &task.picture {
         Some(picture) => writeln!(out, "\nThe answer's picture: {picture}")?,

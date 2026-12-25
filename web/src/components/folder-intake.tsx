@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { Link, useRouter } from '@tanstack/react-router';
-import { FolderOpen, LoaderCircle, Search } from 'lucide-react';
+import { FolderOpen, LoaderCircle } from 'lucide-react';
 import {
   browseFolder,
   createFromFolderKey,
@@ -162,19 +162,26 @@ export function FolderIntake() {
         );
         assignment = made;
         problems.push(...picture_problems);
-        if (blank) {
+        // A downloaded folder has one blank assignment for each version.
+        const versioned = chosen('blank').filter((item) => item.version);
+        for (const template of versioned.length
+          ? versioned
+          : chosen('blank').slice(0, 1)) {
           setBusy('Adding the blank assignment…');
+          const version = template.version ?? '';
           const outline = await replaceTemplate(
             assignment.id,
-            '',
-            await folderFile(folder, blank.name, types.blank)
+            version,
+            await folderFile(folder, template.name, types.blank)
           );
           const next = await areasAfterTemplate(client, outline);
           if (next === 'find')
-            await startFindingAreas(client, assignment.id, '').catch(() => {
-              askAreas = true;
-            });
-          else askAreas = next === 'ask';
+            await startFindingAreas(client, assignment.id, version).catch(
+              () => {
+                askAreas = true;
+              }
+            );
+          else if (next === 'ask') askAreas = true;
         }
       } else {
         assignment = await createAssignmentFromTemplate(
@@ -268,36 +275,42 @@ export function FolderIntake() {
         }}
       >
         <Label htmlFor={`${id}-path`} className="text-sm">
-          Folder
+          Folder path
         </Label>
+        {/* The form has no submit button. Enter in the path field looks in the typed folder (see onKeyDown). */}
         <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void browse()}
+          >
+            <FolderOpen aria-hidden="true" />
+            Choose folder…
+          </Button>
           <Input
             id={`${id}-path`}
             value={path}
             placeholder="/Users/you/Teaching/Quiz 3"
             spellCheck={false}
+            aria-describedby={`${id}-path-hint`}
             className="h-10 min-w-0 flex-1 font-mono text-sm md:text-sm"
             disabled={busy !== null}
             onChange={(event) => setPath(event.target.value)}
+            onKeyDown={(event) => {
+              // Enter looks in the typed folder. preventDefault stops the browser's own
+              // Enter submission, so the folder is looked in once. Enter pressed while
+              // the person is still composing text (for example Japanese input) is left
+              // alone, so it can confirm the composed characters.
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing)
+                return;
+              event.preventDefault();
+              void look(path);
+            }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy !== null}
-            onClick={() => void browse()}
-          >
-            <FolderOpen aria-hidden="true" />
-            Browse…
-          </Button>
-          <Button
-            type="submit"
-            variant="outline"
-            disabled={busy !== null || !path.trim()}
-          >
-            <Search aria-hidden="true" />
-            Look in folder
-          </Button>
         </div>
+        <p id={`${id}-path-hint`} className="text-sm text-muted-foreground">
+          Or paste the folder's path and press Enter.
+        </p>
       </form>
 
       {contents && (

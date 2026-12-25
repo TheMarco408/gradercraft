@@ -1,6 +1,8 @@
+/** The answer key format in short, with an example to copy for each part. */
 import { useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import assignment from '@/lib/qa-format/assignment.md?raw';
+import extras from '@/lib/qa-format/extras.md?raw';
 import question from '@/lib/qa-format/question.md?raw';
 import multipleChoice from '@/lib/qa-format/multiple-choice.md?raw';
 import parts from '@/lib/qa-format/parts.md?raw';
@@ -28,6 +30,18 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
       </>
     ),
     example: assignment,
+  },
+  {
+    title: 'Heading, date and extra pages',
+    description: (
+      <>
+        All optional. <Code>heading</Code> prints above the title. The date and
+        time limit print unless <Code>show_date</Code> or{' '}
+        <Code>show_time_limit</Code> says <Code>no</Code>.{' '}
+        <Code>blank_pages</Code> adds extra answer pages after the questions.
+      </>
+    ),
+    example: extras,
   },
   {
     title: 'Question',
@@ -62,7 +76,10 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
       <>
         Use exactly one Correct, Partially Correct, and Incorrect row. Award
         points from zero with <Code>+</Code> values, or deduct from full credit
-        with <Code>-</Code> values. Don’t mix the two.
+        with <Code>-</Code> values. Don’t mix the two. Partially Correct can
+        hold several criteria, alone or in groups named with{' '}
+        <Code>**Group**</Code>; with <Code>(pick one)</Code> graders choose at
+        most one of a group. Criteria need not add up to the points.
       </>
     ),
     example: rubric,
@@ -98,7 +115,8 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
     title: 'Versions',
     description: (
       <>
-        Put each version’s questions under its own <Code>##</Code> heading.
+        Put each version’s questions under its own <Code>##</Code> heading. The
+        version prints after the title only when there are versions.
       </>
     ),
     example: versions,

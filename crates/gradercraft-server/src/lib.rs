@@ -7,6 +7,7 @@
 
 mod ai_routes;
 mod answer_key_routes;
+mod assignment_folder_routes;
 mod assignment_routes;
 mod assistant_routes;
 mod auth_routes;
@@ -33,11 +34,13 @@ mod staff_routes;
 pub mod startup;
 mod submission_routes;
 mod template_routes;
+pub mod updating;
 mod web;
 mod workspace_routes;
 
 use axum::Router;
 use gradercraft_core::accounts::Throttle;
+use gradercraft_core::activity::Activities;
 use gradercraft_core::ai_setup::{AiSetup, SystemWeb, Web};
 use gradercraft_core::canvas::client::{CanvasWeb, SystemCanvasWeb};
 use gradercraft_core::canvas::setup::CanvasSetup;
@@ -45,6 +48,7 @@ use gradercraft_core::key_store::KeyStore;
 use gradercraft_core::owner::{self, LinkCodes, OwnerRun};
 use gradercraft_core::registry::{Registry, RegistryError};
 use gradercraft_core::settings::ServerSettings;
+use gradercraft_core::update_install::UpdateInstaller;
 use gradercraft_core::updates::Updates;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -93,6 +97,10 @@ pub struct Inner {
     pub canvas: CanvasSetup,
     /// Whether a newer GraderCraft is published.
     pub updates: Updates,
+    /// Installs a newer GraderCraft, when the desktop app says how.
+    pub installer: UpdateInstaller,
+    /// What is running now, so that an update interrupts nothing.
+    pub activities: Activities,
     /// Course copies being saved, and uploaded ones waiting to be opened.
     pub copies: course_copy_routes::CourseCopies,
     /// The one-time codes already used to get the owner cookie, so each
@@ -145,6 +153,7 @@ impl AppState {
         outside: Outside,
     ) -> Result<Self, RegistryError> {
         let home = registry.home().to_path_buf();
+        let activities = Activities::default();
         Ok(Self {
             inner: Arc::new(Inner {
                 server_id: registry.id()?,
@@ -152,7 +161,8 @@ impl AppState {
                 code,
                 shutdown,
                 stopping: tokio::sync::watch::Sender::new(false),
-                courses: Default::default(),
+                courses: course_routes::OpenCourses::new(activities.clone()),
+                activities,
                 owner: gradercraft_core::course_service::current_account(),
                 settings,
                 throttle: Throttle::default(),
@@ -163,6 +173,7 @@ impl AppState {
                 }),
                 canvas: CanvasSetup::new(&home, outside.keys.clone(), outside.canvas),
                 updates: Updates::new(outside.releases),
+                installer: UpdateInstaller::default(),
                 keys: outside.keys,
                 copies: course_copy_routes::CourseCopies::new(&home)
                     .map_err(|e| RegistryError::Folder(home, e))?,
@@ -215,6 +226,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/folder-intake/browse"),
     ("POST", "/api/folder-intake/scan"),
     ("POST", "/api/folder-intake/file"),
+    // An assignment kept as a folder, and its answer key taken back.
+    ("POST", "/api/assignments/{assignment_id}/folder"),
+    ("GET", "/api/assignments/{assignment_id}/folder.zip"),
+    (
+        "POST",
+        "/api/assignments/{assignment_id}/answer-import/folder/preview",
+    ),
     ("GET", "/api/workspaces"),
     ("POST", "/api/workspaces"),
     ("PUT", "/api/workspaces/{workspace_id}"),
@@ -239,6 +257,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/help/health"),
     ("GET", "/api/help/update"),
     ("POST", "/api/help/update"),
+    ("GET", "/api/help/update/install"),
+    ("POST", "/api/help/update/install"),
     ("GET", "/api/help/courses/{workspace_id}/storage"),
     ("POST", "/api/help/courses/{workspace_id}/show-folder"),
     // Under /courses/{workspace_id}/.
@@ -277,12 +297,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/drafts/pdf"),
     // Printed PDFs, templates and question pictures.
     ("GET", "/api/assignments/{assignment_id}/pdf"),
+    ("GET", "/api/assignments/{assignment_id}/blank-pdf"),
     ("GET", "/api/assignments/{assignment_id}/template"),
     ("PUT", "/api/assignments/{assignment_id}/template"),
     ("POST", "/api/assignments/{assignment_id}/template/generate"),
     ("POST", "/api/assignments/from-template"),
     ("POST", "/api/assignments/from-folder-key"),
     ("POST", "/api/question-images"),
+    ("POST", "/api/formula-sheets"),
     // Where each question sits on its template.
     ("GET", "/api/assignments/{assignment_id}/outline"),
     ("PUT", "/api/assignments/{assignment_id}/outline"),
@@ -457,6 +479,10 @@ pub const ROUTES: &[(&str, &str)] = &[
         "/api/assignments/{assignment_id}/submissions/{submission_id}/student",
     ),
     (
+        "PUT",
+        "/api/assignments/{assignment_id}/submissions/{submission_id}/late",
+    ),
+    (
         "GET",
         "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes",
     ),
@@ -618,6 +644,11 @@ pub fn router(state: AppState) -> Router {
         .merge(help_routes::routes())
         .merge(course_routes::routes(state.clone()))
         .merge(web::routes())
+        // Inside the guard: a request it refuses is never listed.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            updating::track,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             guard::guard,

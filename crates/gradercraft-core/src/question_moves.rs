@@ -25,7 +25,8 @@ pub(crate) const REOPEN: &str = "This assignment changed. Reopen it before savin
 /// Why a save that adds or removes questions without the question editor's
 /// edits is refused on an assignment with an outline.
 pub const OUTLINE_MOVED: &str = "This assignment has an outline. Add, remove or reorder questions \
-     in Edit questions & layout (not the Markdown view), so their answer boxes move with them.";
+     on the Answers & rubric page (not in the Markdown view), so their answer boxes move with \
+     them.";
 
 const UNKNOWN_ORIGIN: &str = "Could not tell which question each one came from.";
 
@@ -54,8 +55,8 @@ pub(crate) fn require_same_places(
     };
     Err(AssignmentError::Conflict(format!(
         "{} moved to another place, but {boxes} would stay behind. Add, remove or reorder \
-         questions in Edit questions & layout (not the Markdown view), so their answer boxes \
-         move with them.",
+         questions on the Answers & rubric page (not in the Markdown view), so their answer \
+         boxes move with them.",
         moved.join(", ")
     )))
 }

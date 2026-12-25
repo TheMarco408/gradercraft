@@ -1217,10 +1217,8 @@ fn blank_criteria_are_kept_as_criterion_number() {
     let item = |label: &str, delta: Option<f64>, subitems: Vec<QaRubricItem>| QaRubricItem {
         label: label.into(),
         points_delta: delta,
-        notes: vec![],
         subitems,
-        default_comment: None,
-        source_line: Default::default(),
+        ..QaRubricItem::default()
     };
     let saved = blank_edit(|edit| {
         edit.rubric = vec![
@@ -1591,4 +1589,84 @@ fn sample_answer_keys_round_trip() {
             file.display()
         );
     }
+}
+
+#[test]
+fn groups_survive_being_written_again() {
+    let document = parse(&super::tests::grouped_key());
+    let written = render_qa_markdown(&document);
+    assert!(
+        written.contains("- **Group** Logic (pick one)\n"),
+        "{written}"
+    );
+    assert_eq!(parse(&written), document);
+    assert_eq!(render_qa_markdown(&parse(&written)), written);
+
+    // Rebuilt from the options graders see, as when a suggestion is accepted.
+    let options = flatten_rubric_options(&document.questions[0].rubric);
+    let mut changed = document.clone();
+    replace_qa_rubric_options(&mut changed, "q1", &options, None).unwrap();
+    assert_eq!(
+        changed.questions[0].rubric[1].subitems.len(),
+        document.questions[0].rubric[1].subitems.len()
+    );
+    assert_eq!(
+        flatten_rubric_options(&changed.questions[0].rubric),
+        options
+    );
+}
+
+#[test]
+fn what_prints_around_the_questions_is_set_and_taken_away_again() {
+    let source = "---\ntitle: T\ninstructions: Read.\ndate: March 3\n---\n\n- (1 point) One?\n";
+    let meta = |json: serde_json::Value| -> DocumentEdit {
+        let mut edit = serde_json::json!({ "title": "T", "instructions": "Read." });
+        edit.as_object_mut()
+            .unwrap()
+            .extend(json.as_object().unwrap().clone());
+        serde_json::from_value(edit).unwrap()
+    };
+    let set = edit_ok(
+        source,
+        &[],
+        Some(&meta(serde_json::json!({
+            "show_date": false,
+            "show_time_limit": true,
+            "heading": "Lincoln High School\n\n--- Science: 1 ---",
+            "heading_image": { "src": "assets/logo.png", "alt": "Logo", "width": 30 },
+            "instructions_image": { "src": "assets/a.png", "width": 40, "place": "left" },
+            "blank_pages": 2,
+            "formula_sheet": "assets/f.pdf",
+        }))),
+    );
+    let document = parse(&set);
+    assert!(!document.show_date && document.show_time_limit);
+    assert_eq!(
+        document.heading.as_deref().map(str::trim),
+        Some("Lincoln High School\n\n--- Science: 1 ---")
+    );
+    assert_eq!(document.heading_image.as_ref().unwrap().width, 30);
+    let placed = document.instructions_image.as_ref().unwrap();
+    assert_eq!(placed.place, Place::Left);
+    assert_eq!(document.blank_pages, 2);
+    assert_eq!(document.formula_sheet.as_deref(), Some("assets/f.pdf"));
+
+    // An editor that does not know them leaves them alone.
+    assert_eq!(edit_ok(&set, &[], Some(&meta(serde_json::json!({})))), set);
+    assert_eq!(parse(&render_qa_markdown(&document)), document);
+
+    let cleared = edit_ok(
+        &set,
+        &[],
+        Some(&meta(serde_json::json!({
+            "show_date": true,
+            "heading": "",
+            "heading_image": { "src": "" },
+            "instructions_image": { "src": "" },
+            "blank_pages": 0,
+            "formula_sheet": "",
+        }))),
+    );
+    assert_eq!(parse(&cleared), parse(source));
+    assert_eq!(cleared, source);
 }

@@ -10,6 +10,8 @@ import {
   previewAnswerImport,
   previewKeyFolder,
 } from '@/api/answer-import';
+import { previewFolderImport } from '@/api/assignment-folder';
+import { browseFolder } from '@/api/folder-intake';
 import type { AnswerImportReview } from '@/lib/answer-import';
 import { ImportAnswersButton } from './import-answers-dialog';
 
@@ -65,12 +67,30 @@ const review: AnswerImportReview = {
   problems: [],
 };
 
+const server = vi.hoisted(() => ({ folders: true }));
+vi.mock('@/api/server', () => ({
+  serverInfoQuery: {
+    queryKey: ['server'],
+    queryFn: async () => ({ can_open_folders: server.folders }),
+  },
+}));
+vi.mock('@/api/assignment-folder', () => ({ previewFolderImport: vi.fn() }));
+vi.mock('@/api/folder-intake', () => ({ browseFolder: vi.fn() }));
+
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
+  server.folders = true;
+  vi.mocked(browseFolder).mockReset();
+  vi.mocked(previewFolderImport).mockReset();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.mocked(previewAnswerImport).mockReset().mockResolvedValue(review);
   vi.mocked(applyAnswerImport).mockClear();
+  mount();
+});
+
+/** Show the button with its own, empty cache. */
+function mount() {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -81,7 +101,7 @@ beforeEach(() => {
       </QueryClientProvider>
     )
   );
-});
+}
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
@@ -245,4 +265,39 @@ it('warns before the folder is made where the assistant is not fenced', async ()
   await act(async () => button('Prepare it anyway').click());
   expect(makeHandwrittenKeyFolder).toHaveBeenCalledWith('a1', scan, true);
   fenced = true;
+});
+
+async function openDialog() {
+  await act(async () => button('Import answers…').click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+it('reads the answer key of a chosen folder into the same review', async () => {
+  vi.mocked(browseFolder).mockResolvedValue('/t/Quiz 3');
+  vi.mocked(previewFolderImport).mockResolvedValue(review);
+  await openDialog();
+  await act(async () => button('Choose folder…').click());
+  expect(previewFolderImport).toHaveBeenCalledWith('a1', '/t/Quiz 3');
+  expect(document.body.textContent).toContain('From the folder.');
+  expect(applyAnswerImport).not.toHaveBeenCalled();
+});
+
+it('changes nothing when the folder window is closed', async () => {
+  vi.mocked(browseFolder).mockResolvedValue(null);
+  await openDialog();
+  await act(async () => button('Choose folder…').click());
+  expect(previewFolderImport).not.toHaveBeenCalled();
+  expect(document.querySelector('textarea')).not.toBeNull();
+});
+
+it('offers no folder choice on another computer', async () => {
+  // Asked when the button first shows, so show it again.
+  server.folders = false;
+  act(() => root.unmount());
+  container.remove();
+  mount();
+  await openDialog();
+  expect(button('Choose folder…')).toBeUndefined();
 });

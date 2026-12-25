@@ -66,6 +66,9 @@ pub struct TemplateIdentity {
     pub pages: usize,
     /// Page 1's size in points, to two decimals.
     pub page_size: (f64, f64),
+    /// Whether GraderCraft made the PDF from the answer key, rather than the
+    /// teacher uploading it.
+    pub generated: bool,
 }
 
 fn round2(value: f64) -> f64 {
@@ -113,6 +116,7 @@ pub fn template_identity(bytes: &[u8], filename: &str) -> Result<TemplateIdentit
         sha256: sha256_hex(bytes),
         pages,
         page_size: (round2(width), round2(height)),
+        generated: false,
     })
 }
 
@@ -138,6 +142,7 @@ fn regions_json(
             "sha256": identity.sha256,
             "pages": identity.pages,
             "page_size": [identity.page_size.0, identity.page_size.1],
+            "generated": identity.generated,
         },
         "fields": {
             "name": fields.as_ref().map(|(name, _)| box_json(name)),
@@ -176,6 +181,7 @@ fn kept_regions(regions: &Value, identity: &TemplateIdentity) -> Value {
         "sha256": identity.sha256,
         "pages": identity.pages,
         "page_size": [identity.page_size.0, identity.page_size.1],
+        "generated": identity.generated,
     });
     for field in ["name", "student_id", "title"] {
         kept["fields"][field] = keep(&regions["fields"][field]);
@@ -383,6 +389,25 @@ pub fn template_file(
     Ok((std::fs::read(path)?, name))
 }
 
+/// The blank assignment students write on, for one version: its template when
+/// it has one, else the PDF made from the saved answer key, with the
+/// assignment's style. Nothing is stored.
+pub fn blank_assignment(
+    course: &Course,
+    assignment_id: &str,
+    version: Option<&str>,
+) -> Result<Vec<u8>, TemplateError> {
+    let outline = outline::assignment_outline(course, assignment_id, version)?;
+    // A template that is recorded but missing on disk is an error, not a reason
+    // to make another PDF: it may be the teacher's own paper.
+    if outline.versions_with_template.contains(&outline.version) {
+        return Ok(template_file(course, assignment_id, Some(&outline.version))?.0);
+    }
+    // Without versions there is no version to print.
+    let label = Some(outline.version.as_str()).filter(|version| !version.is_empty());
+    assignment_pdf(course, assignment_id, label)
+}
+
 /// Whether a version's template may be replaced, before its PDF is read
 /// (409 when the outline cannot change).
 pub fn check_replaceable(
@@ -462,20 +487,18 @@ pub fn generate_template(
     };
     let source = assignments::source(course, assignment_id)?;
     let document = parse_qa_markdown(&source).map_err(AssignmentError::from)?;
-    let label = if before.version.is_empty() {
-        "A"
-    } else {
-        before.version.as_str()
-    };
-    let generated = assignment_pdf::render(course, &document, Some(label), style_id.as_deref())?;
+    // Without versions there is no version to print or to name the file by.
+    let label = Some(before.version.as_str()).filter(|version| !version.is_empty());
+    let generated = assignment_pdf::render(course, &document, label, style_id.as_deref())?;
     let identity = TemplateIdentity {
-        filename: format!("template-{label}.pdf"),
+        filename: outline::generated_filename(&before.version),
         sha256: sha256_hex(&generated.pdf),
         pages: generated.pages,
         page_size: (
             round2(generated.layout.page_w),
             round2(generated.layout.page_h),
         ),
+        generated: true,
     };
     let template = add_asset(course, &generated.pdf, "pdf")?;
     let regions = regions_json(

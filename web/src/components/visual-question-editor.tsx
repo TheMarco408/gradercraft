@@ -1,3 +1,7 @@
+/**
+ * One question (or part) in the visual editor: its text, points, answer,
+ * answer space and rubric.
+ */
 import {
   useId,
   useLayoutEffect,
@@ -9,7 +13,7 @@ import {
 import { CircleAlert, ListTree, Plus, Trash2, X } from 'lucide-react';
 import { POINT_STEP, isWholeOrHalf } from '@/lib/points';
 import { rescaleRubric } from '@/lib/rubric-points';
-import type { QuestionEdit } from '@/api/queries';
+import type { AnswerField, QuestionEdit } from '@/api/queries';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -27,6 +31,9 @@ const deferredQuestionStyle = {
   contentVisibility: 'auto',
   containIntrinsicSize: 'auto 32rem',
 } satisfies CSSProperties;
+
+/** Options still written in a question's text, and the text without them. */
+type WrittenChoices = Pick<AnswerField, 'prompt' | 'choices'>;
 
 const choiceLabels = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
 
@@ -93,10 +100,12 @@ function PointsField({
 function AnswerFields({
   edit,
   disabled,
+  writtenChoices,
   onChange,
 }: {
   edit: QuestionEdit;
   disabled: boolean;
+  writtenChoices?: WrittenChoices;
   onChange: (change: Partial<QuestionEdit>) => void;
 }) {
   const headingId = useId();
@@ -133,6 +142,25 @@ function AnswerFields({
               disabled={disabled}
               onClick={() => {
                 if (option.choices === multipleChoice) return;
+                if (option.choices && writtenChoices) {
+                  // The options move out of the text, and a typed letter
+                  // ("B") stays marked as the correct one.
+                  const typed = edit.answers.map((answer) =>
+                    answer.trim().toUpperCase()
+                  );
+                  onChange({
+                    prompt: writtenChoices.prompt,
+                    choices: writtenChoices.choices.map(({ label, text }) => ({
+                      label,
+                      text,
+                    })),
+                    correct_choice_labels: writtenChoices.choices
+                      .map((choice) => choice.label)
+                      .filter((label) => typed.includes(label)),
+                    answers: [],
+                  });
+                  return;
+                }
                 onChange(
                   option.choices
                     ? {
@@ -158,6 +186,12 @@ function AnswerFields({
           ))}
         </div>
       </div>
+      {writtenChoices && !multipleChoice && (
+        <p className="text-sm text-muted-foreground">
+          The options are written in the question. Press Multiple choice to pick
+          the correct one.
+        </p>
+      )}
       {multipleChoice ? (
         <>
           <ul className="space-y-2">
@@ -336,11 +370,16 @@ export function VisualQuestionEditor({
   onAddParts,
   partsLabel,
   notice,
+  problems,
+  writtenChoices,
 }: {
   edit: QuestionEdit;
   label: string;
   /** A note under the heading, such as a new question's missing answer box. */
   notice?: ReactNode;
+  /** What the key check says about the saved question. */
+  problems?: string[];
+  writtenChoices?: WrittenChoices;
   /** Closed: only the heading row shows. Questions open one at a time. */
   collapsed?: boolean;
   /** Set to let the heading open and close the question. */
@@ -475,7 +514,12 @@ export function VisualQuestionEditor({
           </div>
         ) : (
           <div hidden={compact} className="space-y-6">
-            <AnswerFields edit={edit} disabled={disabled} onChange={update} />
+            <AnswerFields
+              edit={edit}
+              disabled={disabled}
+              writtenChoices={writtenChoices}
+              onChange={update}
+            />
             {!edit.choices?.length && (
               <AnswerSpaceField
                 kind={isPart ? 'part' : 'question'}
@@ -512,6 +556,19 @@ export function VisualQuestionEditor({
           </div>
         )}
       </div>
+      {!compact &&
+        problems?.map((problem) => (
+          <p
+            key={problem}
+            className="flex gap-2 border-t px-4 py-2 text-sm text-destructive"
+          >
+            <CircleAlert
+              className="mt-0.5 size-4 shrink-0"
+              aria-hidden="true"
+            />
+            This question {problem}.
+          </p>
+        ))}
     </section>
   );
 }

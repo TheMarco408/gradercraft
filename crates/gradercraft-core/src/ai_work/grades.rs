@@ -13,7 +13,8 @@ use crate::qa::numeric::response_value;
 use crate::qa::question_types::QuestionType;
 use crate::qa::scoring::{RubricOptionKind, RubricSelectionMode};
 use crate::submissions::{
-    Answer, GradeEdit, Question, READ_ROUGHLY, RubricOption, ScoreMode, SubmissionError, save_grade,
+    Answer, GradeEdit, Question, READ_ROUGHLY, RubricOption, ScoreMode, SubmissionError,
+    rubric_clash, save_grade,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -479,9 +480,14 @@ fn prompt(question: &Question, response: &str) -> String {
     lines.push("\nRubric items:".into());
     for option in &question.rubric {
         let choose = match (option.kind, option.selection_mode) {
-            (RubricOptionKind::Bonus, _) => "bonus, add only if earned",
-            (_, RubricSelectionMode::Exclusive) => "choose only one of these",
-            (_, RubricSelectionMode::Checklist) => "choose every one that applies",
+            (RubricOptionKind::Bonus, _) => "bonus, add only if earned".to_string(),
+            (_, RubricSelectionMode::Exclusive) => "choose only one of these".to_string(),
+            (_, RubricSelectionMode::Checklist) => match &option.group {
+                Some(group) if option.pick_one => {
+                    format!("choose at most one of the \"{group}\" items")
+                }
+                _ => "choose every one that applies".to_string(),
+            },
         };
         let comment = option
             .default_comment
@@ -528,21 +534,20 @@ fn chosen(rubric: &[RubricOption], named: &Value) -> Option<Vec<String>> {
         .iter()
         .filter_map(|label| label.as_str().map(str::trim))
         .collect();
-    let (bonus, base): (Vec<_>, Vec<_>) = rubric
+    let chosen: Vec<&RubricOption> = rubric
         .iter()
         .filter(|option| {
             let label = option.label.trim();
             named.iter().any(|named| named.eq_ignore_ascii_case(label))
         })
+        .collect();
+    // Two that exclude each other are no grade at all.
+    if rubric_clash(&chosen).is_some() {
+        return None;
+    }
+    let (bonus, base): (Vec<_>, Vec<_>) = chosen
+        .into_iter()
         .partition(|option| option.kind == RubricOptionKind::Bonus);
-    let exclusive = base
-        .iter()
-        .position(|option| option.selection_mode == RubricSelectionMode::Exclusive);
-    let base = match exclusive {
-        // Two that exclude each other are no grade at all.
-        Some(_) if base.len() > 1 => return None,
-        _ => base,
-    };
     if base.is_empty() {
         return None;
     }
@@ -583,6 +588,8 @@ mod tests {
             kind,
             selection_mode,
             default_comment: None,
+            group: None,
+            pick_one: false,
         };
         use RubricOptionKind::{Bonus, Correct, Partial};
         use RubricSelectionMode::{Checklist, Exclusive};
@@ -602,6 +609,24 @@ mod tests {
         assert_eq!(pick(json!(["Neat"])), None);
         assert_eq!(pick(json!(["Other"])), None);
         assert_eq!(pick(json!("Correct")), None);
+
+        // Of a group to pick one from, two are no grade; one goes with others.
+        let in_group = |label: &str, group: &str| RubricOption {
+            group: Some(group.into()),
+            pick_one: true,
+            ..option(label, Partial, Checklist)
+        };
+        let rubric = [
+            in_group("Logic - Mostly", "Logic"),
+            in_group("Logic - Barely", "Logic"),
+            in_group("Style - Messy", "Style"),
+        ];
+        let pick = |named: Value| chosen(&rubric, &named);
+        assert_eq!(pick(json!(["Logic - Mostly", "Logic - Barely"])), None);
+        assert_eq!(
+            pick(json!(["Style - Messy", "Logic - Barely"])).unwrap(),
+            ["Logic - Barely", "Style - Messy"]
+        );
     }
 
     #[test]

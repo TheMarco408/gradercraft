@@ -1,3 +1,8 @@
+/**
+ * The Outline page: a teacher draws a box around each question on the
+ * assignment's template. It shows the heading, the versions control and how
+ * scans split above the editor; full height hides those.
+ */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { outlineQuery } from '@/api/outline';
@@ -10,6 +15,7 @@ import {
   KEY_INSTRUCTORS_ONLY,
   useCanChangeKey,
 } from '@/hooks/use-can-change-key';
+import { useOutlineFullHeight } from '@/stores/outline-full-height';
 
 export default function OutlinePage() {
   const { assignment, outline } = outlineRoute.useLoaderData();
@@ -18,6 +24,7 @@ export default function OutlinePage() {
   const canChange = useCanChangeKey();
   const [dirty, setDirty] = useState(false);
   const [changingVersions, setChangingVersions] = useState(false);
+  const fullHeight = useOutlineFullHeight((state) => state.fullHeight);
   const query = useQuery({
     ...outlineQuery(assignment.id, version),
     initialData: outline,
@@ -26,34 +33,38 @@ export default function OutlinePage() {
   });
   return (
     <>
-      <PageHeading
-        className="mb-4"
-        title="Outline"
-        actions={
-          <OutlineVersions
-            assignmentId={assignment.id}
-            outline={query.data}
-            dirty={dirty}
-            onVersion={(next) => navigate({ search: { version: next } })}
-            onBusyChange={setChangingVersions}
-          />
-        }
-        description={
-          query.data.lock && query.data.template
-            ? query.data.lock.reason
-            : query.data.template
-              ? "Draw a box around each question. Graders see that part of every student's paper."
-              : 'Start from the PDF students write on.'
-        }
-      />
-      <ScanSetupSummary
-        assignmentId={assignment.id}
-        templates={[
-          query.data.versions.join(','),
-          query.data.versions_with_template.join(','),
-          query.data.template?.sha256 ?? '',
-        ].join('|')}
-      />
+      {/* Hidden, not removed, in full height: the versions control and the
+          scan settings keep what they hold. */}
+      <div hidden={fullHeight} className="shrink-0">
+        <PageHeading
+          className="mb-4"
+          title="Outline"
+          actions={
+            <OutlineVersions
+              assignmentId={assignment.id}
+              outline={query.data}
+              dirty={dirty}
+              onVersion={(next) => navigate({ search: { version: next } })}
+              onBusyChange={setChangingVersions}
+            />
+          }
+          description={
+            query.data.lock && query.data.template
+              ? query.data.lock.reason
+              : query.data.template
+                ? "Draw a box around each question. Graders see that part of every student's paper."
+                : 'Start from the PDF students write on.'
+          }
+        />
+        <ScanSetupSummary
+          assignmentId={assignment.id}
+          templates={[
+            query.data.versions.join(','),
+            query.data.versions_with_template.join(','),
+            query.data.template?.sha256 ?? '',
+          ].join('|')}
+        />
+      </div>
       {canChange ? (
         <OutlineEditor
           key={`${assignment.id}:${version ?? ''}`}

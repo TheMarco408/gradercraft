@@ -1,3 +1,7 @@
+/**
+ * The state of the question editor: the answer key's text, its parsed
+ * preview, saving, file import and the guard against losing changes.
+ */
 import {
   startTransition,
   useCallback,
@@ -12,6 +16,8 @@ import {
   previewAssignment,
   updateAssignment,
   type Assignment,
+  type AnswerField,
+  type KeyCheck,
   type QAPreview,
   type QuestionEdits,
   type VisualChange,
@@ -42,13 +48,18 @@ export type AssignmentDraftOptions =
         qa: QAPreview;
         /** The assignment style it is printed with. */
         styleId?: string | null;
-        editUnavailableReason?: string;
+        /** The saved key's answer fields and what its check says. */
+        fields?: AnswerField[];
+        check?: KeyCheck;
         /** Questions cannot be added, removed or reordered (scans or
          * submissions). */
         structureLocked?: boolean;
         /** Answer boxes are drawn on a PDF: they move with their questions,
          * and versions are made on the Outline page. */
         hasOutline?: boolean;
+        /** The versions printed from a PDF the teacher uploaded; '' for an
+         * assignment without versions. */
+        versionsWithOwnPdf?: string[];
         /** Has scans or submissions: saves carry the grades along. */
         graded?: boolean;
       };
@@ -93,7 +104,6 @@ export function useAssignmentDraft({
   const savingRef = useRef(false);
   const leaveAllowed = useRef(false);
 
-  const readOnly = !!overview?.editUnavailableReason;
   const current = result?.source === source;
   const valid = current && !!result.data && !!source.trim() && !visualPending;
   const latestResult = source.trim() ? result : undefined;
@@ -118,7 +128,7 @@ export function useAssignmentDraft({
     !reading &&
     !saving &&
     !visualPending &&
-    (readOnly || source === originalSource)
+    source === originalSource
   ) {
     setReceivedSource(initialSource);
     setOriginalSource(initialSource);
@@ -287,7 +297,6 @@ export function useAssignmentDraft({
   async function save() {
     if (
       !valid ||
-      readOnly ||
       (overview && !dirty) ||
       reading ||
       savingRef.current ||
@@ -365,7 +374,6 @@ export function useAssignmentDraft({
     visualBaseline,
     valid,
     dirty,
-    readOnly,
     markdownErrorLine,
     visualFailure,
     mode,

@@ -51,6 +51,8 @@ async fn this_computer_without_the_owner_cookie_is_nobody() {
         ("GET", "/api/help/computer"),
         ("GET", "/api/help/health"),
         ("POST", "/api/help/update"),
+        ("GET", "/api/help/update/install"),
+        ("POST", "/api/help/update/install"),
     ] {
         let reply = request(nobody(), method, path, &[("host", HOST)], None).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {path}");

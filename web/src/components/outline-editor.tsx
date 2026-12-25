@@ -91,6 +91,14 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from './ui/resizable';
+import { useGroupRef } from 'react-resizable-panels';
+import { FullHeightButton } from './full-height-button';
+import { useOutlineFullHeight } from '@/stores/outline-full-height';
+import {
+  outlineQuestionsBounds,
+  setPreference,
+  usePreferences,
+} from '@/stores/preferences';
 
 const NEW_QUESTION = 'new-question';
 
@@ -175,6 +183,19 @@ export function OutlineEditor({
     attempt: 0,
   });
   const wide = useMediaQuery('(min-width: 65rem)');
+  const fullHeight = useOutlineFullHeight((state) => state.fullHeight);
+  const questionsWidth = usePreferences((state) => state.outlineQuestionsWidth);
+  const panes = useGroupRef();
+  const wasWide = useRef(wide);
+
+  // The panes change between side by side and stacked without being rebuilt, so
+  // each arrangement's size is applied here. Only side by side is remembered.
+  useEffect(() => {
+    if (wasWide.current === wide) return;
+    wasWide.current = wide;
+    const share = wide ? questionsWidth : 45;
+    panes.current?.setLayout({ template: 100 - share, outline: share });
+  }, [wide, questionsWidth, panes]);
 
   const lock = outline.lock;
   const mode: Editing =
@@ -579,7 +600,12 @@ export function OutlineEditor({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 pb-4">
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-3',
+        fullHeight ? 'pb-2' : 'pb-4'
+      )}
+    >
       <input
         ref={fileInput}
         type="file"
@@ -639,7 +665,23 @@ export function OutlineEditor({
         </Alert>
       )}
       <ResizablePanelGroup
+        groupRef={panes}
         orientation={wide ? 'horizontal' : 'vertical'}
+        // The saved size goes here, not in the panel's `defaultSize`, which is
+        // what a double-click on the divider goes back to.
+        defaultLayout={
+          wide
+            ? { template: 100 - questionsWidth, outline: questionsWidth }
+            : undefined
+        }
+        onLayoutChanged={(layout, { isUserInteraction }) => {
+          if (!isUserInteraction || !wide) return;
+          const { min, max } = outlineQuestionsBounds;
+          setPreference(
+            'outlineQuestionsWidth',
+            Math.min(max, Math.max(min, layout.outline))
+          );
+        }}
         className="min-h-0 flex-1 border"
       >
         <ResizablePanel
@@ -663,6 +705,12 @@ export function OutlineEditor({
                 <Label htmlFor="writing-overlay">Student writing</Label>
               </div>
             )}
+            {/* A narrow pane keeps the icon; the switch needs more room. */}
+            <FullHeightButton
+              labelClassName={
+                written > 0 ? '@max-md:sr-only' : '@max-xs:sr-only'
+              }
+            />
             {templateMenu}
           </PaneHeader>
           {written > 0 && overlay.shown && (
@@ -784,10 +832,14 @@ export function OutlineEditor({
             />
           </div>
         </ResizablePanel>
-        <ResizableHandle />
+        <ResizableHandle
+          grip
+          aria-label="Resize template and questions"
+          title="Drag to resize. Double-click to reset."
+        />
         <ResizablePanel
           id="outline"
-          defaultSize={wide ? '38%' : '45%'}
+          defaultSize={wide ? `${outlineQuestionsBounds.default}%` : '45%'}
           minSize={wide ? '24rem' : '30%'}
           className="flex min-w-0 flex-col"
         >
@@ -814,7 +866,6 @@ export function OutlineEditor({
               <Link
                 to="/assignments/$assignmentId"
                 params={{ assignmentId }}
-                search={{ view: 'editor' }}
                 className="underline underline-offset-2"
               >
                 Edit questions on Answers &amp; rubric
@@ -969,7 +1020,7 @@ function PaneHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+    <div className="@container flex h-14 shrink-0 items-center gap-3 border-b px-4">
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <h2 className="shrink-0 font-medium">{title}</h2>
         <span

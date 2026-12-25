@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+/** Checks the answer areas notice, in its normal and its full height shape. */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AnswerAreaCheck } from './answer-area-check';
+import { setOutlineFullHeight } from '@/stores/outline-full-height';
 import { updateCourseChecks, type CourseChecks } from '@/api/course-checks';
 import { decideAreaCheck, type AssignmentOutline } from '@/api/outline';
 import { startFindingAreas } from '@/lib/find-areas';
@@ -74,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setOutlineFullHeight(false);
   await act(async () => root.unmount());
   container.remove();
 });
@@ -126,4 +129,81 @@ it('hides the remember box for graders', async () => {
   auth = { enabled: true, admin: false };
   await render({ status: 'unchecked', reasons: [], error: null });
   expect(container.textContent).not.toContain('Remember my choice');
+});
+
+const full = (on: boolean) => act(async () => setOutlineFullHeight(on));
+const unchecked = (reasons: string[] = []) => ({
+  status: 'unchecked' as const,
+  reasons,
+  error: null,
+});
+
+it('becomes one short row in full height, with the same buttons', async () => {
+  setOutlineFullHeight(true);
+  await render(unchecked());
+  expect(container.textContent).toContain(
+    'Adjust any box that is off, then confirm.'
+  );
+  expect(container.textContent).not.toContain('crops that answer badly');
+  expect(container.textContent).not.toContain('Remember my choice');
+  expect(button('Confirm areas').disabled).toBe(false);
+  expect(button('Skip checking').disabled).toBe(false);
+  await act(async () => button('Options').click());
+  expect(container.textContent).toContain('Remember my choice for this course');
+});
+
+it('opens and closes what was flagged in full height', async () => {
+  setOutlineFullHeight(true);
+  await render(unchecked(['Question 3 has no box.', 'Page 2 is blank.']));
+  expect(container.textContent).not.toContain('Question 3 has no box.');
+  expect(button('Skip checking').disabled).toBe(true);
+  const toggle = button('2 things to look at');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(container.textContent).toContain('Question 3 has no box.');
+  expect(container.textContent).toContain("Checking can't be skipped");
+  await act(async () => toggle.click());
+  expect(container.textContent).not.toContain('Question 3 has no box.');
+});
+
+it('has nothing to open for a grader when nothing was flagged', async () => {
+  auth = { enabled: true, admin: false };
+  setOutlineFullHeight(true);
+  await render(unchecked());
+  expect(button('Options')).toBeUndefined();
+});
+
+it('keeps the ticked box and a running request when switching', async () => {
+  let fail: (cause: Error) => void = () => {};
+  vi.mocked(decideAreaCheck).mockReturnValue(
+    new Promise((_, reject) => (fail = reject))
+  );
+  await render(unchecked());
+  await act(async () =>
+    container.querySelector<HTMLElement>('[role="checkbox"]')!.click()
+  );
+  await act(async () => button('Confirm areas').click());
+  await full(true);
+  expect(button('Confirming…').disabled).toBe(true);
+  await act(async () => fail(new Error('No connection.')));
+  await settle();
+  // The error shows in full without opening anything.
+  expect(container.textContent).toContain('No connection.');
+  await act(async () => button('Options').click());
+  expect(
+    container.querySelector('[role="checkbox"]')!.getAttribute('aria-checked')
+  ).toBe('true');
+  await full(false);
+  expect(container.textContent).toContain('crops that answer badly');
+});
+
+it('keeps finding and failure readable in full height', async () => {
+  setOutlineFullHeight(true);
+  await render({ status: 'finding', reasons: [], error: null });
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    'You can leave this page'
+  );
+  await render({ status: 'failed', reasons: [], error: 'No text found.' });
+  expect(container.textContent).toContain('No text found.');
+  expect(button('Try again')).toBeTruthy();
 });

@@ -1,6 +1,7 @@
 /**
  * The Submissions page: whose paper each submission is, how far it is graded,
- * and which students have none.
+ * whether it was late, and which students have none. Instructors also add one
+ * student's paper here.
  */
 import {
   Fragment,
@@ -17,11 +18,13 @@ import {
   Check,
   ChevronDown,
   CircleCheck,
+  Clock,
   FileText,
   FileUp,
   LoaderCircle,
   Undo2,
   PenLine,
+  Plus,
   SearchX,
   TriangleAlert,
   UserCheck,
@@ -43,7 +46,7 @@ import {
   studentName,
   type Student,
 } from '@/api/roster';
-import { submissionsQuery, type Submission } from '@/api/queries';
+import { setLate, submissionsQuery, type Submission } from '@/api/queries';
 import {
   studentSuggestionsQuery,
   suggestStudent,
@@ -55,8 +58,10 @@ import {
   scansQuery,
   studentUploads,
   uploadScan,
+  type ScanBatch,
   type StudentUpload,
 } from '@/api/scans';
+import { AddSubmissionDialog } from '@/components/add-submission-dialog';
 import { submissionsRoute } from '@/router';
 import { errorMessage } from '@/lib/error-message';
 import { searchable } from '@/lib/search';
@@ -120,7 +125,7 @@ import {
 } from '@/components/ui/empty';
 
 type Identity = Pick<Submission, 'student_name' | 'student_id'>;
-type Filter = 'all' | 'attention' | 'automatic' | 'missing';
+type Filter = 'all' | 'attention' | 'automatic' | 'missing' | 'late';
 type Problem =
   | { kind: 'unnamed' }
   | { kind: 'read' }
@@ -151,8 +156,6 @@ export default function SubmissionsPage() {
   const client = useQueryClient();
   const auth = useQuery(authQuery).data;
   const instructor = isInstructor(auth);
-  // Only instructors remove a submission or see what was removed.
-  const canRemove = instructor;
   // A grader cannot replace a paper's student, only suggest another. Wait for
   // the answer about who this is, so an instructor is never shown that form.
   const suggestOnly = auth !== undefined && !instructor;
@@ -168,7 +171,8 @@ export default function SubmissionsPage() {
   );
   const removed = useQuery({
     ...removedSubmissionsQuery(assignment.id),
-    enabled: canRemove,
+    // Only instructors see what was removed.
+    enabled: instructor,
   });
   const { show } = submissionsRoute.useSearch();
   const [filter, setFilter] = useState<Filter>(() =>
@@ -180,6 +184,7 @@ export default function SubmissionsPage() {
   const [keptStudents, setKeptStudents] = useState<string[]>([]);
   const [text, setText] = useState('');
   const search = useDeferredValue(searchable(text));
+  const [adding, setAdding] = useState(false);
   const [matching, setMatching] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -220,11 +225,17 @@ export default function SubmissionsPage() {
     attention: rows.filter((row) => row.problem).length,
     automatic: rows.filter(isMatched).length,
     missing: missing.length,
+    late: rows.filter((row) => row.submission.late).length,
   };
   const inFilter = (row: Row) =>
     filter === 'all' ||
+    // A row just changed stays in view until another filter is chosen.
     kept.includes(row.submission.id) ||
-    (filter === 'attention' ? row.problem !== null : isMatched(row));
+    (filter === 'attention'
+      ? row.problem !== null
+      : filter === 'late'
+        ? row.submission.late
+        : isMatched(row));
   const found = (...fields: string[]) =>
     !search || fields.some((field) => searchable(field).includes(search));
   const shownRows =
@@ -252,9 +263,10 @@ export default function SubmissionsPage() {
         )
       : [];
   const uploadable = filter === 'missing';
+  // Instructors add papers from here, so they are told while one is made.
   const scans = useQuery({
     ...scansQuery(assignment.id),
-    enabled: uploadable,
+    enabled: uploadable || instructor,
   });
   const outline = useQuery({
     ...outlineQuery(assignment.id),
@@ -262,10 +274,13 @@ export default function SubmissionsPage() {
   });
   const uploads = studentUploads(scans.data?.batches ?? []);
   const byId = new Map(rows.map((row) => [row.submission.id, row]));
-  const unpublished = [...uploads.values()].some(
-    ({ group }) =>
-      group.submission_id !== null && !byId.has(group.submission_id)
-  );
+  // Submissions a scan has made that the list does not have yet.
+  const unpublished = (scans.data?.batches ?? [])
+    .flatMap((batch) => (batch.status === 'removed' ? [] : batch.groups))
+    .flatMap(({ submission_id }) =>
+      submission_id !== null && !byId.has(submission_id) ? [submission_id] : []
+    )
+    .join();
   useEffect(() => {
     if (unpublished)
       void client.invalidateQueries({
@@ -304,6 +319,18 @@ export default function SubmissionsPage() {
         : outline.error
           ? ['Could not load the outline', outline.error]
           : [undefined, null];
+  // Single papers still on their way. Under No submission, a named student's
+  // row already says so itself.
+  const pending = pendingPapers(scans.data?.batches ?? []).filter(
+    ({ group }) => filter !== 'missing' || !group.student
+  );
+  const nothingYet = items.length === 0 && students.length === 0;
+  const addButton = (variant: 'default' | 'outline') => (
+    <Button variant={variant} onClick={() => setAdding(true)}>
+      <Plus aria-hidden="true" />
+      Add submission
+    </Button>
+  );
   const versions = new Set(items.map((item) => item.version).filter(Boolean));
   const hasVersions = versions.size > 1;
 
@@ -344,40 +371,46 @@ export default function SubmissionsPage() {
       <PageHeading
         title="Submissions"
         actions={
-          items.length > 0 && (
+          (items.length > 0 || (instructor && !nothingYet)) && (
             <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
               <p role="status" className="text-sm text-muted-foreground">
                 {notice}
               </p>
-              <ReadAnswers assignmentId={assignment.id} />
-              {unnamed > 0 && (
-                <Button
-                  variant="outline"
-                  disabled={matching}
-                  onClick={() => void match()}
-                >
-                  {matching ? (
-                    <LoaderCircle
-                      className="motion-safe:animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <UserCheck aria-hidden="true" />
-                  )}
-                  {matching ? 'Matching…' : 'Match to roster'}
-                </Button>
-              )}
-              <Button
-                render={
-                  <Link
-                    to="/assignments/$assignmentId/grade"
-                    params={{ assignmentId: assignment.id }}
-                  />
-                }
-              >
-                Start grading
-                <ArrowRight aria-hidden="true" />
-              </Button>
+              {items.length > 0 && <ReadAnswers assignmentId={assignment.id} />}
+              {/* One group, so the buttons wrap together. */}
+              <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+                {instructor && addButton(items.length ? 'outline' : 'default')}
+                {unnamed > 0 && (
+                  <Button
+                    variant="outline"
+                    disabled={matching}
+                    onClick={() => void match()}
+                  >
+                    {matching ? (
+                      <LoaderCircle
+                        className="motion-safe:animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <UserCheck aria-hidden="true" />
+                    )}
+                    {matching ? 'Matching…' : 'Match to roster'}
+                  </Button>
+                )}
+                {items.length > 0 && (
+                  <Button
+                    render={
+                      <Link
+                        to="/assignments/$assignmentId/grade"
+                        params={{ assignmentId: assignment.id }}
+                      />
+                    }
+                  >
+                    Start grading
+                    <ArrowRight aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
             </div>
           )
         }
@@ -390,7 +423,22 @@ export default function SubmissionsPage() {
         />
       )}
       {instructor && <StudentSuggestions assignmentId={assignment.id} />}
-      {items.length === 0 && students.length === 0 ? (
+      <PendingPapers assignmentId={assignment.id} items={pending} />
+      {instructor && (
+        <AddSubmissionDialog
+          assignmentId={assignment.id}
+          students={students}
+          submissions={items}
+          open={adding}
+          onOpenChange={setAdding}
+          onAdded={() => {
+            // Show the whole list, so the new row is seen when it arrives.
+            setFilter('all');
+            setText('');
+          }}
+        />
+      )}
+      {nothingYet ? (
         <Empty className="border py-16">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -398,12 +446,17 @@ export default function SubmissionsPage() {
             </EmptyMedia>
             <EmptyTitle>No submissions yet</EmptyTitle>
             <EmptyDescription>
-              Upload and split scans first. Each submission then shows the name
-              its student wrote, matched to the roster when one is set up.
+              {instructor
+                ? 'Upload and split a class scan, or add one student’s paper. '
+                : 'Upload and split scans first. '}
+              Each submission then shows the name its student wrote, matched to
+              the roster when one is set up.
             </EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
+          <EmptyContent className="flex-row flex-wrap justify-center">
+            {instructor && addButton('default')}
             <Button
+              variant={instructor ? 'outline' : 'default'}
               render={
                 <Link
                   to="/assignments/$assignmentId/scans"
@@ -454,6 +507,15 @@ export default function SubmissionsPage() {
                       },
                     ]
                   : []),
+                ...(counts.late > 0 || filter === 'late'
+                  ? [
+                      {
+                        value: 'late' as const,
+                        label: 'Late',
+                        count: counts.late,
+                      },
+                    ]
+                  : []),
               ]}
             />
             {filter === 'automatic' && confirmable.length > 1 && (
@@ -494,7 +556,10 @@ export default function SubmissionsPage() {
                   <span className="sr-only">Actions</span>
                   <span
                     aria-hidden="true"
-                    className={cn('block', canRemove ? 'w-47' : 'w-33')}
+                    className={cn(
+                      'block',
+                      instructor ? 'w-43 @4xl:w-58' : 'w-33'
+                    )}
                   />
                 </PeopleHead>
               </>
@@ -508,10 +573,11 @@ export default function SubmissionsPage() {
                 roster={students}
                 holders={holders}
                 hasVersions={hasVersions}
-                canRemove={canRemove}
+                instructor={instructor}
                 suggestOnly={suggestOnly}
                 suggested={suggested.get(row.submission.id)}
                 onEdit={() => keep(row.submission.id)}
+                onError={setError}
               />
             ))}
             {missingRows.map(({ student, row, missing, upload }) => {
@@ -524,10 +590,11 @@ export default function SubmissionsPage() {
                       roster={students}
                       holders={holders}
                       hasVersions={hasVersions}
-                      canRemove={canRemove}
+                      instructor={instructor}
                       suggestOnly={suggestOnly}
                       suggested={suggested.get(row.submission.id)}
                       onEdit={() => keep(row.submission.id)}
+                      onError={setError}
                     />
                   )}
                   {missing && (
@@ -553,7 +620,11 @@ export default function SubmissionsPage() {
                 <TableEmpty
                   icon={<FileUp />}
                   title="No submissions yet"
-                  description="Upload a class scan on the Scans page, or upload one student's PDF from No submission."
+                  description={
+                    instructor
+                      ? 'Upload a class scan on the Scans page, or add one student’s paper with Add submission.'
+                      : 'Upload a class scan on the Scans page.'
+                  }
                   action={
                     <Button
                       variant="outline"
@@ -582,7 +653,9 @@ export default function SubmissionsPage() {
                       ? 'Every student on the roster has a submission'
                       : filter === 'automatic'
                         ? 'No automatic match is waiting for you'
-                        : 'Every submission has a student'
+                        : filter === 'late'
+                          ? 'No submission is marked late'
+                          : 'Every submission has a student'
                   }
                   action={
                     <Button variant="outline" onClick={() => setFilter('all')}>
@@ -660,22 +733,25 @@ function SubmissionRow({
   roster,
   holders,
   hasVersions,
-  canRemove,
+  instructor,
   suggestOnly,
   suggested,
   onEdit,
+  onError,
 }: {
   assignmentId: string;
   row: Row;
   roster: Student[];
   holders: Map<string, number[]>;
   hasVersions: boolean;
-  canRemove: boolean;
+  /** Instructors mark a paper late and remove it. */
+  instructor: boolean;
   /** This person suggests another student instead of choosing one. */
   suggestOnly: boolean;
   /** What they suggested for this paper, while it waits. */
   suggested: StudentSuggestion | undefined;
   onEdit: () => void;
+  onError: (message: string) => void;
 }) {
   const scores = Object.values(submission.question_scores);
   const graded = scores.filter((score) => score !== null).length;
@@ -712,59 +788,205 @@ function SubmissionRow({
       >
         {graded} of {scores.length}
       </PeopleCell>
-      <PeopleCell className="flex items-center justify-end pb-2 @xl:pb-0">
+      {/* An instructor has four actions: two over two where the table is
+          too narrow for one line. */}
+      <PeopleCell
+        className={cn(
+          'flex items-center justify-end pb-2 @xl:pb-0',
+          instructor &&
+            'flex-wrap @xl:flex-col @xl:items-end @xl:justify-center @4xl:flex-row @4xl:items-center @4xl:justify-end'
+        )}
+      >
         <span className="me-auto text-xs text-muted-foreground tabular-nums @xl:hidden">
           #{submission.id} · {graded} of {scores.length} graded
         </span>
-        <Tooltip>
-          <TooltipTrigger
+        <div className="flex items-center">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <a
+                  href={workspaceUrl(
+                    `/api/assignments/${encodeURIComponent(assignmentId)}/submissions/${submission.id}/pdf`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Open the PDF of submission ${submission.id}`}
+                  className={cn(
+                    buttonVariants({
+                      variant: 'ghost',
+                      size: 'icon',
+                    }),
+                    'size-11'
+                  )}
+                />
+              }
+            >
+              <FileText aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent>Open the PDF</TooltipContent>
+          </Tooltip>
+          {instructor && (
+            <LateToggle
+              assignmentId={assignmentId}
+              submission={submission}
+              onToggle={onEdit}
+              onError={onError}
+            />
+          )}
+        </div>
+        <div className="flex items-center">
+          <Button
+            variant="ghost"
+            aria-label={`Grade submission ${submission.id}`}
             render={
-              <a
-                href={workspaceUrl(
-                  `/api/assignments/${encodeURIComponent(assignmentId)}/submissions/${submission.id}/pdf`
-                )}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Open the PDF of submission ${submission.id}`}
-                className={cn(
-                  buttonVariants({
-                    variant: 'ghost',
-                    size: 'icon',
-                  }),
-                  'size-11'
-                )}
+              <Link
+                to="/assignments/$assignmentId/grade"
+                params={{ assignmentId }}
+                search={{ submission: submission.id }}
               />
             }
           >
-            <FileText aria-hidden="true" />
-          </TooltipTrigger>
-          <TooltipContent>Open the PDF</TooltipContent>
-        </Tooltip>
-        <Button
-          variant="ghost"
-          aria-label={`Grade submission ${submission.id}`}
-          render={
-            <Link
-              to="/assignments/$assignmentId/grade"
-              params={{ assignmentId }}
-              search={{ submission: submission.id }}
+            Grade
+            <ArrowRight aria-hidden="true" />
+          </Button>
+          {instructor && (
+            <RemoveSubmissionDialog
+              assignmentId={assignmentId}
+              submissionId={submission.id}
+              label={
+                submission.student_name.trim() || `submission ${submission.id}`
+              }
             />
-          }
-        >
-          Grade
-          <ArrowRight aria-hidden="true" />
-        </Button>
-        {canRemove && (
-          <RemoveSubmissionDialog
-            assignmentId={assignmentId}
-            submissionId={submission.id}
-            label={
-              submission.student_name.trim() || `submission ${submission.id}`
-            }
-          />
-        )}
+          )}
+        </div>
       </PeopleCell>
     </PeopleRow>
+  );
+}
+
+/** The button that sets or clears a submission's late mark. It never changes a
+ * score. */
+function LateToggle({
+  assignmentId,
+  submission,
+  onToggle,
+  onError,
+}: {
+  assignmentId: string;
+  submission: Submission;
+  onToggle: () => void;
+  onError: (message: string) => void;
+}) {
+  const client = useQueryClient();
+  const mark = useMutation({
+    mutationFn: (late: boolean) => setLate(assignmentId, submission.id, late),
+    onMutate: () => onError(''),
+    onSuccess: (updated) =>
+      client.setQueryData(submissionsQuery(assignmentId).queryKey, (previous) =>
+        previous?.map((item) => (item.id === updated.id ? updated : item))
+      ),
+    onError: (cause) =>
+      onError(
+        errorMessage(cause, 'Could not change the late mark. Try again.')
+      ),
+  });
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Submission ${submission.id} was late`}
+            aria-pressed={submission.late}
+            disabled={mark.isPending}
+            className={cn(
+              'size-11',
+              submission.late && 'bg-muted text-amber-700 dark:text-amber-500'
+            )}
+            onClick={() => {
+              onToggle();
+              mark.mutate(!submission.late);
+            }}
+          />
+        }
+      >
+        <Clock aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent>
+        {submission.late ? 'Remove the late mark' : 'Mark as late'}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+type Pending = { batch: ScanBatch; group: ScanBatch['groups'][number] };
+
+/** Single papers that were added and are not submissions yet. */
+function pendingPapers(batches: ScanBatch[]): Pending[] {
+  return batches
+    .filter(
+      (batch) =>
+        batch.mode === 'individual' &&
+        (scanBusy(batch) || batch.status === 'failed')
+    )
+    .flatMap((batch) =>
+      batch.groups
+        .filter(
+          (group) =>
+            group.submission_id === null && group.removed_submission === null
+        )
+        .map((group) => ({ batch, group }))
+    );
+}
+
+/** What is being made into submissions, and what could not be. */
+function PendingPapers({
+  assignmentId,
+  items,
+}: {
+  assignmentId: string;
+  items: Pending[];
+}) {
+  const working = items.filter(({ batch }) => scanBusy(batch));
+  const failed = items.filter(({ batch }) => batch.status === 'failed');
+  if (!items.length) return null;
+  const [first] = working;
+  return (
+    <div className="mb-3 grid gap-2 border px-3 py-2 text-sm">
+      {first && (
+        <p role="status" className="flex items-center gap-2">
+          <LoaderCircle
+            className="size-4 shrink-0 motion-safe:animate-spin"
+            aria-hidden="true"
+          />
+          {working.length > 1
+            ? `Processing ${working.length} added submissions…`
+            : first.group.student
+              ? `Processing the submission for ${first.group.student.name}…`
+              : `Processing ${first.batch.filename}…`}
+        </p>
+      )}
+      {failed.map(({ batch, group }) => (
+        <div key={group.key} className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="min-w-0 flex-1 text-destructive">
+            {batch.filename} could not be added. {group.error || batch.message}
+          </p>
+          <Button
+            variant="ghost"
+            render={
+              <Link
+                to="/assignments/$assignmentId/scans"
+                params={{ assignmentId }}
+              />
+            }
+          >
+            Open scans
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -829,7 +1051,7 @@ function MissingRow({
       <PeopleCell className="py-2">
         <div
           className={cn(
-            'grid h-[4.625rem] w-full max-w-72 place-items-center border border-dashed px-2 text-center text-xs @xl:w-40 @2xl:w-56',
+            'grid h-[4.625rem] w-full max-w-72 place-items-center border border-dashed px-2 text-center text-xs @xl:w-40 @4xl:w-56',
             error || failed ? 'text-destructive' : 'text-muted-foreground'
           )}
         >
@@ -941,7 +1163,7 @@ function Handwriting({ submission }: { submission: Submission }) {
   ].filter((crop): crop is { url: string; label: string } => !!crop.url);
   if (crops.length === 0) {
     return (
-      <div className="grid h-[4.625rem] w-full max-w-72 place-items-center border border-dashed px-2 text-center text-xs text-muted-foreground @xl:w-40 @2xl:w-56">
+      <div className="grid h-[4.625rem] w-full max-w-72 place-items-center border border-dashed px-2 text-center text-xs text-muted-foreground @xl:w-40 @4xl:w-56">
         {submission.own_paper
           ? 'No name marked on this paper'
           : 'The outline has no name box'}
@@ -955,7 +1177,7 @@ function Handwriting({ submission }: { submission: Submission }) {
           <button
             type="button"
             aria-label={`Enlarge what submission ${submission.id} wrote`}
-            className="block w-full max-w-72 cursor-zoom-in divide-y divide-neutral-200 border bg-white outline-none focus-visible:ring-2 focus-visible:ring-ring @xl:w-40 @2xl:w-56"
+            className="block w-full max-w-72 cursor-zoom-in divide-y divide-neutral-200 border bg-white outline-none focus-visible:ring-2 focus-visible:ring-ring @xl:w-40 @4xl:w-56"
           />
         }
       >
@@ -1176,6 +1398,11 @@ function StudentCell({
       ) : (
         !draft && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {submission.late && (
+              <span className="border border-amber-600/60 px-1.5 text-xs font-medium text-amber-700 dark:text-amber-500">
+                Late
+              </span>
+            )}
             <StatusLine submission={submission} problem={problem} />
             {suggested && (
               <p className="text-xs text-muted-foreground">

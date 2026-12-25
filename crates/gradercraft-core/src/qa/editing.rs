@@ -13,13 +13,13 @@ use super::bullets::{
     BulletItem, parse_bullet_items, parse_frontmatter, section_key, split_version_sections,
 };
 use super::error::QaEditError;
-use super::media::{QaCode, QaImage};
+use super::media::{QaCode, QaImage, QaPlacedImage};
 use super::model::{QaChoice, QaDocument, QaQuestion, QaRubricItem, QaSubquestion, Space};
 use super::parse::{is_part_item, parse_qa_markdown};
 use super::points::{Points, format_points};
 use super::render::{
-    append_bullet, render_choices, render_code_section, render_frontmatter_field, render_images,
-    render_layout, render_question, render_rubric, render_subquestion,
+    append_bullet, printed_extras, render_choices, render_code_section, render_frontmatter_field,
+    render_images, render_layout, render_question, render_rubric, render_subquestion,
 };
 use super::text::{indent_width, is_space, splitlines, splitlines_keepends, strip};
 
@@ -113,6 +113,9 @@ pub struct QuestionOrder {
     pub parent_source_line: Option<i64>,
 }
 
+/// The title and everything else around the questions, as the editor leaves
+/// it. An optional field that is left out (or null) stays as it is in the
+/// key; an empty text, a picture with an empty `src` or 0 pages removes it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct DocumentEdit {
     pub title: String,
@@ -122,6 +125,23 @@ pub struct DocumentEdit {
     pub date: Option<String>,
     #[serde(default)]
     pub time_limit: Option<String>,
+    /// Whether the date and the time limit are printed.
+    #[serde(default)]
+    pub show_date: Option<bool>,
+    #[serde(default)]
+    pub show_time_limit: Option<bool>,
+    #[serde(default)]
+    pub heading: Option<String>,
+    #[serde(default)]
+    pub heading_image: Option<QaImage>,
+    #[serde(default)]
+    pub instructions_image: Option<QaPlacedImage>,
+    /// How many extra answer pages to print.
+    #[serde(default)]
+    pub blank_pages: Option<u32>,
+    /// The path of an uploaded formula sheet.
+    #[serde(default)]
+    pub formula_sheet: Option<String>,
     #[serde(default)]
     pub versions: Option<Vec<VersionEdit>>,
     #[serde(default)]
@@ -136,6 +156,36 @@ pub struct QuestionEdits {
     /// The title, versions and order; `None` leaves them as they are.
     #[serde(default)]
     pub metadata: Option<DocumentEdit>,
+}
+
+/// `document` with the edited fields of [`printed_extras`] in it.
+fn with_extras(document: &QaDocument, edit: &DocumentEdit) -> QaDocument {
+    let some_text = |text: &String| Some(text.clone()).filter(|text| !strip(text).is_empty());
+    let mut changed = document.clone();
+    if let Some(show) = edit.show_date {
+        changed.show_date = show;
+    }
+    if let Some(show) = edit.show_time_limit {
+        changed.show_time_limit = show;
+    }
+    if let Some(heading) = &edit.heading {
+        // Line breaks as this computer's browser sends them become plain ones.
+        changed.heading = some_text(&heading.replace("\r\n", "\n"));
+    }
+    if let Some(image) = &edit.heading_image {
+        changed.heading_image = Some(image.clone()).filter(|image| !strip(&image.src).is_empty());
+    }
+    if let Some(placed) = &edit.instructions_image {
+        changed.instructions_image =
+            Some(placed.clone()).filter(|placed| !strip(&placed.image.src).is_empty());
+    }
+    if let Some(count) = edit.blank_pages {
+        changed.blank_pages = count;
+    }
+    if let Some(sheet) = &edit.formula_sheet {
+        changed.formula_sheet = some_text(sheet).map(|sheet| strip(&sheet).to_string());
+    }
+    changed
 }
 
 /// What an edit needs to know about the question or part it changes.
@@ -532,15 +582,21 @@ pub fn edit_qa_markdown(
 
     if let Some(metadata) = metadata {
         let mut additions: Vec<String> = Vec::new();
-        let fields: [(&str, Option<&str>, &str); 4] = [
+        let edited = printed_extras(&with_extras(&document, metadata));
+        let current = printed_extras(&document);
+        let extras = edited
+            .iter()
+            .zip(&current)
+            .map(|((name, value), (_, current))| (*name, Some(value.as_str()), current.as_str()));
+        let fields = [
             (
                 "title",
-                Some(&metadata.title),
+                Some(metadata.title.as_str()),
                 document.title.as_deref().unwrap_or(""),
             ),
             (
                 "instructions",
-                Some(&metadata.instructions),
+                Some(metadata.instructions.as_str()),
                 document.instructions.as_deref().unwrap_or(""),
             ),
             (
@@ -554,7 +610,7 @@ pub fn edit_qa_markdown(
                 document.time_limit.as_deref().unwrap_or(""),
             ),
         ];
-        for (name, value, current) in fields {
+        for (name, value, current) in fields.into_iter().chain(extras) {
             let Some(value) = value else { continue };
             if value == current {
                 continue;

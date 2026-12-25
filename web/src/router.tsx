@@ -196,10 +196,6 @@ export const scansRoute = createRoute({
 export const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/assignments/$assignmentId',
-  // `?view=editor` opens the question editor; the page is the Answers & rubric table.
-  validateSearch: (search: Record<string, unknown>): { view?: 'editor' } => ({
-    view: search.view === 'editor' ? 'editor' : undefined,
-  }),
   remountDeps: ({ params }) => params.assignmentId,
   loader: async ({ context, params: { assignmentId } }) => {
     const page = OverviewPage.preload?.();
@@ -225,7 +221,7 @@ export const overviewRoute = createRoute({
         ...outlineQuery(assignmentId),
         staleTime: 0,
       }),
-      // What the Answers & rubric table shows, read at the same moment.
+      // Used by the Answers & rubric page: the answer fields and the key check.
       context.queryClient.fetchQuery({
         ...answerFieldsQuery(assignmentId),
         staleTime: 0,

@@ -1,3 +1,9 @@
+/**
+ * The visual question editor: the title, instructions, page setup, versions
+ * and every question of an answer key. It keeps its changes as edits against
+ * the key it opened and sends them to the server, which answers with the new
+ * Markdown. `AssignmentEditor` saves that text.
+ */
 import {
   memo,
   useCallback,
@@ -23,6 +29,8 @@ import {
   type DocumentEdit,
   type QuestionEdit,
   type VisualChange,
+  type KeyCheck,
+  type AnswerField,
 } from '@/api/queries';
 import { questionDraft } from '@/lib/question-draft';
 import { useCoursePoints } from '@/hooks/use-course-points';
@@ -46,6 +54,7 @@ import {
 } from './sortable-question-list';
 import { VisualQuestionEditor } from './visual-question-editor';
 import { PointsTotalBar } from './points-total-bar';
+import { PageSetup, type PageSetupValues } from './page-setup';
 import { Plus } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -77,6 +86,58 @@ function partFromEdit(edit: QuestionEdit): Part {
 const sumPoints = (points: number[]) =>
   points.reduce((total, value) => total + value, 0);
 
+/** The page-setup fields as the saved key has them; an empty text or `src`
+ * stands for "none". */
+function pageSetup(document: QAPreview['document']): PageSetupValues {
+  return {
+    date: document.date ?? '',
+    time_limit: document.time_limit ?? '',
+    show_date: document.show_date ?? true,
+    show_time_limit: document.show_time_limit ?? true,
+    heading: document.heading ?? '',
+    heading_image: document.heading_image ?? {
+      src: '',
+      alt: '',
+      width: 60,
+      draw: false,
+    },
+    instructions_image: document.instructions_image ?? {
+      src: '',
+      alt: '',
+      width: 60,
+      place: 'below',
+    },
+    blank_pages: document.blank_pages ?? 0,
+    formula_sheet: document.formula_sheet ?? '',
+  };
+}
+
+type Metadata = PageSetupValues &
+  Pick<DocumentEdit, 'title' | 'instructions'> & {
+    versions: NonNullable<DocumentEdit['versions']>;
+    question_orders: NonNullable<DocumentEdit['question_orders']>;
+  };
+
+/** The fields the server reads as "leave as it is" when they are left out. */
+const keptWhenUnchanged = [
+  'show_date',
+  'show_time_limit',
+  'heading',
+  'heading_image',
+  'instructions_image',
+  'blank_pages',
+  'formula_sheet',
+] as const;
+
+/** The edit to send: page-setup fields only when they differ from the key. */
+function documentEdit(metadata: Metadata, initial: Metadata): DocumentEdit {
+  const edit: DocumentEdit = { ...metadata };
+  for (const field of keptWhenUnchanged)
+    if (JSON.stringify(metadata[field]) === JSON.stringify(initial[field]))
+      delete edit[field];
+  return edit;
+}
+
 const questionTargetId = (entry: OutlineEntry) =>
   `visual-question-${entry.line}`;
 
@@ -102,6 +163,13 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   onFailure,
   errorKey,
   validationError,
+  problems,
+  fields,
+  setupOpen = false,
+  onSetupOpenChange = () => {},
+  sheetName = '',
+  onSeePages,
+  onSheetNameChange = () => {},
 }: {
   ref?: Ref<VisualEditorNavigation>;
   onOutlineChange: (entries: OutlineEntry[], version: string) => void;
@@ -119,6 +187,19 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   onFailure: (message: string) => void;
   errorKey?: string;
   validationError?: string;
+  /** What the key check says about the saved questions. */
+  problems?: KeyCheck['problems'];
+  /** The saved key's answer fields: they list the options of a question whose
+   * choices are still written in its text. */
+  fields?: AnswerField[];
+  /** Page setup, and the chosen formula sheet's name, are kept by the page so
+   * they survive this editor being opened again after a save. */
+  setupOpen?: boolean;
+  onSetupOpenChange?: (open: boolean) => void;
+  sheetName?: string;
+  /** Opens the printed pages, when GraderCraft makes them. */
+  onSeePages?: () => void;
+  onSheetNameChange?: (name: string) => void;
 }) {
   // All patches share this baseline until the user switches representation.
   const [baseline] = useState(() => ({ source, preview }));
@@ -127,12 +208,11 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   // Parts added in this editor, by the line of their question.
   const [addedParts, setAddedParts] = useState<Record<number, Part[]>>({});
   const nextQuestion = useRef(-1);
-  const [metadata, setMetadata] = useState({
+  const [initialMetadata] = useState<Metadata>(() => ({
     title: preview.document.title ?? '',
     instructions: preview.document.instructions ?? '',
-    date: preview.document.date ?? '',
-    time_limit: preview.document.time_limit ?? '',
-    question_orders: [] as NonNullable<DocumentEdit['question_orders']>,
+    ...pageSetup(preview.document),
+    question_orders: [],
     versions: (preview.document.versions?.length
       ? preview.document.versions
       : ['']
@@ -141,7 +221,8 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
       original_label: label as string | null,
       label,
     })),
-  } satisfies DocumentEdit);
+  }));
+  const [metadata, setMetadata] = useState(initialMetadata);
   const [retry, setRetry] = useState(0);
   // The last delete or split, for Undo: the message
   // and the edits that put things back.
@@ -172,12 +253,13 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   useEffect(() => {
     if (revision.current === 0) return;
     const currentRevision = revision.current;
+    const sent = documentEdit(metadata, initialMetadata);
     return schedulePreview(
       (signal) =>
         editAssignmentDraft(
           baseline.source,
           Object.values(edits),
-          metadata,
+          sent,
           signal
         ),
       (result) => {
@@ -190,13 +272,28 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
             made: {
               base: baseline.source,
               edits: Object.values(edits),
-              metadata,
+              metadata: sent,
             },
           });
         else onFailure(errorMessage(result.error));
       }
     );
-  }, [baseline.source, edits, metadata, retry, onResult, onFailure]);
+  }, [
+    baseline.source,
+    edits,
+    metadata,
+    initialMetadata,
+    retry,
+    onResult,
+    onFailure,
+  ]);
+
+  /** A change to the title, instructions or page setup. */
+  function changeMetadata(patch: (latest: Metadata) => Partial<Metadata>) {
+    revision.current += 1;
+    onPending();
+    setMetadata((latest) => ({ ...latest, ...patch(latest) }));
+  }
 
   function change(edit: QuestionEdit) {
     changeMany([edit]);
@@ -574,6 +671,13 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
           const number = questionNumber(prefix, index);
           const label = `Question ${number}`;
           const outlineKey = questionOutlineKey(version, question);
+          const sameQuestion = (item: {
+            question_id: string;
+            version?: string | null;
+          }) =>
+            item.question_id === question.id &&
+            (item.version ?? '') === version;
+          const field = fields?.find(sameQuestion);
           return (
             <div
               onFocusCapture={(event) => {
@@ -660,6 +764,24 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
                         });
                       }
                 }
+                // The check is of the saved key, so a changed question's
+                // note would be out of date.
+                problems={
+                  edits[question.source_line!]
+                    ? undefined
+                    : problems
+                        ?.filter(sameQuestion)
+                        .map((problem) => problem.message)
+                }
+                writtenChoices={
+                  // Only while the text is as saved: turning the options
+                  // into choices also takes them out of the text.
+                  field?.choices.length &&
+                  !question.choices?.length &&
+                  edit.prompt === question.prompt
+                    ? { prompt: field.prompt, choices: field.choices }
+                    : undefined
+                }
                 notice={
                   hasOutline && question.source_line! < 0
                     ? edit.from_parent
@@ -677,57 +799,37 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
 
   return (
     <div id="visual-editor" className="space-y-6">
-      <div ref={editorHeaderRef} className="space-y-6">
+      <div ref={editorHeaderRef} className="space-y-4 pt-4">
         <Label className="block space-y-2 text-sm leading-normal">
           <span>Title</span>
           <Input
             value={metadata.title}
             disabled={disabled}
-            onChange={(event) => {
-              revision.current += 1;
-              onPending();
-              setMetadata({ ...metadata, title: event.target.value });
-            }}
+            onChange={(event) =>
+              changeMetadata(() => ({ title: event.target.value }))
+            }
           />
         </Label>
-        <div className="grid grid-cols-2 gap-4">
-          <Label className="block space-y-2 text-sm leading-normal">
-            <span>Date</span>
-            <Input
-              value={metadata.date}
-              disabled={disabled}
-              onChange={(event) => {
-                revision.current += 1;
-                onPending();
-                setMetadata({ ...metadata, date: event.target.value });
-              }}
-            />
-          </Label>
-          <Label className="block space-y-2 text-sm leading-normal">
-            <span>Time limit</span>
-            <Input
-              value={metadata.time_limit}
-              disabled={disabled}
-              onChange={(event) => {
-                revision.current += 1;
-                onPending();
-                setMetadata({ ...metadata, time_limit: event.target.value });
-              }}
-            />
-          </Label>
-        </div>
         <Label className="block space-y-2 text-sm leading-normal">
           <span>Instructions</span>
           <Textarea
             value={metadata.instructions}
             disabled={disabled}
-            onChange={(event) => {
-              revision.current += 1;
-              onPending();
-              setMetadata({ ...metadata, instructions: event.target.value });
-            }}
+            onChange={(event) =>
+              changeMetadata(() => ({ instructions: event.target.value }))
+            }
           />
         </Label>
+        <PageSetup
+          values={metadata}
+          disabled={disabled}
+          open={setupOpen}
+          onOpenChange={onSetupOpenChange}
+          sheetName={sheetName}
+          onSheetName={onSheetNameChange}
+          onSeePages={onSeePages}
+          onChange={changeMetadata}
+        />
       </div>
       <VersionBar
         ref={versionBarRef}

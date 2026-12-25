@@ -4,6 +4,10 @@
 //! them readable from release to release: `PRAGMA user_version` names the
 //! layout, and [`Course::open`] upgrades an older one step by step. A course
 //! written by a newer GraderCraft is refused, never changed.
+//!
+//! Before an upgrade changes anything, the database is copied to
+//! `.gradercraft/backups/`, so an upgrade that turns out badly loses nothing.
+//! No copy, no upgrade.
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -14,6 +18,15 @@ use std::time::Duration;
 
 /// Where a course keeps its database, relative to the course folder.
 pub const DATABASE: &str = ".gradercraft/workspace.sqlite3";
+
+/// Where a course keeps the copies of its database from before each layout
+/// upgrade, inside its `.gradercraft` folder. GraderCraft never reads, changes
+/// or removes them. They go along when a course is moved and go with it when
+/// it is deleted; a course copy (`course_copy`) leaves them out.
+pub const BACKUPS: &str = "backups";
+
+/// How a copy that is still being written ends its name.
+const UNFINISHED: &str = ".part";
 
 /// The layout this build writes. Older layouts from [`FIRST_UPGRADABLE`]
 /// on are upgraded; anything else is refused.
@@ -139,6 +152,9 @@ const REMOVED_SUBMISSIONS: &str = "CREATE TABLE IF NOT EXISTS removed_submission
 const MIGRATIONS: &[&[&str]] = &[
     // 22: graders suggest whose paper it is.
     &[STUDENT_SUGGESTIONS],
+    // 23: a paper can be marked as turned in late. The column goes last, as
+    // in [`SCHEMA`], and every paper already there starts as not late.
+    &["ALTER TABLE submissions ADD COLUMN late INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /// A new course's tables, in the current layout.
@@ -157,7 +173,8 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE submissions (
     assignment_id TEXT NOT NULL REFERENCES assignments(id),
     id INTEGER NOT NULL, original TEXT NOT NULL, version TEXT,
-    source_key TEXT NOT NULL, UNIQUE (assignment_id, source_key),
+    source_key TEXT NOT NULL, late INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (assignment_id, source_key),
     PRIMARY KEY (assignment_id, id)
 )",
     "CREATE TABLE answers (
@@ -221,6 +238,12 @@ pub enum CourseError {
     Folder(PathBuf, std::io::Error),
     #[error("This course's data could not be read: {0}")]
     Corrupt(String),
+    #[error(
+        "This course needs an upgrade, and the safety copy made first could not be saved ({0}). \
+         Nothing was changed. Check that the course's drive has free space and can be written \
+         to, then open the course again."
+    )]
+    NotBackedUp(String),
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
 }
@@ -494,6 +517,8 @@ pub struct Submission {
     /// The student wrote on their own paper: `unchecked` while only
     /// GraderCraft says so, `checked` once a person did.
     pub own_paper: Option<OwnPaper>,
+    /// It was turned in late. This is only a label: it never changes a score.
+    pub late: bool,
 }
 
 /// How sure it is that a paper is the student's own.
@@ -557,8 +582,79 @@ impl Course {
         if !upgrade {
             return Err(CourseError::NeedsUpgrade);
         }
-        course.write(|db| run_steps(db, MIGRATIONS))?;
+        course.upgrade(MIGRATIONS)?;
         Ok(course)
+    }
+
+    /// Copy the database, then run the `steps` it has not had yet.
+    ///
+    /// Both happen while this process alone may write: of two programs that
+    /// open an old course at once, the second waits, then finds nothing left
+    /// to do and makes no copy. Nothing can be written between the copy and
+    /// the upgrade either, so the copy misses nothing.
+    fn upgrade(&self, steps: &[&[&str]]) -> Result<(), CourseError> {
+        let mut made = None;
+        let done = self.write(|db| {
+            let version = user_version(db)?;
+            if version < FIRST_UPGRADABLE + steps.len() as i64 {
+                made = Some(self.back_up(version)?);
+            }
+            run_steps(db, steps)
+        });
+        if done.is_err()
+            && let Some(copy) = made
+        {
+            // Everything was undone, so the course still is what was copied.
+            // Without this, each failed try would leave another copy.
+            let _ = std::fs::remove_file(copy);
+        }
+        done
+    }
+
+    /// Save the database, in layout `version`, in the [`BACKUPS`] folder and
+    /// return the copy. Called while nobody else can write to the course.
+    ///
+    /// SQLite makes the copy (`VACUUM INTO`), so it is one whole file, with
+    /// the changes that are still in the write-ahead log (the `-wal` file
+    /// beside the database). It gets its name only once it is complete and
+    /// checked, and that name is always a new one: an earlier copy of the
+    /// same layout is kept.
+    fn back_up(&self, version: i64) -> Result<PathBuf, CourseError> {
+        let failed = |e: &dyn std::fmt::Display| CourseError::NotBackedUp(e.to_string());
+        let folder = self.database.with_file_name(BACKUPS);
+        std::fs::create_dir_all(&folder).map_err(|e| failed(&e))?;
+        // What a crash left half written. Nobody else is writing one now.
+        for entry in std::fs::read_dir(&folder)
+            .map_err(|e| failed(&e))?
+            .flatten()
+        {
+            if entry.file_name().to_string_lossy().ends_with(UNFINISHED) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let unfinished = folder.join(format!("{}{UNFINISHED}", uuid::Uuid::new_v4().simple()));
+        let copied = copy_database(&self.database, &unfinished, version).and_then(|day| {
+            // `workspace-layout-22-2026-12-25.sqlite3`, then `...-2.sqlite3`.
+            let name = |count: u32| match count {
+                1 => format!("workspace-layout-{version}-{day}.sqlite3"),
+                _ => format!("workspace-layout-{version}-{day}-{count}.sqlite3"),
+            };
+            let target = (1..)
+                .map(|count| folder.join(name(count)))
+                .find(|path| path.symlink_metadata().is_err())
+                .expect("a free name");
+            std::fs::rename(&unfinished, &target).map_err(|e| failed(&e))?;
+            // The rename itself must be on the drive too before the upgrade.
+            #[cfg(unix)]
+            std::fs::File::open(&folder)
+                .and_then(|folder| folder.sync_all())
+                .map_err(|e| failed(&e))?;
+            Ok(target)
+        });
+        if copied.is_err() {
+            let _ = std::fs::remove_file(&unfinished);
+        }
+        copied
     }
 
     /// Create a course in `root`. Refuses a folder that already has one, so
@@ -816,7 +912,8 @@ impl Course {
                  json_extract(original, '$.id_candidates'),
                  coalesce(json_extract(original, '$.identity_read'), 0),
                  coalesce(json_extract(original, '$.paper_boxes.own_paper'), 0),
-                 coalesce(json_extract(original, '$.paper_boxes.unchecked'), 0)
+                 coalesce(json_extract(original, '$.paper_boxes.unchecked'), 0),
+                 late
                  FROM submissions WHERE assignment_id=?1 ORDER BY id",
             )?;
             let rows = statement.query_map([assignment_id], |row| {
@@ -846,6 +943,7 @@ impl Course {
                             (true, true) => Some(OwnPaper::Unchecked),
                             (true, false) => Some(OwnPaper::Checked),
                         },
+                        late: row.get(11)?,
                     },
                     candidates,
                 ))
@@ -949,6 +1047,46 @@ fn fill_new(database: &Path, actor: Option<&str>) -> Result<(), CourseError> {
     )?;
     tx.commit()?;
     Ok(())
+}
+
+/// Copy the database `from`, in layout `version`, to the new file `to`, and
+/// check the copy. Returns today's date, for its name.
+fn copy_database(from: &Path, to: &Path, version: i64) -> Result<String, CourseError> {
+    let failed = |e: &dyn std::fmt::Display| CourseError::NotBackedUp(e.to_string());
+    let sql = |e: rusqlite::Error| failed(&e);
+    // Made first, readable by this account only: it holds grades. SQLite
+    // fills a file that is empty.
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .and_then(|_| make_private_file(to))
+        .map_err(|e| failed(&e))?;
+    // A connection of its own: a copy cannot be made inside the transaction
+    // that keeps others from writing.
+    let db = Connection::open(from).map_err(sql)?;
+    db.busy_timeout(Duration::from_secs(10)).map_err(sql)?;
+    db.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+        .map_err(sql)?;
+    let day = db
+        .query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))
+        .map_err(sql)?;
+    drop(db);
+    let copy = Connection::open(to).map_err(sql)?;
+    let sound: String = copy
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(sql)?;
+    if sound != "ok" || user_version(&copy)? != version {
+        return Err(failed(&"the copy is not the same as the original"));
+    }
+    drop(copy);
+    // On the drive before the original changes, not only in memory.
+    OpenOptions::new()
+        .write(true)
+        .open(to)
+        .and_then(|file| file.sync_all())
+        .map_err(|e| failed(&e))?;
+    Ok(day)
 }
 
 /// Run the `steps` the course has not had yet, each with its new layout
@@ -1083,8 +1221,16 @@ mod tests {
     #[test]
     fn a_course_from_the_first_layout_is_upgraded_when_opened() {
         let (_dir, course) = new_course();
+        // Take away everything later layouts added, and put in a paper.
         course
-            .write(|db| Ok(db.execute_batch("DROP TABLE student_suggestions")?))
+            .write(|db| {
+                Ok(db.execute_batch(
+                    "DROP TABLE student_suggestions;
+                     ALTER TABLE submissions DROP COLUMN late;
+                     INSERT INTO assignments VALUES ('a', 'Quiz 1', '');
+                     INSERT INTO submissions VALUES ('a', 1, '{}', NULL, 'scan-1');",
+                )?)
+            })
             .unwrap();
         set_version(&course, 21);
         assert!(matches!(
@@ -1103,6 +1249,157 @@ mod tests {
             })
             .unwrap();
         assert_eq!(waiting, 0);
+        assert!(!course.submissions("a").unwrap()[0].late);
+    }
+
+    #[test]
+    fn upgrading_from_layout_22_keeps_the_papers_and_marks_none_late() {
+        let (_dir, course) = new_course();
+        course
+            .write(|db| {
+                Ok(db.execute_batch(
+                    r#"ALTER TABLE submissions DROP COLUMN late;
+                     INSERT INTO assignments VALUES ('a', 'Quiz 1', '');
+                     INSERT INTO submissions VALUES
+                       ('a', 1, '{"student_name": "Ann Baker"}', 'A', 'scan-1'),
+                       ('a', 2, '{}', NULL, 'scan-2');
+                     INSERT INTO answers VALUES ('a', 1, 'q1', '{"points_awarded": 3.5}');"#,
+                )?)
+            })
+            .unwrap();
+        set_version(&course, 22);
+        let course = Course::open(course.root()).unwrap();
+        assert_eq!(course.read(user_version).unwrap(), 23);
+        let papers = course.submissions("a").unwrap();
+        assert_eq!(papers.len(), 2);
+        assert_eq!(papers[0].student_name, "Ann Baker");
+        assert_eq!(papers[0].version.as_deref(), Some("A"));
+        assert_eq!(papers[0].question_scores["q1"], Some(3.5));
+        assert!(papers.iter().all(|paper| !paper.late));
+    }
+
+    /// A course as layout 22 left it, with one assignment.
+    fn layout_22() -> (tempfile::TempDir, Course) {
+        let (dir, course) = new_course();
+        course
+            .write(|db| {
+                Ok(db.execute_batch(
+                    "ALTER TABLE submissions DROP COLUMN late;
+                     INSERT INTO assignments VALUES ('a', 'Quiz 1', '');",
+                )?)
+            })
+            .unwrap();
+        set_version(&course, 22);
+        (dir, course)
+    }
+
+    /// The files in the course's backups folder, sorted by name.
+    fn backups(course: &Course) -> Vec<PathBuf> {
+        let folder = course.database().with_file_name(BACKUPS);
+        let mut found: Vec<_> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn an_old_course_is_copied_before_it_is_upgraded_and_only_then() {
+        let (_dir, course) = layout_22();
+        // Still open, so what it wrote is in the write-ahead log, which a
+        // plain copy of the database file would miss.
+        let open = Connection::open(course.database()).unwrap();
+        open.execute("INSERT INTO assignments VALUES ('b', 'Quiz 2', '')", [])
+            .unwrap();
+        Course::open(course.root()).unwrap();
+        let made = backups(&course);
+        assert_eq!(made.len(), 1, "{made:?}");
+        let name = made[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("workspace-layout-22-") && name.ends_with(".sqlite3"),
+            "{name}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&made[0]).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let copy = Connection::open(&made[0]).unwrap();
+        assert_eq!(user_version(&copy).unwrap(), 22);
+        let count: i64 = copy
+            .query_row("SELECT count(*) FROM assignments", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+        drop(copy);
+        // Up to date now: opening it makes no more.
+        Course::open(course.root()).unwrap();
+        assert_eq!(backups(&course), made);
+    }
+
+    #[test]
+    fn a_new_course_has_no_copies() {
+        let (_dir, course) = new_course();
+        assert!(!course.database().with_file_name(BACKUPS).exists());
+    }
+
+    #[test]
+    fn a_course_that_cannot_be_copied_is_not_upgraded() {
+        let (_dir, course) = layout_22();
+        let folder = course.database().with_file_name(BACKUPS);
+        std::fs::write(&folder, "in the way").unwrap();
+        let refused = Course::open(course.root()).unwrap_err();
+        assert!(matches!(refused, CourseError::NotBackedUp(_)), "{refused}");
+        assert!(refused.to_string().contains("Nothing was changed"));
+        assert_eq!(course.read(user_version).unwrap(), 22);
+        // Once it can be saved, the course opens.
+        std::fs::remove_file(&folder).unwrap();
+        Course::open(course.root()).unwrap();
+        assert_eq!(backups(&course).len(), 1);
+    }
+
+    #[test]
+    fn an_earlier_copy_is_kept_and_a_half_written_one_removed() {
+        let (_dir, course) = layout_22();
+        Course::open(course.root()).unwrap();
+        let first = backups(&course).remove(0);
+        let before = std::fs::read(&first).unwrap();
+        let left = first.with_file_name(format!("left{UNFINISHED}"));
+        std::fs::write(&left, "half").unwrap();
+        // The old layout again, as when an old copy was put back.
+        course
+            .write(|db| Ok(db.execute_batch("ALTER TABLE submissions DROP COLUMN late;")?))
+            .unwrap();
+        set_version(&course, 22);
+        Course::open(course.root()).unwrap();
+        assert_eq!(backups(&course).len(), 2);
+        assert!(!left.exists());
+        assert_eq!(std::fs::read(&first).unwrap(), before);
+    }
+
+    #[test]
+    fn a_failed_upgrade_changes_nothing_and_leaves_no_copy() {
+        let (_dir, course) = layout_22();
+        let steps: &[&[&str]] = &[&[], &["CREATE TABLE extra (id TEXT)", "NOT SQL"]];
+        for _ in 0..2 {
+            assert!(course.upgrade(steps).is_err());
+        }
+        assert_eq!(course.read(user_version).unwrap(), 22);
+        assert!(backups(&course).is_empty());
+    }
+
+    #[test]
+    fn opened_by_many_at_once_an_old_course_is_copied_once() {
+        let (_dir, course) = layout_22();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| Course::open(course.root()).unwrap());
+            }
+        });
+        assert_eq!(course.read(user_version).unwrap(), VERSION);
+        assert_eq!(backups(&course).len(), 1);
     }
 
     #[test]
@@ -1166,8 +1463,8 @@ mod tests {
                      INSERT INTO submissions VALUES
                        ('a', 2, '{"student_name": "Ann Baker", "student_id": "100", "name_confidence": 92.5,
                          "name_image_path": "assets/name 2.png",
-                         "id_candidates": [{"student_id": "100", "name": "Ann Baker"}]}', 'A', 'scan-2'),
-                       ('a', 1, '{"student_name": "", "name_confidence": 50, "identity_read": true}', NULL, 'scan-1');
+                         "id_candidates": [{"student_id": "100", "name": "Ann Baker"}]}', 'A', 'scan-2', 0),
+                       ('a', 1, '{"student_name": "", "name_confidence": 50, "identity_read": true}', NULL, 'scan-1', 0);
                      INSERT INTO answers VALUES
                        ('a', 2, 'q1', '{"points_awarded": 3.5, "page_changed": true}'),
                        ('a', 2, 'q2', '{"points_awarded": null, "key_changed": true}');

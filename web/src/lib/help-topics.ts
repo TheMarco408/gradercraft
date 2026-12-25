@@ -127,7 +127,7 @@ export const helpTopics: HelpTopic[] = [
     id: 'answers-rubric',
     title: 'Set points, correct answers and rubrics',
     description:
-      'One table of every question: its points, correct answer (several allowed; multiple choice picks its letter) and rubric items with default comments. Edit a cell in place: Enter saves it, Esc cancels. Problems with a question show on its row.',
+      'Write each question’s points, correct answer (several allowed; multiple choice picks its letter) and rubric with feedback, then Save changes. Rubric criteria can be put in named groups, with one choice or any number. Preview shows the answer key to read or print.',
     where: 'An assignment → Answers & rubric',
     keywords: [
       'answer key',
@@ -136,6 +136,9 @@ export const helpTopics: HelpTopic[] = [
       'correct answer',
       'partial credit',
       'multiple choice',
+      'rubric group',
+      'preview',
+      'print answer key',
     ],
     destination: { assignment: '/assignments/$assignmentId' },
   },
@@ -143,8 +146,8 @@ export const helpTopics: HelpTopic[] = [
     id: 'edit-questions',
     title: 'Edit questions and the printed layout',
     description:
-      'Change questions, pictures and code, give answer space, start a new page, and preview the printed assignment.',
-    where: 'An assignment → Answers & rubric → Edit questions & layout',
+      'Change questions, pictures and code, give answer space and start a new page. Page setup holds the date and time limit, a heading, pictures, extra pages and a formula sheet. See printed pages, beside Page setup, shows the assignment as students get it; click a question there to edit it.',
+    where: 'An assignment → Answers & rubric',
     keywords: [
       'questions',
       'wording',
@@ -153,6 +156,10 @@ export const helpTopics: HelpTopic[] = [
       'picture',
       'code',
       'answer key',
+      'heading',
+      'extra pages',
+      'formula sheet',
+      'time limit',
     ],
     destination: { assignment: '/assignments/$assignmentId' },
   },
@@ -161,8 +168,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'Split a question into parts (1a, 1b)',
     description:
       'Add parts turns a question into parts a and b: its answer, rubric and points move to part a, and part b starts empty. Add part adds the next letter; each part has its own answer, rubric, points and space. Undo puts the question back.',
-    where:
-      'An assignment → Answers & rubric → Edit questions & layout → a question → Add parts',
+    where: 'An assignment → Answers & rubric → a question → Add parts',
     keywords: [
       'parts',
       'subquestion',
@@ -180,8 +186,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'Balance points to a total',
     description:
       'Scale question points so the assignment adds up to the total you want; Undo balance puts them back.',
-    where:
-      'An assignment → Answers & rubric → Edit questions & layout → Balance points',
+    where: 'An assignment → Answers & rubric → Balance points',
     keywords: ['total', 'scale', 'rescale', 'out of'],
     destination: { assignment: '/assignments/$assignmentId' },
     instructor: true,
@@ -190,7 +195,7 @@ export const helpTopics: HelpTopic[] = [
     id: 'outline',
     title: 'Draw or check answer areas',
     description:
-      'Mark where each answer is on the page, so every student’s answer is cut out for grading. The Outline lists your questions and points but does not change them: edit questions on Answers & rubric (Edit questions & layout).',
+      'Mark where each answer is on the page, so every student’s answer is cut out for grading. The Outline lists your questions and points but does not change them: edit questions on Answers & rubric.',
     where: 'An assignment → Outline',
     keywords: [
       'box',
@@ -438,10 +443,17 @@ export const helpTopics: HelpTopic[] = [
     id: 'updates',
     title: 'Update GraderCraft',
     description:
-      'Check whether there is a newer version and download it, or have GraderCraft check by itself. Your courses and grades are kept.',
+      'Check whether there is a newer version, then use Update and restart in the desktop app, or download it elsewhere. GraderCraft can also check by itself. Your courses and grades are kept.',
     where:
       'Sidebar, bottom: the screen button beside the sun or moon → Updates',
-    keywords: ['upgrade', 'new version', 'latest', 'download', 'release'],
+    keywords: [
+      'upgrade',
+      'new version',
+      'latest',
+      'download',
+      'release',
+      'restart',
+    ],
     destination: { computer: true },
     instructor: true,
   },

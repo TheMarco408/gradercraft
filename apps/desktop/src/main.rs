@@ -21,6 +21,7 @@
 
 #[cfg(target_os = "macos")]
 mod install_disk;
+mod updater;
 
 use gradercraft_core::home::resolve_data_home;
 use gradercraft_server::startup::{self, DEFAULT_PORT, Loopback, RunningServer};
@@ -46,6 +47,13 @@ enum Start {
 struct Server {
     stop: Option<oneshot::Sender<()>>,
     done: tokio::task::JoinHandle<()>,
+}
+
+/// Take the server inside the app, to stop it. `None` when this app runs
+/// none, or when it is being stopped already.
+fn take_server(app: &tauri::AppHandle) -> Option<Server> {
+    let server = app.try_state::<std::sync::Mutex<Option<Server>>>()?;
+    server.lock().ok()?.take()
 }
 
 fn address(port: u16) -> Url {
@@ -297,8 +305,10 @@ fn main() -> std::process::ExitCode {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
+            app.manage(updater::Installing::default());
             if let Some((prepared, listener)) = own {
                 let asking = handle.clone();
                 prepared
@@ -306,6 +316,9 @@ fn main() -> std::process::ExitCode {
                     .inner
                     .folder_window
                     .set(move |start, prompt| choose_folder(&asking, start, prompt));
+                // Only with a server of its own: another program's server
+                // would go on in the old version.
+                updater::offer(&handle, &prepared.state, runtime.handle());
                 let (stop, stopped) = oneshot::channel::<()>();
                 let quit = handle.clone();
                 let done = runtime.spawn(async move {
@@ -317,7 +330,10 @@ fn main() -> std::process::ExitCode {
                         eprintln!("GraderCraft stopped: {e}");
                     }
                     // Quit in the web app stops the server: close the app too.
-                    quit.exit(0);
+                    // An update stops it as well, and still needs the app.
+                    if !updater::is_installing(&quit) {
+                        quit.exit(0);
+                    }
                 });
                 app.manage(std::sync::Mutex::new(Some(Server {
                     stop: Some(stop),
@@ -367,23 +383,27 @@ fn main() -> std::process::ExitCode {
     if let Some(url) = &server_url {
         println!("GraderCraft is running at {url}");
     }
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|handle, event| match event {
+        // Closing the last window during an installation does not end the
+        // app: it could be left half replaced. No code means the person
+        // asked; the restart after the update has one.
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } if updater::is_installing(handle) => api.prevent_exit(),
+        RunEvent::Exit => {
+            updater::wait_for_install(handle);
             // Let the server finish what it is writing before the app goes.
-            let state = handle.try_state::<std::sync::Mutex<Option<Server>>>();
             let runtime = handle.try_state::<tokio::runtime::Runtime>();
-            if let (Some(state), Some(runtime)) = (state, runtime) {
-                let server = state.lock().ok().and_then(|mut s| s.take());
-                if let Some(mut server) = server {
-                    if let Some(stop) = server.stop.take() {
-                        let _ = stop.send(());
-                    }
-                    let _ = runtime.block_on(async {
-                        tokio::time::timeout(Duration::from_secs(5), &mut server.done).await
-                    });
+            if let (Some(mut server), Some(runtime)) = (take_server(handle), runtime) {
+                if let Some(stop) = server.stop.take() {
+                    let _ = stop.send(());
                 }
+                let _ = runtime.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(5), &mut server.done).await
+                });
             }
         }
+        _ => {}
     });
     std::process::ExitCode::SUCCESS
 }

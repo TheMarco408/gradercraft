@@ -1,3 +1,7 @@
+/**
+ * The typed connection to the server's API, its errors, and uploads. It also
+ * counts the changes still being sent, so the app is not restarted under them.
+ */
 import createClient from 'openapi-fetch';
 import type { paths } from './schema';
 import {
@@ -97,16 +101,49 @@ export function workspaceUrl(path: string) {
   return workspaceBase + path;
 }
 
+let writes = 0;
+const writeListeners = new Set<() => void>();
+
+function countWrites(change: 1 | -1) {
+  writes += change;
+  for (const listener of writeListeners) listener();
+}
+
+/** Whether a request that can change something has not been answered yet. */
+export function writesInFlight() {
+  return writes > 0;
+}
+
+/** Call `listener` whenever that may have changed; returns how to stop. */
+export function subscribeToWrites(listener: () => void) {
+  writeListeners.add(listener);
+  return () => {
+    writeListeners.delete(listener);
+  };
+}
+
+/** Reading changes nothing, and asking for an update is not the user's work. */
+function isWrite(request: Request) {
+  return (
+    !['GET', 'HEAD'].includes(request.method) &&
+    !new URL(request.url).pathname.startsWith('/api/help/update')
+  );
+}
+
 function makeClient(baseUrl: string) {
   const instance = createClient<paths>({
     baseUrl,
     fetch: async (request) => {
+      const write = isWrite(request);
+      if (write) countWrites(1);
       try {
         return await globalThis.fetch(request);
       } catch (error) {
         if (request.signal.aborted) throw error;
         if (error instanceof TypeError) throw new NetworkError(error);
         throw error;
+      } finally {
+        if (write) countWrites(-1);
       }
     },
   });
@@ -180,6 +217,9 @@ export function uploadFile<T>(
         return resolve(request.response as T);
       reject(new ApiError(request.status, request.response));
     };
+    // `loadend` follows success, failure and cancelling alike.
+    request.onloadend = () => countWrites(-1);
     request.send(file);
+    countWrites(1);
   });
 }

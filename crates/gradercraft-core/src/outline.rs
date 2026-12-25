@@ -261,6 +261,16 @@ pub struct RecutStatus {
 /// Names the overlay image's algorithm, so a change to it makes new images.
 const OVERLAY_SIGNATURE: &str = "gradercraft-writing-overlay-1";
 
+/// The file name of a template made from the answer key; `""` for an
+/// assignment without versions.
+pub(crate) fn generated_filename(version: &str) -> String {
+    if version.is_empty() {
+        "template.pdf".into()
+    } else {
+        format!("template-{version}.pdf")
+    }
+}
+
 /// The contract's `AssignmentOutline`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AssignmentOutline {
@@ -268,6 +278,9 @@ pub struct AssignmentOutline {
     pub versions: Vec<String>,
     pub versions_with_template: Vec<String>,
     pub versions_with_regions: Vec<String>,
+    /// The versions printed from a PDF the teacher uploaded. The PDF made from
+    /// the answer key is not what their students get.
+    pub versions_with_own_pdf: Vec<String>,
     pub template: Option<TemplateInfo>,
     pub outline: Outline,
     pub revision: String,
@@ -313,6 +326,16 @@ impl Regions {
             sha256: source["sha256"].as_str().unwrap_or_default().to_string(),
             page_count: source["pages"].as_i64().unwrap_or(0).max(0),
         }
+    }
+
+    /// Whether this version's PDF was uploaded by the teacher. A template saved
+    /// before that was recorded is told apart by the name generated ones get.
+    fn is_own_pdf(&self, version: &str) -> bool {
+        let source = &self.value["source"];
+        let generated = source["generated"].as_bool().unwrap_or_else(|| {
+            source["filename"].as_str() == Some(generated_filename(version).as_str())
+        });
+        !generated
     }
 
     fn question_count(&self) -> usize {
@@ -529,6 +552,12 @@ fn outline_now(
         .map(|(_, regions)| regions);
     let mut with_template: Vec<String> = outlines.iter().map(|(key, _)| key.clone()).collect();
     with_template.sort();
+    let mut with_own_pdf: Vec<String> = outlines
+        .iter()
+        .filter(|(key, regions)| regions.is_own_pdf(key))
+        .map(|(key, _)| key.clone())
+        .collect();
+    with_own_pdf.sort();
     let mut with_regions: Vec<String> = outlines
         .iter()
         .filter(|(_, regions)| regions.question_count() > 0)
@@ -564,6 +593,7 @@ fn outline_now(
         unchecked_versions: unchecked,
         versions_with_template: with_template,
         versions_with_regions: with_regions,
+        versions_with_own_pdf: with_own_pdf,
         versions,
         version,
     })

@@ -142,7 +142,7 @@ fn an_own_header_is_copied_the_title_replaced_and_the_fields_placed() {
     assert!(layout.questions().iter().all(|q| q.bbox.y >= 0.2));
     // The new title is printed, the new question too.
     let first = page_texts(&a, 0);
-    assert!(first.contains("Final Exam (A)"));
+    assert!(first.contains("Final Exam"));
     assert!(first.contains("Show your work."));
     assert!(first.contains("Question 1 asks something."));
     // The first page is an A4 page.
@@ -174,7 +174,7 @@ fn the_header_area_shows_and_the_rest_of_the_blank_assignment_does_not() {
         .unwrap();
     let text = ops
         .iter()
-        .position(|op| matches!(op, Op::Text { text, .. } if text == "Final Exam (A)"))
+        .position(|op| matches!(op, Op::Text { text, .. } if text == "Final Exam"))
         .unwrap();
     assert!(picture < white && white < text);
 }

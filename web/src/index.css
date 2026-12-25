@@ -431,10 +431,6 @@ html[data-style='modern'] [data-credit='bonus'] {
   --credit: var(--credit-bonus);
   --credit-on: var(--credit-bonus-foreground);
 }
-/* The same colors on the rubric items of the Answers & rubric table. */
-html[data-style='modern'] .answers-rubric-item {
-  border-inline-start: 3px solid var(--credit);
-}
 html[data-style='modern'] .credit-item {
   overflow: hidden;
   border-radius: var(--radius-lg);
@@ -742,7 +738,7 @@ html[data-style='modern'] .gc-scan[data-open] > .gc-scan-head::before {
   }
 }
 
-/* Edit questions & layout: rubric items colored by credit like
+/* The question editor: rubric items colored by credit like
    the Grade page, each question a card, each section title with a color cue
    (one color per kind). Buttons there use data-tone (Scans page, above). */
 html[data-style='modern'] .rubric-level {
@@ -801,5 +797,68 @@ html[data-style='modern'] .gc-pictures {
     transition-property: background-color, border-color, box-shadow;
     transition-duration: 160ms;
     transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Pictures on the answer key are for reference, so they stay small. */
+.gc-key img {
+  max-height: 18rem;
+}
+
+/* The printable answer key. A second copy of it sits outside the app's layout
+   (see `AnswerKeySheet`); on screen it is hidden, and on paper it is the only
+   thing printed, so scrolling areas and side bars cannot cut it off. */
+.gc-print-root {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+  /* Paper is white whatever the screen theme is. */
+  html:has(.gc-print-root),
+  body:has(> .gc-print-root) {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color-scheme: light;
+  }
+  body:has(> .gc-print-root) > *:not(.gc-print-root) {
+    display: none !important;
+  }
+  .gc-print-root {
+    display: block;
+    --background: #fff;
+    --foreground: #111;
+    --muted: #f2f2f2;
+    --muted-foreground: #555;
+    --border: #d4d4d4;
+    --primary: #333;
+    color: #111;
+    font-size: 11pt;
+  }
+  .gc-print-root article {
+    max-width: none;
+  }
+  .gc-print-root img {
+    max-height: 6.5cm;
+  }
+  .gc-print-root figure {
+    break-inside: avoid;
+  }
+  /* A question's heading, answer and rubric stay on one page. One with
+     pictures may be split between its parts, as it could leave half a page
+     empty; its heading and its answer still stay whole. */
+  .gc-print-root .gc-key-block:not(:has(img)),
+  .gc-print-root .gc-key-answer {
+    break-inside: avoid;
+  }
+  .gc-print-root h3 {
+    break-after: avoid;
+  }
+  /* Shaded answers keep their shade. */
+  .gc-print-root .gc-key-answer {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }
