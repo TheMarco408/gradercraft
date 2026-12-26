@@ -534,6 +534,10 @@ pub const ROUTES: &[(&str, &str)] = &[
         "POST",
         "/api/assignments/{assignment_id}/answer-import/key-folders/{name}/preview",
     ),
+    ("GET", "/api/assistant/new-assignments"),
+    ("POST", "/api/assistant/new-assignments"),
+    ("DELETE", "/api/assistant/new-assignments/{name}"),
+    ("POST", "/api/assistant/new-assignments/{name}/review"),
     ("GET", "/api/assignments/{assignment_id}/assistant"),
     (
         "GET",

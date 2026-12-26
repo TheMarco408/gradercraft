@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import {
   acceptFix,
   assistantQuery,
@@ -17,6 +17,10 @@ import {
   type AssistantOverview,
   type KeyFileChoice,
 } from '@/api/assistant';
+import {
+  CopyButton,
+  OpenInstructions,
+} from '@/components/assistant-instructions';
 import { ErrorAlert } from '@/components/error-alert';
 import { GradingDoneCopies } from '@/components/grading-done-copies';
 import { PageHeading } from '@/components/page-heading';
@@ -35,26 +39,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { formatSize } from '@/lib/format-size';
 import { assistantRoute } from '@/router';
-
-/** Copy text, and say so on the button for a moment. */
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      {copied ? 'Copied' : label}
-    </Button>
-  );
-}
 
 function Busy({
   busy,
@@ -88,39 +72,6 @@ function Lines({ lines }: { lines: string[] }) {
       {lines.filter(Boolean).map((line, index) => (
         <p key={index}>{line}</p>
       ))}
-    </div>
-  );
-}
-
-/** Where to start each kind of assistant so that it works in `folder`. */
-function OpenInstructions({
-  folder,
-  prompt,
-}: {
-  folder: string;
-  prompt: string;
-}) {
-  const quoted = `'${folder.replaceAll("'", "'\\''")}'`;
-  return (
-    <div className="mt-3 space-y-3 text-sm">
-      <p>
-        Open your AI assistant <strong>in this folder</strong>, never in the
-        workspace:
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <code className="min-w-0 rounded-sm bg-muted px-2 py-1 [overflow-wrap:anywhere]">
-          {folder}
-        </code>
-        <CopyButton text={folder} label="Copy path" />
-      </div>
-      <pre className="overflow-x-auto rounded-sm bg-muted px-3 py-2 text-xs">
-        {`Claude Code:  cd ${quoted} && claude\nCodex:        cd ${quoted} && codex\nGemini CLI:   cd ${quoted} && gemini`}
-      </pre>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground">Then say:</span>
-        <span className="min-w-0 flex-1">{prompt}</span>
-        <CopyButton text={prompt} label="Copy prompt" />
-      </div>
     </div>
   );
 }

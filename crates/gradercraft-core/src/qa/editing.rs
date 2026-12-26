@@ -14,12 +14,15 @@ use super::bullets::{
 };
 use super::error::QaEditError;
 use super::media::{QaCode, QaImage, QaPlacedImage};
-use super::model::{QaChoice, QaDocument, QaQuestion, QaRubricItem, QaSubquestion, Space};
+use super::model::{
+    NamePosition, PageNumbers, QaChoice, QaDocument, QaQuestion, QaRubricItem, QaSubquestion, Space,
+};
 use super::parse::{is_part_item, parse_qa_markdown};
 use super::points::{Points, format_points};
 use super::render::{
     append_bullet, printed_extras, render_choices, render_code_section, render_frontmatter_field,
-    render_images, render_layout, render_question, render_rubric, render_subquestion,
+    render_images, render_layout, render_question, render_rubric, render_select_all,
+    render_subquestion,
 };
 use super::text::{indent_width, is_space, splitlines, splitlines_keepends, strip};
 
@@ -45,6 +48,10 @@ pub struct QuestionEdit {
     pub choices: Option<Vec<QaChoice>>,
     #[serde(default)]
     pub correct_choice_labels: Option<Vec<String>>,
+    /// Whether the question is "select all that apply". `None` leaves it as
+    /// it is; without choices it is never kept.
+    #[serde(default)]
+    pub select_all: Option<bool>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
@@ -135,6 +142,13 @@ pub struct DocumentEdit {
     #[serde(default)]
     pub heading_image: Option<QaImage>,
     #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub page_numbers: Option<PageNumbers>,
+    /// The footer line; line breaks become spaces.
+    #[serde(default)]
+    pub footer: Option<String>,
+    #[serde(default)]
     pub instructions_image: Option<QaPlacedImage>,
     /// How many extra answer pages to print.
     #[serde(default)]
@@ -142,6 +156,12 @@ pub struct DocumentEdit {
     /// The path of an uploaded formula sheet.
     #[serde(default)]
     pub formula_sheet: Option<String>,
+    /// Where the Name and Student ID lines are printed.
+    #[serde(default)]
+    pub name_position: Option<NamePosition>,
+    /// Whether page 1 is a cover page.
+    #[serde(default)]
+    pub cover_page: Option<bool>,
     #[serde(default)]
     pub versions: Option<Vec<VersionEdit>>,
     #[serde(default)]
@@ -172,6 +192,16 @@ fn with_extras(document: &QaDocument, edit: &DocumentEdit) -> QaDocument {
         // Line breaks as this computer's browser sends them become plain ones.
         changed.heading = some_text(&heading.replace("\r\n", "\n"));
     }
+    if let Some(subtitle) = &edit.subtitle {
+        changed.subtitle = some_text(&subtitle.replace("\r\n", "\n"));
+    }
+    if let Some(numbers) = edit.page_numbers {
+        changed.page_numbers = numbers;
+    }
+    if let Some(footer) = &edit.footer {
+        let line = footer.split_whitespace().collect::<Vec<_>>().join(" ");
+        changed.footer = some_text(&line);
+    }
     if let Some(image) = &edit.heading_image {
         changed.heading_image = Some(image.clone()).filter(|image| !strip(&image.src).is_empty());
     }
@@ -184,6 +214,12 @@ fn with_extras(document: &QaDocument, edit: &DocumentEdit) -> QaDocument {
     }
     if let Some(sheet) = &edit.formula_sheet {
         changed.formula_sheet = some_text(sheet).map(|sheet| strip(&sheet).to_string());
+    }
+    if let Some(position) = edit.name_position {
+        changed.name_position = position;
+    }
+    if let Some(cover) = edit.cover_page {
+        changed.cover_page = cover;
     }
     changed
 }
@@ -202,6 +238,7 @@ struct Original<'a> {
     choices: &'a [QaChoice],
     correct_choice_label: &'a Option<String>,
     correct_choice_labels: &'a [String],
+    select_all: bool,
     answers: &'a [String],
 }
 
@@ -220,6 +257,7 @@ impl<'a> Original<'a> {
             choices: &q.choices,
             correct_choice_label: &q.correct_choice_label,
             correct_choice_labels: &q.correct_choice_labels,
+            select_all: q.select_all,
             answers: &q.answers,
         }
     }
@@ -238,6 +276,7 @@ impl<'a> Original<'a> {
             choices: &s.choices,
             correct_choice_label: &s.correct_choice_label,
             correct_choice_labels: &s.correct_choice_labels,
+            select_all: s.select_all,
             answers: &s.answers,
         }
     }
@@ -250,6 +289,11 @@ fn splice(lines: &mut Vec<String>, start: usize, end: usize, text: String) {
     let start = start.min(lines.len());
     let end = end.max(start).min(lines.len());
     lines.splice(start..end, [text]);
+}
+
+/// Whether a new question or part is "select all": only one with choices is.
+fn new_select_all(edit: &QuestionEdit) -> bool {
+    edit.select_all == Some(true) && edit.choices.as_ref().is_some_and(|c| !c.is_empty())
 }
 
 fn text_code(code: &Option<QaCode>) -> Option<QaCode> {
@@ -358,6 +402,7 @@ fn rendered_parts(
                 choices: part.choices.clone().unwrap_or_default(),
                 correct_choice_label: None,
                 correct_choice_labels: part.correct_choice_labels.clone().unwrap_or_default(),
+                select_all: new_select_all(part),
                 rubric: part.rubric.clone(),
                 images: part.images.clone().unwrap_or_default(),
                 code: text_code(&part.code),
@@ -386,6 +431,7 @@ fn new_question_from(edit: &QuestionEdit) -> QaQuestion {
         choices: edit.choices.clone().unwrap_or_default(),
         correct_choice_label: None,
         correct_choice_labels: edit.correct_choice_labels.clone().unwrap_or_default(),
+        select_all: new_select_all(edit),
         rubric: edit.rubric.clone(),
         images: edit.images.clone().unwrap_or_default(),
         code: text_code(&edit.code),
@@ -798,12 +844,7 @@ pub fn edit_qa_markdown(
             ed.replace_section(node, &["rubric"], &rendered);
         }
         let choices: &[QaChoice] = edit.choices.as_deref().unwrap_or(original.choices);
-        if choices != original.choices {
-            let mut rendered = Vec::new();
-            render_choices(&mut rendered, choices, inner);
-            ed.replace_section(node, &["choices"], &rendered);
-            ed.replace_section(node, &["type"], &[]);
-        }
+        let select_all = edit.select_all.unwrap_or(original.select_all) && !choices.is_empty();
         let original_labels: Vec<String> = if !original.correct_choice_labels.is_empty() {
             original.correct_choice_labels.to_vec()
         } else {
@@ -818,9 +859,31 @@ pub fn edit_qa_markdown(
             .correct_choice_labels
             .as_deref()
             .unwrap_or(&original_labels);
+        // A True/False question may be written as only its answer, "True", with
+        // the two choices implied. Its answer is about to change to a letter or
+        // to nothing, so the choices have to be written down first.
+        let implied = !original.choices.is_empty()
+            && !node
+                .children
+                .iter()
+                .any(|child| section_key(child) == "choices");
+        let write_choices = choices != original.choices
+            || (implied && (labels != original_labels.as_slice() || select_all));
+        if write_choices || select_all != original.select_all {
+            let mut rendered = Vec::new();
+            render_select_all(&mut rendered, select_all, inner);
+            ed.replace_section(node, &["type"], &rendered);
+        }
+        if write_choices {
+            let mut rendered = Vec::new();
+            render_choices(&mut rendered, choices, inner);
+            ed.replace_section(node, &["choices"], &rendered);
+        }
         if edit.answers.as_slice() != original.answers
             || labels != original_labels.as_slice()
             || choices.is_empty() != original.choices.is_empty()
+            // Beside written choices the answer is a letter, not "True".
+            || (implied && write_choices)
         {
             let values: &[String] = if choices.is_empty() {
                 &edit.answers

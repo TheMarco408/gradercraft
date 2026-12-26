@@ -16,8 +16,10 @@ import { useKeySaves } from '@/stores/key-saves';
 
 const fresh = { staleTime: 0 } as const;
 
-/** Re-read the key and anything else built on it. */
+/** Re-read the key and anything else built on it, such as the outline, the
+ * pages per student of its scans, and its line in the assignments list. */
 export async function refreshKey(client: QueryClient, assignmentId: string) {
+  void client.invalidateQueries({ queryKey: ['assignment-summaries'] });
   await client
     .invalidateQueries({ queryKey: ['assignments', assignmentId] })
     .catch(() => undefined);

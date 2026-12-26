@@ -68,7 +68,7 @@ pub fn find_qa_question<'a>(
 
 /// How a question is answered: select-all, one choice, a number or free text.
 pub fn qa_question_type(question: QaItem<'_>) -> QuestionType {
-    if !question.correct_choice_labels().is_empty() {
+    if question.select_all() || !question.correct_choice_labels().is_empty() {
         return QuestionType::MultipleAnswer;
     }
     if !question.choices().is_empty() || question.correct_choice_label().is_some() {

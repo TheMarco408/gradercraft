@@ -632,9 +632,16 @@ html[data-style='modern'] [data-tone='violet'] {
 html[data-style='modern'] [data-tone='amber'] {
   --tone: var(--chart-4);
 }
+html[data-style='modern'] [data-tone='red'] {
+  --tone: var(--danger);
+}
 html[data-style='modern'] .gc-button[data-tone] {
   /* Text is mixed toward the foreground so even amber stays readable. */
-  color: color-mix(in oklab, var(--tone) 70%, var(--foreground));
+  color: color-mix(
+    in oklab,
+    var(--tone) var(--tone-ink, 70%),
+    var(--foreground)
+  );
   border-color: color-mix(in oklab, var(--tone) 40%, var(--border));
   background: color-mix(in oklab, var(--tone) 9%, var(--card));
 }
@@ -647,6 +654,57 @@ html[data-style='modern'] .gc-button[data-tone]:disabled {
   color: var(--muted-foreground);
   border-color: var(--border);
   background: transparent;
+}
+
+/* Create assignment in the Modern style: buttons without a tone are easy to
+   tell from the page too. Classic keeps its plain buttons. */
+html[data-style='modern'] .gc-colored-buttons {
+  /* Less of the tone in the words than elsewhere, for contrast on the tint. */
+  --tone-ink: 55%;
+}
+/* `.border-border` is the outline button, the one with no fill of its own. */
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]) {
+  border-color: var(--input);
+  background: color-mix(in oklab, var(--foreground) 6%, var(--card));
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]):not(:disabled):hover,
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone])[aria-expanded='true'] {
+  background: color-mix(in oklab, var(--foreground) 13%, var(--card));
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]):disabled {
+  border-color: var(--border);
+  background: transparent;
+}
+/* The chosen one of a group, such as the answer type or a picture's size. */
+html[data-style='modern'] .gc-colored-buttons .gc-button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button[aria-pressed='true']
+  .text-muted-foreground {
+  color: inherit;
+}
+html[data-style='modern'] .gc-colored-buttons .gc-setup-toggle {
+  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
+}
+html[data-style='modern'] .gc-colored-buttons .gc-setup-toggle:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, var(--card));
+}
+/* The rules above replace the border that otherwise shows the focus. */
+html[data-style='modern'] .gc-colored-buttons .gc-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 html[data-style='modern'] .gc-organizer-toolbar {

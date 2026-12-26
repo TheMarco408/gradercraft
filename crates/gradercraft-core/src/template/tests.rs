@@ -218,6 +218,9 @@ fn a_version_gets_its_own_template() {
         "- (1 point) a\n  - **Answer**\n    - x\n", "- (1 point) b\n  - **Answer**\n    - y\n"
     );
     let (_dir, course, id) = course_with(&key);
+    course
+        .write(|db| Ok(db.execute("DELETE FROM outlines", [])?))
+        .unwrap();
     let b = generate_template(&course, &id, Some("B"), None).unwrap();
     assert_eq!(b.version, "B");
     assert_eq!(b.versions_with_template, ["B"]);

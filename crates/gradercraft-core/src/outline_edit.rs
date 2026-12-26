@@ -170,6 +170,7 @@ struct Carried {
     choices: Vec<crate::qa::QaChoice>,
     correct_choice_label: Option<String>,
     correct_choice_labels: Vec<String>,
+    select_all: bool,
     rubric: Vec<QaRubricItem>,
     images: Vec<crate::qa::QaImage>,
     code: Option<crate::qa::QaCode>,
@@ -190,6 +191,7 @@ fn carried_from_question(q: &QaQuestion) -> Carried {
         choices: q.choices.clone(),
         correct_choice_label: q.correct_choice_label.clone(),
         correct_choice_labels: q.correct_choice_labels.clone(),
+        select_all: q.select_all,
         rubric: q.rubric.clone(),
         images: q.images.clone(),
         code: q.code.clone(),
@@ -209,6 +211,7 @@ fn carried_from_part(p: &QaSubquestion) -> Carried {
         choices: p.choices.clone(),
         correct_choice_label: p.correct_choice_label.clone(),
         correct_choice_labels: p.correct_choice_labels.clone(),
+        select_all: p.select_all,
         rubric: p.rubric.clone(),
         images: p.images.clone(),
         code: p.code.clone(),
@@ -312,6 +315,7 @@ fn clone_carried(c: &Carried) -> Carried {
         choices: c.choices.clone(),
         correct_choice_label: c.correct_choice_label.clone(),
         correct_choice_labels: c.correct_choice_labels.clone(),
+        select_all: c.select_all,
         rubric: c.rubric.clone(),
         images: c.images.clone(),
         code: c.code.clone(),
@@ -334,6 +338,7 @@ fn blank_question(prompt: String, points: Points) -> QaQuestion {
         choices: Vec::new(),
         correct_choice_label: None,
         correct_choice_labels: Vec::new(),
+        select_all: false,
         rubric: Vec::new(),
         images: Vec::new(),
         code: None,
@@ -357,6 +362,7 @@ fn blank_part(prompt: String, points: Points) -> QaSubquestion {
         choices: Vec::new(),
         correct_choice_label: None,
         correct_choice_labels: Vec::new(),
+        select_all: false,
         rubric: Vec::new(),
         images: Vec::new(),
         code: None,
@@ -392,6 +398,7 @@ fn question_row(item: &OutlineQuestionInput, old: &[QaQuestion]) -> Result<QaQue
             question.choices = c.choices;
             question.correct_choice_label = c.correct_choice_label;
             question.correct_choice_labels = c.correct_choice_labels;
+            question.select_all = c.select_all;
             question.rubric = c.rubric;
             question.images = c.images;
             question.code = c.code;
@@ -413,6 +420,7 @@ fn question_row(item: &OutlineQuestionInput, old: &[QaQuestion]) -> Result<QaQue
             row.choices = c.choices;
             row.correct_choice_label = c.correct_choice_label;
             row.correct_choice_labels = c.correct_choice_labels;
+            row.select_all = c.select_all;
             row.rubric = c.rubric;
             row.images = c.images;
             row.code = c.code;
@@ -1406,5 +1414,34 @@ mod tests {
         let (after, changes) = move_boxes(&saved, "", &cleared, &map).unwrap();
         assert_eq!(changes.questions, ["q1"]);
         assert_eq!(after["questions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_open_choice_question_stays_one_when_the_outline_is_saved() {
+        let key = "---\ntitle: Quiz\n---\n\n- (4 points) One\n  - **Type**\n    - select all\n  - **Choices**\n    - A) x\n    - B) y\n";
+        let old = crate::qa::parse_qa_markdown(key).unwrap().questions;
+        let row = OutlineQuestionInput {
+            title: "Renamed".into(),
+            points: 8.0,
+            boxes: vec![],
+            id: Some("q1".into()),
+            parts: vec![],
+        };
+        let kept = question_row(&row, &old).unwrap();
+        assert!(kept.select_all && crate::qa::QaItem::Question(&kept).awaits_choice());
+        assert_eq!(kept.choices, old[0].choices);
+        // Moved under a question as its part, it is still the same question.
+        let part = OutlinePartInput {
+            title: "Part".into(),
+            points: 4.0,
+            boxes: vec![],
+            id: Some("q1".into()),
+        };
+        let parent = OutlineQuestionInput {
+            id: None,
+            parts: vec![part],
+            ..row
+        };
+        assert!(question_row(&parent, &old).unwrap().subquestions[0].select_all);
     }
 }

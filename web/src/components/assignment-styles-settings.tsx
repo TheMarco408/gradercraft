@@ -1,3 +1,6 @@
+/**
+ * Settings → Assignment styles: the course's looks for generated assignments.
+ */
 import { useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,11 +15,13 @@ import {
 import { describeStyle } from '@/lib/answer-box-options';
 import { errorMessage } from '@/lib/error-message';
 import { ErrorAlert } from './error-alert';
+import { useQuestion } from './question-dialog';
 import { Button } from './ui/button';
 
 /** The course's assignment styles: make, import, export, delete. */
 export function AssignmentStylesSettings() {
   const queryClient = useQueryClient();
+  const { ask, dialog: question } = useQuestion();
   const styles = useQuery(assignmentStylesQuery);
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -44,14 +49,15 @@ export function AssignmentStylesSettings() {
     }
   }
 
-  function remove(style: Pick<AssignmentStyle, 'id' | 'name'>) {
-    if (
-      !window.confirm(
-        `Delete the style ${style.name}? Assignments already made with it keep their look.`
-      )
-    )
-      return;
-    void run(async () => {
+  async function remove(style: Pick<AssignmentStyle, 'id' | 'name'>) {
+    const answer = await ask({
+      title: `Delete the style ${style.name}?`,
+      detail: 'Assignments already made with it keep their look.',
+      stay: 'Keep it',
+      choices: [{ answer: 'delete', label: 'Delete style' }],
+    });
+    if (answer !== 'delete') return;
+    await run(async () => {
       await deleteAssignmentStyle(style.id);
       return `Deleted ${style.name}.`;
     });
@@ -70,6 +76,7 @@ export function AssignmentStylesSettings() {
       className="mt-12 max-w-xl border-t pt-6"
       aria-labelledby="assignment-styles"
     >
+      {question}
       <h2 id="assignment-styles" className="text-base font-semibold">
         Assignment styles
       </h2>
@@ -137,7 +144,7 @@ export function AssignmentStylesSettings() {
                 aria-label={`Delete ${style.name}`}
                 title="Delete"
                 disabled={busy}
-                onClick={() => remove(style)}
+                onClick={() => void remove(style)}
               >
                 <Trash2 aria-hidden="true" />
               </Button>

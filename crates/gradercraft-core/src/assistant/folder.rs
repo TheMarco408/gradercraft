@@ -112,6 +112,9 @@ pub enum TaskStatus {
     Suggested,
     /// Graded before the copy was made.
     Graded,
+    /// A choice question without a correct choice: nothing to grade against
+    /// until the teacher chooses one.
+    Waiting,
 }
 
 /// One answer to look at, with its question.
@@ -159,6 +162,12 @@ impl Task {
         }
         if self.read_by.as_deref() == Some(READ_ROUGHLY) {
             notes.push("The text was read roughly and is often wrong: go by the picture.");
+        }
+        if self.status == TaskStatus::Waiting {
+            notes.push(
+                "The teacher has not chosen the correct choice yet, so this cannot be graded. \
+                 Suggest the answer for the key if you are sure of it.",
+            );
         }
         notes
     }
@@ -243,7 +252,8 @@ impl Folder {
                 purpose,
             }),
             Some(_) => refuse(format!(
-                "{} is a folder for writing an answer key; there is nothing to grade in it.",
+                "{} is a folder for writing an assignment or its answer key; there is nothing to \
+                 grade in it.",
                 root.display()
             )),
             None => refuse(format!(
@@ -375,7 +385,14 @@ impl Folder {
                         grade.rubric_labels,
                         grade.comment,
                     ),
-                    (None, None) => (TaskStatus::Open, None, Vec::new(), String::new()),
+                    (None, None) => {
+                        let status = if question.awaits_choice() {
+                            TaskStatus::Waiting
+                        } else {
+                            TaskStatus::Open
+                        };
+                        (status, None, Vec::new(), String::new())
+                    }
                 };
                 let task = Task {
                     id,
@@ -425,6 +442,7 @@ impl Folder {
                 TaskStatus::Open => progress.open += 1,
                 TaskStatus::Suggested => progress.suggested += 1,
                 TaskStatus::Graded => progress.graded_by_teacher += 1,
+                TaskStatus::Waiting => {}
             }
         }
         students.sort_unstable();
@@ -506,6 +524,13 @@ impl Folder {
             return refuse(format!(
                 "{} was already graded by the teacher or by the key. An assistant never changes \
                  that grade.",
+                task.id
+            ));
+        }
+        if task.question.awaits_choice() {
+            return refuse(format!(
+                "{} has no correct choice in the answer key yet, so it cannot be graded. The \
+                 teacher chooses it first.",
                 task.id
             ));
         }

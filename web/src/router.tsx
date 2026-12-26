@@ -193,47 +193,83 @@ export const scansRoute = createRoute({
   notFoundComponent: RouteNotFound,
 });
 
+/** What the pages that edit the answer key need: the key as text and parsed,
+ * its answer fields and check, and what decides whether it is locked. */
+async function loadAnswerKey(queryClient: QueryClient, assignmentId: string) {
+  const assignment = await requireAssignment(queryClient, assignmentId);
+  const [qa, scans, submissions, source, outline] = await Promise.all([
+    queryClient.fetchQuery({
+      ...assignmentQAQuery(assignmentId),
+      staleTime: 0,
+    }),
+    queryClient.fetchQuery(scansQuery(assignmentId)),
+    queryClient.fetchQuery({
+      ...submissionsQuery(assignmentId),
+      staleTime: 0,
+    }),
+    queryClient.fetchQuery({
+      ...assignmentSourceQuery(assignmentId),
+      staleTime: 0,
+    }),
+    queryClient.fetchQuery({
+      ...outlineQuery(assignmentId),
+      staleTime: 0,
+    }),
+    // Read by the page itself: the answer fields and the key check.
+    queryClient.fetchQuery({
+      ...answerFieldsQuery(assignmentId),
+      staleTime: 0,
+    }),
+    queryClient.fetchQuery({
+      ...keyCheckQuery(assignmentId),
+      staleTime: 0,
+    }),
+  ]);
+  return { assignment, qa, scans, submissions, source, outline };
+}
+
 export const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/assignments/$assignmentId',
   remountDeps: ({ params }) => params.assignmentId,
   loader: async ({ context, params: { assignmentId } }) => {
     const page = OverviewPage.preload?.();
-    const assignment = await requireAssignment(
-      context.queryClient,
-      assignmentId
-    );
-    const [qa, scans, submissions, source, outline] = await Promise.all([
-      context.queryClient.fetchQuery({
-        ...assignmentQAQuery(assignmentId),
-        staleTime: 0,
-      }),
-      context.queryClient.fetchQuery(scansQuery(assignmentId)),
-      context.queryClient.fetchQuery({
-        ...submissionsQuery(assignmentId),
-        staleTime: 0,
-      }),
-      context.queryClient.fetchQuery({
-        ...assignmentSourceQuery(assignmentId),
-        staleTime: 0,
-      }),
-      context.queryClient.fetchQuery({
-        ...outlineQuery(assignmentId),
-        staleTime: 0,
-      }),
-      // Used by the Answers & rubric page: the answer fields and the key check.
-      context.queryClient.fetchQuery({
-        ...answerFieldsQuery(assignmentId),
-        staleTime: 0,
-      }),
-      context.queryClient.fetchQuery({
-        ...keyCheckQuery(assignmentId),
-        staleTime: 0,
-      }),
-      page,
-    ]);
-    return { assignment, qa, scans, submissions, source, outline };
+    const data = await loadAnswerKey(context.queryClient, assignmentId);
+    await page;
+    return data;
   },
+  pendingComponent: AssignmentLoading,
+  errorComponent: RouteError,
+  notFoundComponent: RouteNotFound,
+});
+
+/** The questions, as students see them. The paper of an assignment printed
+ * from the teacher's own PDF is not made from them, so it has no such page. */
+export const questionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/assignments/$assignmentId/questions',
+  remountDeps: ({ params }) => params.assignmentId,
+  beforeLoad: async ({ context, params }) => {
+    // Graders read the key on Answers & rubric.
+    const auth = await context.queryClient.ensureQueryData(authQuery);
+    if (!isInstructor(auth))
+      throw redirect({
+        to: '/assignments/$assignmentId',
+        params,
+        replace: true,
+      });
+  },
+  loader: async ({ context, params }) => {
+    const data = await loadAnswerKey(context.queryClient, params.assignmentId);
+    if (data.outline.versions_with_own_pdf.length)
+      throw redirect({
+        to: '/assignments/$assignmentId',
+        params,
+        replace: true,
+      });
+    return data;
+  },
+  component: lazyRouteComponent(() => import('./routes/questions-page')),
   pendingComponent: AssignmentLoading,
   errorComponent: RouteError,
   notFoundComponent: RouteNotFound,
@@ -517,6 +553,7 @@ export function createAppRouter(queryClient: QueryClient) {
       gradeRoute,
       scansRoute,
       overviewRoute,
+      questionsRoute,
       outlineRoute,
       submissionsRoute,
       reviewRoute,

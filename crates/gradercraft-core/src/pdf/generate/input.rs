@@ -35,6 +35,8 @@ pub struct PartInput {
     pub points: Points,
     pub prompt: String,
     pub choices: Vec<ChoiceInput>,
+    /// Print "Select all that apply." under the question's text.
+    pub select_all: bool,
     pub media: Media,
     /// Writing space in ruled lines.
     pub space: Option<u32>,
@@ -46,6 +48,8 @@ pub struct QuestionInput {
     pub points: Points,
     pub prompt: String,
     pub choices: Vec<ChoiceInput>,
+    /// Print "Select all that apply." under the question's text.
+    pub select_all: bool,
     pub answer_hint: String,
     pub subquestions: Vec<PartInput>,
     pub media: Media,
@@ -61,6 +65,7 @@ impl QuestionInput {
             points,
             prompt: prompt.trim().to_string(),
             choices: Vec::new(),
+            select_all: false,
             answer_hint: String::new(),
             subquestions: Vec::new(),
             media: Media::default(),
@@ -134,6 +139,12 @@ fn choices(source: &[crate::qa::QaChoice]) -> Result<Vec<ChoiceInput>, GenerateE
         .collect()
 }
 
+/// Whether to print "Select all that apply.": for a question marked so whose
+/// text does not already say it.
+fn asks_for_all(select_all: bool, prompt: &str) -> bool {
+    select_all && !prompt.to_lowercase().contains("select all that apply")
+}
+
 /// The hint printed in a free-response question whose answer is a number.
 fn numeric_answer_hint(answers: &[String]) -> String {
     let Some(specs) = parse_numeric_answers(answers) else {
@@ -180,6 +191,7 @@ fn part(
         points: sub.points,
         prompt: sub.prompt.trim().to_string(),
         choices: choices(&sub.choices)?,
+        select_all: asks_for_all(sub.select_all, &sub.prompt),
         media: load_media(
             sub.code.as_ref().map(|c| c.text.as_str()),
             &sub.images,
@@ -240,6 +252,7 @@ pub fn template_questions(
             points: question.points,
             prompt: question.prompt.trim().to_string(),
             choices: choices(&question.choices)?,
+            select_all: asks_for_all(question.select_all, &question.prompt),
             answer_hint,
             subquestions,
             media: load_media(

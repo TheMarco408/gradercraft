@@ -59,8 +59,9 @@ pub use editing::{
 pub use error::{QaEditError, QaErrorLocation, QaLookupError, QaParseError};
 pub use media::{Place, QaCode, QaImage, QaPlacedImage};
 pub use model::{
-    OrderedMap, QaChoice, QaDocument, QaItem, QaLineNote, QaLineNoteKind, QaQuestion,
-    QaRubricFlatOption, QaRubricItem, QaSubquestion, SourceLine, Space,
+    MAX_KEY_FOOTER, NamePosition, OrderedMap, PageNumbers, QaChoice, QaDocument, QaItem,
+    QaLineNote, QaLineNoteKind, QaQuestion, QaRubricFlatOption, QaRubricItem, QaSubquestion,
+    SourceLine, Space,
 };
 pub use parse::{default_subquestion_label, parse_qa_markdown, qa_line_notes};
 pub use points::{Points, format_points, normalize_points};

@@ -53,12 +53,13 @@ mod tests;
 pub use answer_boxes::{AnswerBoxStyle, AnswerSpace, LabelFormat, STANDARD_BOXES};
 pub use built_header::HeaderDetails;
 pub use canvas::{Op, PageOps, Rect};
-pub use header::HeaderExtras;
+pub use header::{FirstPage, HeaderExtras};
 pub use input::{ImageResolver, QuestionInput, template_questions};
 pub use layout::{DrawnPart, DrawnQuestion, Fields, LayoutBox, MappedQuestion, TemplateLayout};
 pub use style::AppliedStyle;
 
-use crate::qa::{QaDocument, QaLookupError};
+use crate::qa::{PageNumbers, QaDocument, QaLookupError};
+use crate::styles::PageFooter;
 
 use constants::{LETTER_H, LETTER_W, PRINT_SAFE_MARGIN};
 use fonts::Fonts;
@@ -110,6 +111,10 @@ pub struct TemplateSpec<'a> {
     pub page_w: f64,
     pub page_h: f64,
     pub start_questions_on_first_page: bool,
+    /// Where the Name lines go and whether page 1 is a cover page, which
+    /// starts the questions on page 2 whatever the field above says. A style's
+    /// own header keeps its printed Name lines.
+    pub first_page: FirstPage,
     pub style: AssignmentStyle,
     /// A style's header, footer and answer boxes; its answer boxes replace
     /// `style.boxes`, and its page size replaces the page size for an own
@@ -118,10 +123,16 @@ pub struct TemplateSpec<'a> {
     /// What a built header fills in; without it the title is `title`. The
     /// standard header prints its date and time limit.
     pub details: Option<HeaderDetails>,
-    /// The heading above the title and the picture by the instructions.
+    /// The heading above the title, the subtitle below it and the picture by
+    /// the instructions.
     pub extras: HeaderExtras,
     /// How many extra answer pages follow the questions.
     pub extra_pages: u32,
+    /// How the pages are numbered; anything but `Number` wins over a style's
+    /// built footer.
+    pub page_numbers: PageNumbers,
+    /// The footer line, which also wins over a style's.
+    pub footer: Option<&'a str>,
     /// The formula sheet for the end: its file's name and bytes.
     pub formula_sheet: Option<(String, Vec<u8>)>,
 }
@@ -135,11 +146,14 @@ impl<'a> TemplateSpec<'a> {
             page_w: LETTER_W,
             page_h: LETTER_H,
             start_questions_on_first_page: true,
+            first_page: FirstPage::default(),
             style: AssignmentStyle::default(),
             applied: None,
             details: None,
             extras: HeaderExtras::default(),
             extra_pages: 0,
+            page_numbers: PageNumbers::default(),
+            footer: None,
             formula_sheet: None,
         }
     }
@@ -155,6 +169,29 @@ fn continued_page_header(title: &str, override_text: Option<&str>) -> String {
         .find(|l| !l.is_empty())
         .unwrap_or("Quiz")
         .to_string()
+}
+
+/// The footer drawn on every page, or `None` for the plain page number the
+/// question pages draw themselves: a style's built footer with what the answer
+/// key says in place of its own, or else the key's footer when it has one.
+fn page_footer(spec: &TemplateSpec<'_>, built: Option<&PageFooter>) -> Option<PageFooter> {
+    let numbers = (!spec.page_numbers.is_default()).then(|| spec.page_numbers.name());
+    let mut footer = match built {
+        Some(footer) => footer.clone(),
+        None if numbers.is_none() && spec.footer.is_none() => return None,
+        None => PageFooter {
+            numbers: PageNumbers::default().name().to_string(),
+            position: "center".to_string(),
+            text: String::new(),
+        },
+    };
+    if let Some(numbers) = numbers {
+        footer.numbers = numbers.to_string();
+    }
+    if let Some(text) = spec.footer {
+        footer.text = text.to_string();
+    }
+    Some(footer)
 }
 
 fn has_sized_space(question: &QuestionInput) -> bool {
@@ -185,6 +222,7 @@ pub fn generate_template_pdf(
     };
     let boxes = &boxes;
     let continued = continued_page_header(spec.title, spec.continued_page_header);
+    let footer = page_footer(spec, built.map(|header| &header.footer));
 
     let mut pages: Vec<PageOps> = vec![PageOps::default()];
     let (start_y, fields) = if let Some(header) = built {
@@ -201,6 +239,7 @@ pub fn generate_template_pdf(
             &values,
             spec.instructions,
             &spec.extras,
+            spec.first_page.name_position,
             &fonts,
         )?
     } else if let Some(own) = own_header {
@@ -217,7 +256,7 @@ pub fn generate_template_pdf(
             &mut pages[0],
             "",
             "",
-            page_w,
+            (page_w, page_h),
             spec.title,
             &spec
                 .details
@@ -226,12 +265,16 @@ pub fn generate_template_pdf(
                 .unwrap_or_default(),
             spec.instructions,
             &spec.extras,
+            spec.first_page,
             &fonts,
         )
     };
-    if !spec.extras.is_empty() && start_y > page_h - PRINT_SAFE_MARGIN {
+    let cover_page = spec.first_page.cover_page;
+    // A cover page holds nothing that could give way, so what runs off it is
+    // refused even without a heading or a picture.
+    if (cover_page || !spec.extras.is_empty()) && start_y > page_h - PRINT_SAFE_MARGIN {
         return Err(GenerateError::Invalid(
-            "The heading, the instructions and their pictures don't fit on page 1. \
+            "The heading, the subtitle, the instructions and their pictures don't fit on page 1. \
              Make a picture smaller or shorten the text."
                 .to_string(),
         ));
@@ -242,7 +285,8 @@ pub fn generate_template_pdf(
     let mut current_start_y = start_y;
     let mut drawn: Vec<DrawnQuestion> = Vec::new();
 
-    if !spec.start_questions_on_first_page && !remaining.is_empty() {
+    let on_first_page = spec.start_questions_on_first_page && !cover_page;
+    if !on_first_page && !remaining.is_empty() {
         page_number = 2;
         let mut page = PageOps::default();
         current_start_y = header::draw_continued_page_header(&mut page, page_w, &continued, &fonts);
@@ -269,7 +313,7 @@ pub fn generate_template_pdf(
             &fonts,
             page_may_be_empty,
             boxes,
-            built.is_none(),
+            footer.is_none(),
         )?;
         if count == 0 && !page_may_be_empty {
             return Err(GenerateError::Invalid(
@@ -301,7 +345,7 @@ pub fn generate_template_pdf(
             &fonts,
         );
         pages.push(page);
-        if built.is_none() {
+        if footer.is_none() {
             let place = pages.len();
             let page = pages.last_mut().expect("just added");
             questions::draw_page_number(page, place, page_w, page_h, &fonts);
@@ -314,18 +358,11 @@ pub fn generate_template_pdf(
         None => Vec::new(),
     };
 
-    if let Some(header) = built {
+    // Drawn last, when the number of pages is known.
+    if let Some(footer) = &footer {
         let total = pages.len() + formula_pages.len();
         for (index, page) in pages.iter_mut().enumerate() {
-            built_header::draw_footer(
-                page,
-                &header.footer,
-                page_w,
-                page_h,
-                index + 1,
-                total,
-                &fonts,
-            );
+            built_header::draw_footer(page, footer, page_w, page_h, index + 1, total, &fonts);
         }
     }
 
@@ -402,6 +439,7 @@ pub fn render_assignment_styled(
     };
     let extras = HeaderExtras {
         heading: document.heading.clone(),
+        subtitle: document.subtitle.clone(),
         heading_image: document
             .heading_image
             .as_ref()
@@ -439,6 +477,10 @@ pub fn render_assignment_styled(
         page_w: LETTER_W,
         page_h: LETTER_H,
         start_questions_on_first_page: document.questions_start_page == 1,
+        first_page: FirstPage {
+            name_position: document.name_position,
+            cover_page: document.cover_page,
+        },
         style,
         applied,
         details: Some(HeaderDetails {
@@ -451,6 +493,8 @@ pub fn render_assignment_styled(
         }),
         extras,
         extra_pages: document.blank_pages,
+        page_numbers: document.page_numbers,
+        footer: document.footer.as_deref(),
         formula_sheet,
     };
     generate_template_pdf(&questions, &spec)

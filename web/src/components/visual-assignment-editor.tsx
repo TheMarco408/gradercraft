@@ -52,9 +52,13 @@ import {
   SortableQuestionList,
   type QuestionListNavigation,
 } from './sortable-question-list';
-import { VisualQuestionEditor } from './visual-question-editor';
+import {
+  VisualQuestionEditor,
+  type EditorView,
+} from './visual-question-editor';
 import { PointsTotalBar } from './points-total-bar';
 import { PageSetup, type PageSetupValues } from './page-setup';
+import { InstructionsPicture } from './setup-picture';
 import { Plus } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -74,6 +78,7 @@ function partFromEdit(edit: QuestionEdit): Part {
     answers: edit.answers,
     choices: edit.choices ?? [],
     correct_choice_labels: edit.correct_choice_labels ?? [],
+    select_all: edit.select_all ?? false,
     rubric: edit.rubric,
     answer_images: edit.answer_images ?? [],
     answer_code: edit.answer_code ?? null,
@@ -94,7 +99,14 @@ function pageSetup(document: QAPreview['document']): PageSetupValues {
     time_limit: document.time_limit ?? '',
     show_date: document.show_date ?? true,
     show_time_limit: document.show_time_limit ?? true,
+    // A key leaves out the usual place, under the title.
+    name_position: document.name_position ?? 'center',
+    cover_page: document.cover_page ?? false,
     heading: document.heading ?? '',
+    subtitle: document.subtitle ?? '',
+    // A key leaves out the usual numbering, a bare "3".
+    page_numbers: document.page_numbers ?? 'number',
+    footer: document.footer ?? '',
     heading_image: document.heading_image ?? {
       src: '',
       alt: '',
@@ -122,7 +134,12 @@ type Metadata = PageSetupValues &
 const keptWhenUnchanged = [
   'show_date',
   'show_time_limit',
+  'name_position',
+  'cover_page',
   'heading',
+  'subtitle',
+  'page_numbers',
+  'footer',
   'heading_image',
   'instructions_image',
   'blank_pages',
@@ -154,9 +171,10 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   onActiveChange,
   source,
   preview,
+  view = 'full',
   disabled,
-  structureLocked,
-  hasOutline = false,
+  structureLocked: lockedByGrades,
+  ownPdf = false,
   scrollElementRef,
   onPending,
   onResult,
@@ -170,17 +188,20 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   sheetName = '',
   onSeePages,
   onSheetNameChange = () => {},
+  styleId,
 }: {
   ref?: Ref<VisualEditorNavigation>;
   onOutlineChange: (entries: OutlineEntry[], version: string) => void;
   onActiveChange: (key: string) => void;
   source: string;
   preview: QAPreview;
+  /** Which half of the key to show; see `EditorView`. */
+  view?: EditorView;
   disabled: boolean;
   structureLocked: boolean;
-  /** Answer boxes drawn on a PDF: they move with their questions on save,
-   * and versions are made on the Outline page. */
-  hasOutline?: boolean;
+  /** Printed from the teacher's own PDF: its answer boxes move with their
+   * questions on save, and versions are made on the Outline page. */
+  ownPdf?: boolean;
   scrollElementRef?: RefObject<HTMLElement | null>;
   onPending: () => void;
   onResult: (result: VisualChange) => void;
@@ -200,7 +221,11 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   /** Opens the printed pages, when GraderCraft makes them. */
   onSeePages?: () => void;
   onSheetNameChange?: (name: string) => void;
+  /** The style the assignment prints in, if it has one. */
+  styleId?: string | null;
 }) {
+  // Questions are added, removed and moved where they are written.
+  const structureLocked = lockedByGrades || view === 'answers';
   // All patches share this baseline until the user switches representation.
   const [baseline] = useState(() => ({ source, preview }));
   const [edits, setEdits] = useState<Record<number, QuestionEdit>>({});
@@ -235,6 +260,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   const [version, setVersion] = useState(versions[0].key);
   const [draggingParent, setDraggingParent] = useState<number | null>();
   const questionListRef = useRef<QuestionListNavigation>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const editorHeaderRef = useRef<HTMLDivElement>(null);
   const versionBarRef = useRef<HTMLDivElement>(null);
   const compact = draggingParent !== undefined;
@@ -402,6 +428,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
       answers: [],
       choices: [],
       correct_choice_labels: [],
+      select_all: false,
       rubric: [],
       answer_images: [],
       // Empty code removes it; null would leave it on the question.
@@ -464,6 +491,8 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
           correct_choice_labels:
             edits[question.source_line!]?.correct_choice_labels ??
             question.correct_choice_labels,
+          select_all:
+            edits[question.source_line!]?.select_all ?? question.select_all,
           subquestions: orderedQuestions(
             [
               ...(question.subquestions ?? []),
@@ -571,7 +600,12 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
     let firstFrame = 0;
     let secondFrame = 0;
     function focusTarget() {
-      let target = document.getElementById(`visual-question-${targetLine}`);
+      // Looked for in this editor only: another page of the assignment can be
+      // kept, hidden, with the same questions.
+      let target =
+        editorRef.current?.querySelector<HTMLElement>(
+          `[id="visual-question-${targetLine}"]`
+        ) ?? null;
       if (!target) return false;
       for (const index of navigation?.rubricPath ?? []) {
         const item: HTMLElement | null = target.querySelector(
@@ -690,6 +724,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
             >
               <VisualQuestionEditor
                 edit={edit}
+                view={view}
                 label={label}
                 collapsed={
                   parent === null &&
@@ -747,7 +782,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
                     : undefined
                 }
                 partsLabel={`${number}a, ${number}b`}
-                dragHandle={dragHandle}
+                dragHandle={view === 'answers' ? null : dragHandle}
                 compact={compact}
                 deferOffscreen={!scrollElementRef && parent === null}
                 disabled={disabled}
@@ -759,7 +794,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
                     : () => {
                         change({ ...edit, remove: true });
                         setUndo({
-                          message: `${label} deleted.${hasOutline ? ' Its answer box goes too when you save.' : ''}`,
+                          message: `${label} deleted.${ownPdf ? ' Its answer box goes too when you save.' : ''}`,
                           restore: [{ ...edit, remove: false }],
                         });
                       }
@@ -767,7 +802,8 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
                 // The check is of the saved key, so a changed question's
                 // note would be out of date.
                 problems={
-                  edits[question.source_line!]
+                  // They are about answers and rubrics.
+                  view === 'questions' || edits[question.source_line!]
                     ? undefined
                     : problems
                         ?.filter(sameQuestion)
@@ -783,7 +819,7 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
                     : undefined
                 }
                 notice={
-                  hasOutline && question.source_line! < 0
+                  ownPdf && question.source_line! < 0
                     ? edit.from_parent
                       ? `Keeps the answer box of Question ${prefix}.`
                       : 'No answer box yet: draw it on the Outline page after saving.'
@@ -798,8 +834,12 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
   }
 
   return (
-    <div id="visual-editor" className="space-y-6">
-      <div ref={editorHeaderRef} className="space-y-4 pt-4">
+    <div ref={editorRef} id="visual-editor" className="space-y-6">
+      <div
+        ref={editorHeaderRef}
+        hidden={view === 'answers'}
+        className="space-y-4 pt-4"
+      >
         <Label className="block space-y-2 text-sm leading-normal">
           <span>Title</span>
           <Input
@@ -810,16 +850,27 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
             }
           />
         </Label>
-        <Label className="block space-y-2 text-sm leading-normal">
-          <span>Instructions</span>
-          <Textarea
-            value={metadata.instructions}
+        <div className="space-y-2">
+          <Label className="block space-y-2 text-sm leading-normal">
+            <span>Instructions</span>
+            <Textarea
+              value={metadata.instructions}
+              disabled={disabled}
+              onChange={(event) =>
+                changeMetadata(() => ({ instructions: event.target.value }))
+              }
+            />
+          </Label>
+          <InstructionsPicture
+            image={metadata.instructions_image}
             disabled={disabled}
-            onChange={(event) =>
-              changeMetadata(() => ({ instructions: event.target.value }))
+            onChange={(change) =>
+              changeMetadata((latest) => ({
+                instructions_image: { ...latest.instructions_image, ...change },
+              }))
             }
           />
-        </Label>
+        </div>
         <PageSetup
           values={metadata}
           disabled={disabled}
@@ -829,48 +880,56 @@ export const VisualAssignmentEditor = memo(function VisualAssignmentEditor({
           onSheetName={onSheetNameChange}
           onSeePages={onSeePages}
           onChange={changeMetadata}
+          scrollElementRef={scrollElementRef}
+          styleId={styleId}
         />
       </div>
-      <VersionBar
-        ref={versionBarRef}
-        versions={versions}
-        questionCounts={questionCounts}
-        selected={version}
-        disabled={disabled}
-        // Versions of a PDF assignment are made on the Outline page.
-        structureLocked={structureLocked || hasOutline}
-        onSelect={setVersion}
-        onChange={(versions) => {
-          revision.current += 1;
-          onPending();
-          setMetadata({ ...metadata, versions });
-        }}
-      />
-      {activeGroup && activeGroup.questions.length > 0 && (
-        <PointsTotalBar
-          questions={activeGroup.questions}
-          versionLabel={activeGroup.label}
-          usualTotal={usualTotal}
+      {(view !== 'answers' || versions.length > 1) && (
+        <VersionBar
+          ref={versionBarRef}
+          versions={versions}
+          questionCounts={questionCounts}
+          selected={version}
           disabled={disabled}
-          canUndo={lastBalance?.version === activeGroup.key}
-          onApply={(result) => {
-            const { edits: balanced, before } = balancedEdits(
-              activeGroup.questions,
-              result,
-              (question) =>
-                edits[question.source_line!] ??
-                questionDraft(question, activeGroup.key)
-            );
-            changeMany(balanced);
-            setLastBalance({ version: activeGroup.key, before });
-          }}
-          onUndo={() => {
-            if (!lastBalance) return;
-            changeMany(undoBalance(lastBalance.before, (line) => edits[line]));
-            setLastBalance(null);
+          // Versions of a PDF assignment are made on the Outline page.
+          structureLocked={structureLocked || ownPdf}
+          onSelect={setVersion}
+          onChange={(versions) => {
+            revision.current += 1;
+            onPending();
+            setMetadata({ ...metadata, versions });
           }}
         />
       )}
+      {view !== 'answers' &&
+        activeGroup &&
+        activeGroup.questions.length > 0 && (
+          <PointsTotalBar
+            questions={activeGroup.questions}
+            versionLabel={activeGroup.label}
+            usualTotal={usualTotal}
+            disabled={disabled}
+            canUndo={lastBalance?.version === activeGroup.key}
+            onApply={(result) => {
+              const { edits: balanced, before } = balancedEdits(
+                activeGroup.questions,
+                result,
+                (question) =>
+                  edits[question.source_line!] ??
+                  questionDraft(question, activeGroup.key)
+              );
+              changeMany(balanced);
+              setLastBalance({ version: activeGroup.key, before });
+            }}
+            onUndo={() => {
+              if (!lastBalance) return;
+              changeMany(
+                undoBalance(lastBalance.before, (line) => edits[line])
+              );
+              setLastBalance(null);
+            }}
+          />
+        )}
       {undo && (
         <p
           role="status"

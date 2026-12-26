@@ -1,8 +1,30 @@
-import { useId, useState } from 'react';
+/**
+ * The Create assignment page: start from a folder or a PDF, have an AI
+ * assistant copy a PDF, or write the questions. An unfinished written assignment is offered again first.
+ */
+import {
+  useEffect,
+  useId,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Link, useRouter } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, FileUp, LoaderCircle, PencilLine } from 'lucide-react';
+import { Bot, FileText, FileUp, LoaderCircle, PencilLine } from 'lucide-react';
+import { authQuery } from '@/api/auth';
+import { newAssignmentFoldersQuery } from '@/api/new-assignment-folders';
 import { serverInfoQuery } from '@/api/server';
+import { CopyPdfWithAssistant } from '@/components/copy-pdf-with-assistant';
+import { DraftOffer } from '@/components/draft-offer';
+import {
+  NewAssignmentDraftKeeper,
+  newAssignmentDraftKey,
+  readDraftText,
+  readNewAssignmentDraft,
+  removeNewAssignmentDraft,
+  subscribeToDrafts,
+} from '@/lib/new-assignment-draft';
 import { FolderIntake } from '@/components/folder-intake';
 import { createAssignmentFromTemplate } from '@/api/outline';
 import { assignmentsQuery } from '@/api/queries';
@@ -29,6 +51,10 @@ import { Label } from '@/components/ui/label';
 export default function NewAssignmentPage() {
   const { write } = newAssignmentRoute.useSearch();
   const canCreate = useCanCreateAssignment();
+  const userId = useQuery(authQuery).data?.user?.id;
+  const draftKey = newAssignmentDraftKey(userId);
+  // Set by "Continue your draft", so the editor opens without asking again.
+  const [continuing, setContinuing] = useState(false);
   if (!canCreate)
     return (
       <PageHeading
@@ -36,53 +62,177 @@ export default function NewAssignmentPage() {
         description={CREATE_INSTRUCTORS_ONLY}
       />
     );
-  return write ? <AssignmentEditor /> : <StartPage />;
+  return write ? (
+    <Writing
+      key={draftKey}
+      draftKey={draftKey}
+      continuing={continuing}
+      onOpened={() => setContinuing(false)}
+    />
+  ) : (
+    <StartPage draftKey={draftKey} onContinue={() => setContinuing(true)} />
+  );
 }
 
-/** Three ways to start: a folder (the person at the server's computer
- * only), a blank PDF, or writing the questions. */
-function StartPage() {
+/** The editor, after asking what to do with a kept draft. It decides once,
+ * when opened: the draft it then writes itself must not bring the offer up. */
+function Writing({
+  draftKey,
+  continuing,
+  onOpened,
+}: {
+  draftKey: string;
+  continuing: boolean;
+  onOpened: () => void;
+}) {
+  const [state, setState] = useState(() => {
+    const draft = readNewAssignmentDraft(draftKey);
+    return draft && !continuing
+      ? { draft }
+      : { keeper: new NewAssignmentDraftKeeper(draftKey, draft) };
+  });
+  // The wish to continue is used up, so a later visit asks again.
+  useEffect(() => onOpened(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (state.keeper) return <AssignmentEditor keeper={state.keeper} />;
+  return (
+    <div className="gc-colored-buttons custom-scrollbar min-h-0 flex-1 overflow-y-auto pb-8">
+      <PageHeading title="Create assignment" />
+      <DraftOffer
+        draft={state.draft}
+        onContinue={() =>
+          setState({
+            keeper: new NewAssignmentDraftKeeper(
+              draftKey,
+              readNewAssignmentDraft(draftKey)
+            ),
+          })
+        }
+        onStartOver={() => {
+          removeNewAssignmentDraft(draftKey);
+          setState({ keeper: new NewAssignmentDraftKeeper(draftKey) });
+        }}
+      />
+    </div>
+  );
+}
+
+/** The ways to start: a folder, a blank PDF, a PDF the teacher's AI assistant
+ * copies, or writing the questions. A folder is only for the person at the
+ * server's computer, and the assistant only for the course's owner there. */
+function StartPage({
+  draftKey,
+  onContinue,
+}: {
+  draftKey: string;
+  onContinue: () => void;
+}) {
+  const router = useRouter();
+  // Read through the store, so the editor's last words, stored as it closed,
+  // are seen.
+  const stored = useSyncExternalStore(subscribeToDrafts, () =>
+    readDraftText(draftKey)
+  );
+  const draft = stored === null ? null : readNewAssignmentDraft(draftKey);
+  /** Open the kept draft in the editor. */
+  const openDraft = () => {
+    onContinue();
+    void router.navigate({
+      to: '/assignments/new',
+      search: { write: true },
+    });
+  };
+  const offer = draft && (
+    <DraftOffer
+      draft={draft}
+      onContinue={openDraft}
+      onStartOver={() => removeNewAssignmentDraft(draftKey)}
+    />
+  );
   const info = useQuery(serverInfoQuery);
   const folders = info.data?.can_open_folders === true;
-  const [upload, setUpload] = useState(false);
-  if (!folders) return <TemplateForm />;
+  // The server gives this list to the course's owner only, so anyone else
+  // is not shown the way that needs it.
+  const assistant = useQuery({
+    ...newAssignmentFoldersQuery,
+    enabled: folders,
+    retry: false,
+  });
+  // The way that is open below the buttons.
+  const [way, setWay] = useState<'upload' | 'assistant' | null>(null);
+  const toggle = (next: 'upload' | 'assistant') =>
+    setWay((open) => (open === next ? null : next));
+  const pdfs = assistant.data?.folders.length ?? 0;
+  if (!folders) return <TemplateForm offer={offer} />;
   return (
-    <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto pb-8">
+    <div className="gc-colored-buttons custom-scrollbar min-h-0 flex-1 overflow-y-auto pb-8">
       <PageHeading
         title="Create assignment"
         description="Start from a folder of this assignment's files, a blank PDF, or questions you write here."
       />
+      {offer}
       <FolderIntake />
       <div className="mt-10 grid max-w-2xl gap-3 border-t pt-6">
         <h2 className="font-medium">Or start another way</h2>
         <div className="flex flex-wrap gap-3">
           <Button
             variant="outline"
-            aria-expanded={upload}
-            onClick={() => setUpload((open) => !open)}
+            data-tone="blue"
+            aria-expanded={way === 'upload'}
+            onClick={() => toggle('upload')}
           >
             <FileUp aria-hidden="true" />
             Upload a PDF
           </Button>
+          {assistant.data && (
+            <Button
+              variant="outline"
+              aria-expanded={way === 'assistant'}
+              onClick={() => toggle('assistant')}
+            >
+              <Bot aria-hidden="true" />
+              Copy a PDF with your AI assistant
+            </Button>
+          )}
           <Button
             variant="outline"
+            data-tone="green"
             render={<Link to="/assignments/new" search={{ write: true }} />}
           >
             <PencilLine aria-hidden="true" />
             Write questions
           </Button>
         </div>
+        {pdfs > 0 && way !== 'assistant' && (
+          <p className="text-sm text-muted-foreground">
+            You gave your assistant {pdfs} {pdfs === 1 ? 'PDF' : 'PDFs'}.
+          </p>
+        )}
       </div>
-      {upload && (
+      {way === 'upload' && (
         <div className="mt-6">
           <TemplateForm embedded />
         </div>
+      )}
+      {way === 'assistant' && assistant.data && (
+        <CopyPdfWithAssistant
+          given={assistant.data}
+          draftKey={draftKey}
+          draft={draft}
+          onOpen={openDraft}
+        />
       )}
     </div>
   );
 }
 
-function TemplateForm({ embedded = false }: { embedded?: boolean }) {
+/** Creating from a blank PDF. `offer` is shown under the page's heading. */
+function TemplateForm({
+  embedded = false,
+  offer,
+}: {
+  embedded?: boolean;
+  offer?: ReactNode;
+}) {
   const router = useRouter();
   const [title, setTitle] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -167,8 +317,8 @@ function TemplateForm({ embedded = false }: { embedded?: boolean }) {
     <div
       className={
         embedded
-          ? 'grid gap-4'
-          : 'custom-scrollbar min-h-0 flex-1 overflow-y-auto pb-8'
+          ? 'gc-colored-buttons grid gap-4'
+          : 'gc-colored-buttons custom-scrollbar min-h-0 flex-1 overflow-y-auto pb-8'
       }
     >
       {embedded ? (
@@ -176,6 +326,7 @@ function TemplateForm({ embedded = false }: { embedded?: boolean }) {
       ) : (
         <PageHeading title="Create assignment" description={description} />
       )}
+      {offer}
       <form
         className="grid max-w-2xl gap-6"
         onSubmit={(event) => {
@@ -341,6 +492,7 @@ function TemplateForm({ embedded = false }: { embedded?: boolean }) {
           </p>
           <Button
             variant="outline"
+            data-tone="green"
             className="justify-self-start"
             render={<Link to="/assignments/new" search={{ write: true }} />}
           >

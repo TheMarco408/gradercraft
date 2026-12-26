@@ -61,6 +61,11 @@ struct Place {
 }
 
 fn place(answer: impl Fn(&Value) -> (u16, Value) + Send + Sync + 'static) -> Place {
+    place_with(KEY, answer)
+}
+
+/// A course whose assignment has this answer key.
+fn place_with(key: &str, answer: impl Fn(&Value) -> (u16, Value) + Send + Sync + 'static) -> Place {
     let dir = tempfile::tempdir().unwrap();
     let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
     let regions = json!({
@@ -70,7 +75,7 @@ fn place(answer: impl Fn(&Value) -> (u16, Value) + Send + Sync + 'static) -> Pla
     });
     course
         .write(|db| {
-            db.execute("INSERT INTO assignments VALUES ('a', 'Quiz', ?1)", [KEY])?;
+            db.execute("INSERT INTO assignments VALUES ('a', 'Quiz', ?1)", [key])?;
             db.execute(
                 "INSERT INTO students VALUES ('1', '20451133', 'Andy', 'Cortes', NULL, 1)",
                 [],
@@ -93,7 +98,7 @@ fn place(answer: impl Fn(&Value) -> (u16, Value) + Send + Sync + 'static) -> Pla
     setup.choose("anthropic", true).unwrap();
     service.set_up.store(true, Ordering::SeqCst);
     let question =
-        crate::submissions::graded_questions(&crate::qa::parse_qa_markdown(KEY).unwrap().questions)
+        crate::submissions::graded_questions(&crate::qa::parse_qa_markdown(key).unwrap().questions)
             [0]
         .id
         .clone();
@@ -389,4 +394,30 @@ fn a_rubric_is_drafted_from_the_answers_after_consent() {
     assert_eq!((drafted.sample_count, drafted.student_count), (1, 1));
     assert_eq!(drafted.rubric[1].points_delta, Some(-1.0));
     assert!(!place.sent()[0].to_string().contains("Andy"));
+}
+
+#[test]
+fn a_choice_question_without_a_correct_choice_is_not_drafted() {
+    let key =
+        "---\ntitle: Quiz\n---\n\n- (2 points) Pick\n  - **Choices**\n    - A) x\n    - B) y\n";
+    let place = place_with(key, |_| {
+        says(json!({"rationale": "", "rubric_labels": ["Incorrect"], "confidence": 0.99}))
+    });
+    let paper = place.paper("Andy Cortes", "20451133", "A", None);
+    let refused = grades::plan(&place.course, "a", &place.setup).unwrap_err();
+    assert!(
+        refused.to_string().contains("Choose the correct choices"),
+        "{refused}"
+    );
+    // Also when a job was planned before the correct choice was taken away.
+    let job = Mutex::new(grades::DraftJob {
+        questions: vec![grades::QuestionRun {
+            question_id: "q1".into(),
+            ..grades::QuestionRun::default()
+        }],
+        ..grades::DraftJob::default()
+    });
+    grades::draft_grades(&place.course, "a", &place.setup, &job, &|| false);
+    assert_eq!(place.answer(paper).points_awarded, None);
+    assert!(place.sent().is_empty());
 }

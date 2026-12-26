@@ -1,10 +1,11 @@
 use super::*;
 use clap::Parser;
 use gradercraft_core::assignments;
-use gradercraft_core::assistant::Program;
 use gradercraft_core::assistant::copies::{self, MakeCopy};
+use gradercraft_core::assistant::{Program, new_assignment};
 use gradercraft_core::course::Course;
 use gradercraft_core::pdf::RenderedPage;
+use gradercraft_core::pdf::generate::{TemplateSpec, generate_template_pdf};
 use gradercraft_core::submissions::{SubmissionDocument, SubmissionQuestion, publish};
 use gradercraft_core::template::add_asset;
 
@@ -174,4 +175,50 @@ fn the_same_work_is_done_through_mcp() {
         (&graded["points"], &graded["status"]),
         (&json!(4.0), &json!("suggested"))
     );
+}
+
+#[test]
+fn an_assistant_copies_a_pdf_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let course = Course::create(&dir.path().join("cs1"), Some("teacher")).unwrap();
+    let pdf = generate_template_pdf(&[], &TemplateSpec::letter("Quiz"))
+        .unwrap()
+        .pdf;
+    let program = Program::this().fenced(true);
+    let made = new_assignment::make(&course, "quiz.pdf", &pdf, &program).unwrap();
+    let folder = PathBuf::from(made.path);
+
+    let shown = say(&folder, &["show-page", "1"]).unwrap();
+    assert!(Path::new(shown.trim_end()).is_file(), "{shown}");
+    assert!(say(&folder, &["show-page", "9"]).is_err());
+    let cut = ["cut-picture", "1", "0.1", "0", "0.5", "0.2", "graph"];
+    let said = say(&folder, &cut).unwrap();
+    assert!(said.contains("](images/graph.png){width=66%}"), "{said}");
+    // A negative number is a number, refused in words the assistant can use.
+    let off = ["cut-picture", "1", "-0.1", "0", "0.5", "0.2", "graph"];
+    let refused = say(&folder, &off).unwrap_err().to_string();
+    assert!(refused.contains("on the page"), "{refused}");
+    for name in ["../x", "a/b"] {
+        let bad = ["cut-picture", "1", "0", "0", "0.5", "0.2", name];
+        assert!(say(&folder, &bad).is_err(), "{name}");
+    }
+
+    // What cut-picture prints is put into the key as it is.
+    let key = format!("---\ntitle: Quiz\n---\n\n- (1 point) What is this?\n{said}");
+    std::fs::write(folder.join("qa.md"), &key).unwrap();
+    assert!(say(&folder, &["check-key", "qa.md"]).is_ok());
+    // Here a missing picture is an error too.
+    std::fs::remove_file(folder.join("images/graph.png")).unwrap();
+    assert!(say(&folder, &["check-key", "qa.md"]).is_err());
+}
+
+#[test]
+fn a_grading_copy_has_no_pdf_to_look_at() {
+    let (_dir, folder) = copy();
+    let cut = ["cut-picture", "1", "0", "0", "1", "1", "graph"];
+    for command in [&["show-page", "1"][..], &cut] {
+        let refused = say(&folder, command).unwrap_err().to_string();
+        assert!(refused.contains("only works in a folder"), "{refused}");
+    }
+    assert!(!folder.join("images/graph.png").exists());
 }

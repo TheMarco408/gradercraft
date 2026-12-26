@@ -129,6 +129,15 @@ pub fn question_structure(document: &QaDocument) -> Vec<(String, Vec<Vec<String>
 /// boxes are tied to positions). Returns the new labels ("Question 2",
 /// "Question 1b", with the version), empty when nothing moved.
 pub fn moved_questions(before: &QaDocument, after: &QaDocument) -> Vec<String> {
+    moved_questions_in(before, after, &outline_versions(after))
+}
+
+/// [`moved_questions`], looking only at `versions`.
+pub(crate) fn moved_questions_in(
+    before: &QaDocument,
+    after: &QaDocument,
+    versions: &[String],
+) -> Vec<String> {
     fn items(document: &QaDocument, version: &str) -> Vec<(String, String)> {
         let mut found = Vec::new();
         for (number, question) in version_questions(document, version).iter().enumerate() {
@@ -149,7 +158,7 @@ pub fn moved_questions(before: &QaDocument, after: &QaDocument) -> Vec<String> {
     let before_versions = outline_versions(before);
     let mut moved = Vec::new();
     for version in outline_versions(after) {
-        if !before_versions.contains(&version) {
+        if !before_versions.contains(&version) || !versions.contains(&version) {
             continue;
         }
         let old: Vec<String> = items(before, &version)
@@ -271,6 +280,17 @@ pub(crate) fn generated_filename(version: &str) -> String {
     }
 }
 
+/// Whether GraderCraft made the PDF that `regions` (a stored region map) is
+/// drawn on from the answer key, rather than the teacher uploading it. A
+/// template saved before that was recorded is told apart by the name generated
+/// ones get.
+pub(crate) fn made_from_key(version: &str, regions: &Value) -> bool {
+    let source = &regions["source"];
+    source["generated"].as_bool().unwrap_or_else(|| {
+        source["filename"].as_str() == Some(generated_filename(version).as_str())
+    })
+}
+
 /// The contract's `AssignmentOutline`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AssignmentOutline {
@@ -328,14 +348,9 @@ impl Regions {
         }
     }
 
-    /// Whether this version's PDF was uploaded by the teacher. A template saved
-    /// before that was recorded is told apart by the name generated ones get.
+    /// Whether this version's PDF was uploaded by the teacher.
     fn is_own_pdf(&self, version: &str) -> bool {
-        let source = &self.value["source"];
-        let generated = source["generated"].as_bool().unwrap_or_else(|| {
-            source["filename"].as_str() == Some(generated_filename(version).as_str())
-        });
-        !generated
+        !made_from_key(version, &self.value)
     }
 
     fn question_count(&self) -> usize {

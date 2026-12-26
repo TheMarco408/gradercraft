@@ -1,7 +1,11 @@
 //! Keeping answer boxes with their questions when the questions change.
 //!
-//! An assignment with an outline has a box on the printed page for each
-//! question that takes an answer. A box names its question by position (`q1`,
+//! This is about assignments printed from a PDF the teacher uploaded. The
+//! outline of a PDF GraderCraft makes is made again when its questions change
+//! (see `template::refresh`), so nothing has to be carried along there.
+//!
+//! Such an assignment has a box on the printed page for each question that
+//! takes an answer. A box names its question by position (`q1`,
 //! `q2a`), so after a question is added, removed or moved the same name can
 //! mean another question. The question editor therefore sends the edits it
 //! made along with the new answer key. They are applied again here to learn
@@ -11,7 +15,7 @@
 //! question in its place are accepted.
 
 use crate::assignments::AssignmentError;
-use crate::outline::{moved_questions, outline_versions, question_structure, version_questions};
+use crate::outline::{moved_questions_in, outline_versions, question_structure, version_questions};
 use crate::outline_edit::question_id;
 use crate::qa::editing::{QuestionEdit, QuestionEdits, edit_qa_markdown};
 use crate::qa::{QaDocument, QaQuestion, parse_qa_markdown, splitlines_keepends};
@@ -23,8 +27,8 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const REOPEN: &str = "This assignment changed. Reopen it before saving.";
 
 /// Why a save that adds or removes questions without the question editor's
-/// edits is refused on an assignment with an outline.
-pub const OUTLINE_MOVED: &str = "This assignment has an outline. Add, remove or reorder questions \
+/// edits is refused on an assignment printed from the teacher's own PDF.
+pub const OUTLINE_MOVED: &str = "This assignment uses your own PDF. Add, remove or reorder questions \
      on the Answers & rubric page (not in the Markdown view), so their answer boxes move with \
      them.";
 
@@ -34,17 +38,24 @@ const UNKNOWN_ORIGIN: &str = "Could not tell which question each one came from."
 /// the old key it was on, or `None` for a new question.
 type Origins = Vec<(String, Vec<Option<usize>>)>;
 
-/// Refuse a key that changes the number, grouping or order of the questions:
-/// for saves that cannot say where each question went.
+/// Refuse a key that changes the number, grouping or order of the questions
+/// of `versions`: for saves that cannot say where each question went. The
+/// versions to name are those whose boxes stay as they are.
 pub(crate) fn require_same_places(
     before: &QaDocument,
     after: &QaDocument,
+    versions: &[String],
 ) -> Result<(), AssignmentError> {
-    if question_structure(before) != question_structure(after) {
+    let structure = |document: &QaDocument| {
+        let mut structure = question_structure(document);
+        structure.retain(|(version, _)| versions.contains(version));
+        structure
+    };
+    if structure(before) != structure(after) {
         return Err(AssignmentError::Conflict(OUTLINE_MOVED.into()));
     }
     // Two questions that swapped places leave the structure unchanged.
-    let moved = moved_questions(before, after);
+    let moved = moved_questions_in(before, after, versions);
     if moved.is_empty() {
         return Ok(());
     }

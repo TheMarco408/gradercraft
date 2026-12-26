@@ -78,6 +78,7 @@ export function OutlineVersions({
       void client.invalidateQueries({
         queryKey: ['assignments', assignmentId],
       });
+      void client.invalidateQueries({ queryKey: ['assignment-summaries'] });
       setAdding(false);
       setRemoving(false);
       await onVersion(next.version);

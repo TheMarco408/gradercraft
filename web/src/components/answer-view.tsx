@@ -147,6 +147,15 @@ export function AnswerView({
               </div>
             )}
           </section>
+          {['multiple_choice', 'multiple_answer'].includes(
+            question.question_type
+          ) &&
+            !question.expected_answers.length && (
+              <p className="text-muted-foreground">
+                This question has no correct choice yet, so its answers are not
+                scored for you. Choose one on Answers & rubric.
+              </p>
+            )}
           {(question.expected_answers.length > 0 ||
             !!question.answer_images?.length ||
             !!question.answer_code?.text.trim()) && (

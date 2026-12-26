@@ -140,13 +140,15 @@ pub struct DraftJob {
 }
 
 /// The ungraded answers, by question, in the order of the papers' questions.
+/// Those to a choice question without a correct choice are left out: the AI
+/// would have to guess which choice is right.
 fn ungraded(
     course: &Course,
     assignment_id: &str,
 ) -> Result<Vec<(String, Vec<Answer>)>, SubmissionError> {
     let mut by_question: Vec<(String, Vec<Answer>)> = Vec::new();
     for answer in all_answers(course, assignment_id)? {
-        if answer.points_awarded.is_some() {
+        if answer.points_awarded.is_some() || answer.question.awaits_choice() {
             continue;
         }
         let id = &answer.question.id;
@@ -184,6 +186,15 @@ pub fn plan(
         })
         .collect();
     if questions.is_empty() {
+        let awaits =
+            |answer: &Answer| answer.points_awarded.is_none() && answer.question.awaits_choice();
+        if all_answers(course, assignment_id)?.iter().any(awaits) {
+            return Err(WorkError::Refused(
+                "The answers left to grade are to choice questions without a correct choice. \
+                 Choose the correct choices in Answers & rubric first."
+                    .into(),
+            ));
+        }
         return Err(WorkError::Refused(
             "Every written answer in this assignment already has a grade.".into(),
         ));

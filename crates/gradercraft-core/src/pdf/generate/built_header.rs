@@ -10,14 +10,16 @@
 //! `{time_limit}` prints as a line to write on. A date or time limit the
 //! teacher hid, and the version of an assignment without versions, print
 //! nothing: the usual word before them ("Date:", "Version") goes too, and a
-//! row with nothing left takes no room. The footer prints the page number on
+//! row with nothing left takes no room. When the answer key puts the name in
+//! a top corner, the Name row is drawn there instead of in its place, and the
+//! other rows start below it. The footer prints the page number on
 //! every page.
 
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use crate::qa::format_points;
+use crate::qa::{NamePosition, format_points};
 use crate::styles::{
     BuiltHeader, FIELD_GAP, FIELD_HEIGHT, HEADER_TOP, HeaderRow, MIN_SIZE, PageFooter, TOKENS,
 };
@@ -26,14 +28,23 @@ use super::GenerateError;
 use super::canvas::{PageOps, Rect};
 use super::constants::*;
 use super::fonts::{FontKind, Fonts};
-use super::header::{HeaderExtras, draw_field_box, draw_heading, draw_instructions};
+use super::header::{
+    CORNER_CLEARANCE, HeaderExtras, SUBTITLE_SIZE, draw_corner_fields, draw_field_box,
+    draw_heading, draw_instructions, draw_subtitle,
+};
 use super::input::QuestionInput;
 use super::layout::Fields;
-use super::questions::{PAGE_NUMBER_FONTSIZE, draw_centered_text, draw_runs};
+use super::questions::{
+    PAGE_NUMBER_FONTSIZE, draw_centered_text, draw_runs, fit_font_size, truncate_text_to_width,
+};
 use super::rich_text::{Line, line_width, parse_rich};
 
 const SLOT_GAP: f64 = 12.0;
 const FOOTER_TEXT_SIZE: f64 = 9.0;
+/// The smallest the footer text is made before it is cut short.
+const FOOTER_MIN_SIZE: f64 = 7.0;
+/// The least room between the footer text and the page number.
+const FOOTER_GAP: f64 = 12.0;
 const FIELD_WIDTH: f64 = 240.0;
 const MAX_HEADER_BOTTOM: f64 = 0.8;
 /// Printed for an empty `{date}` or `{time_limit}`: a line to write on.
@@ -320,7 +331,8 @@ fn draw_name_id(
 }
 
 /// Page 1's header; like `build_info_section`, return where questions start
-/// and where the fields are. The title area is the header's own rows: there
+/// and where the fields are. `name_position` can move the Name row to a top
+/// corner. The title area is the header's own rows: there
 /// is none, so `fields.title` is `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_built_header(
@@ -331,13 +343,38 @@ pub fn draw_built_header(
     values: &HeaderValues,
     instructions: Option<&str>,
     extras: &HeaderExtras,
+    name_position: NamePosition,
     fonts: &Fonts,
 ) -> Result<(f64, Fields), GenerateError> {
     let (x0, x1) = (CONTENT_SIDE_MARGIN, page_w - CONTENT_SIDE_MARGIN);
-    let mut y = draw_heading(page, HEADER_TOP, page_w, extras, fonts);
     let mut name_box = None;
     let mut id_box = None;
-    for row in &header.rows {
+    let mut top = HEADER_TOP;
+    // A corner Name row is drawn first: it decides where the rest may start.
+    if !name_position.is_default()
+        && let Some(row) = header.rows.iter().find(|row| row.kind == "name_id")
+    {
+        let id = row.student_id.then(|| (row.id_label.trim(), ""));
+        let name = (row.name_label.trim(), "");
+        let (name, id) = draw_corner_fields(page, name_position, page_w, name, id, fonts);
+        top = top.max(id.unwrap_or(name).y1 + CORNER_CLEARANCE);
+        name_box = Some(name);
+        id_box = id;
+    }
+    let mut y = draw_heading(page, top, page_w, extras, fonts);
+    // The subtitle goes right below the row that prints the title, or below
+    // all the rows when none does.
+    let title_row = header.rows.iter().position(|row| {
+        row.kind == "text"
+            && [&row.left, &row.center, &row.right]
+                .iter()
+                .any(|text| text.contains("{title}"))
+    });
+    // A little smaller than the title, however large the style prints that.
+    let subtitle_size = title_row.map_or(SUBTITLE_SIZE, |index| {
+        (header.rows[index].size * 0.85).min(SUBTITLE_SIZE)
+    });
+    for (index, row) in header.rows.iter().enumerate() {
         match row.kind.as_str() {
             "text" => {
                 let shown = HeaderRow {
@@ -357,6 +394,8 @@ pub fn draw_built_header(
                 draw_text_row(page, &shown, y, x0, x1, values, fonts);
             }
             "line" => page.line(x0, y + 5.0, x1, y + 5.0, COLOR_BLACK, BOX_LINE),
+            // In a corner the row is already printed and takes no room here.
+            "name_id" if !name_position.is_default() => continue,
             "name_id" => {
                 let found = draw_name_id(page, row, y, x0, x1, fonts);
                 name_box = Some(found.name);
@@ -365,6 +404,12 @@ pub fn draw_built_header(
             _ => {}
         }
         y += row.height();
+        if title_row == Some(index) {
+            y = draw_subtitle(page, y, page_w, subtitle_size, extras, fonts);
+        }
+    }
+    if title_row.is_none() {
+        y = draw_subtitle(page, y, page_w, subtitle_size, extras, fonts);
     }
     if y > page_h * MAX_HEADER_BOTTOM {
         return Err(GenerateError::Invalid(
@@ -383,7 +428,7 @@ pub fn draw_built_header(
     Ok((
         start_y,
         Fields {
-            header: Rect::new(x0, HEADER_TOP, x1, y),
+            header: Rect::new(x0, top, x1, y),
             title: None,
             student_name: name,
             student_id: id_box,
@@ -396,11 +441,13 @@ pub fn page_number_text(numbers: &str, page: usize, total: usize) -> String {
     match numbers {
         "page" => format!("Page {page}"),
         "page_of" => format!("Page {page} of {total}"),
+        "none" => String::new(),
         _ => page.to_string(),
     }
 }
 
-/// The page number, and the footer text on the other side.
+/// The page number, and the footer text on the other side. The text is made
+/// smaller, then cut short with "...", rather than run into the number.
 pub fn draw_footer(
     page: &mut PageOps,
     footer: &PageFooter,
@@ -414,7 +461,9 @@ pub fn draw_footer(
     let baseline = page_h - PRINT_SAFE_MARGIN - PAGE_NUMBER_FONTSIZE * 0.35;
     let number = page_number_text(&footer.numbers, page_number, total);
     let width = fonts.width(&number, PAGE_NUMBER_FONTSIZE, true);
-    if footer.position == "center" {
+    if number.is_empty() {
+        // No page number is asked for.
+    } else if footer.position == "center" {
         draw_centered_text(
             page,
             &number,
@@ -444,7 +493,19 @@ pub fn draw_footer(
     if text.is_empty() {
         return;
     }
-    let text_w = fonts.width(&text, FOOTER_TEXT_SIZE, false);
+    // How wide the text may be without reaching the number.
+    let room = if number.is_empty() {
+        x1 - x0
+    } else if footer.position == "center" {
+        (page_w - width) / 2.0 - FOOTER_GAP - x0
+    } else {
+        x1 - x0 - width - FOOTER_GAP
+    };
+    let size = fit_font_size(&text, room, FOOTER_TEXT_SIZE, FOOTER_MIN_SIZE, false, fonts);
+    // The hundredth of a point keeps a rounding error from cutting a text that
+    // was just sized to fit.
+    let text = truncate_text_to_width(&text, room + 0.01, size, false, fonts);
+    let text_w = fonts.width(&text, size, false);
     let x = if footer.position == "left" {
         x1 - text_w
     } else {
@@ -454,7 +515,7 @@ pub fn draw_footer(
         x,
         baseline,
         &text,
-        FOOTER_TEXT_SIZE,
+        size,
         FontKind::Regular,
         COLOR_FIELD_LABEL,
     );

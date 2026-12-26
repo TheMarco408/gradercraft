@@ -136,6 +136,11 @@ function Body({ question }: { question: Question | Part }) {
               </li>
             );
           })}
+          {!correct.length && (
+            <li className="px-3 py-1 text-muted-foreground italic">
+              No correct choice yet
+            </li>
+          )}
         </ul>
       ) : (
         <div className="gc-key-answer space-y-2 rounded-md border-s-4 border-primary bg-muted px-4 py-3">

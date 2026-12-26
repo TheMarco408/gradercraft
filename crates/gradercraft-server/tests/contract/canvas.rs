@@ -307,7 +307,8 @@ async fn grades_are_sent_once_to_a_connected_canvas() {
 #[tokio::test]
 async fn a_submissions_download_becomes_named_papers() {
     let scratch = Scratch::new(None);
-    let (base, one, _) = assignment_with(&scratch, PRINT_KEY).await;
+    let (base, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let import = format!("{one}/canvas/import");
     let upload =
         async |bytes: Vec<u8>| call_raw(&scratch, "POST", &import, "application/zip", bytes).await;

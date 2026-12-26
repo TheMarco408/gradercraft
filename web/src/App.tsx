@@ -45,6 +45,7 @@ export function App({ children }: PropsWithChildren) {
     Boolean(matchRoute({ to: '/assignments/new' })) ||
     (assignment &&
       (Boolean(matchRoute({ to: '/assignments/$assignmentId' })) ||
+        Boolean(matchRoute({ to: '/assignments/$assignmentId/questions' })) ||
         Boolean(matchRoute({ to: '/assignments/$assignmentId/outline' }))));
   const nothingToGrade = useRouterState({
     select: ({ matches }) =>

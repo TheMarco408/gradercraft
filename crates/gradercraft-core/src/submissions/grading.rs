@@ -23,6 +23,10 @@ pub(super) const ACTOR_BY_KEY: &str = "automated-grading";
 
 const ANALYSIS_LIMIT: usize = 50_000;
 
+/// Why a program may not grade a choice question without a correct choice.
+pub(crate) const NO_CORRECT_CHOICE: &str = "This question has no correct choice yet, so only a person can grade it. Choose the correct \
+     choice in Answers & rubric first.";
+
 /// Whether `actor` is a person rather than a program. Programs save under
 /// fixed names: the answer key as `automated-grading`, the AI as
 /// `automated-grading:` and a role (for example `automated-grading:llm`),
@@ -241,6 +245,12 @@ pub fn save_grade(
             key_changed: false,
             ..before.clone()
         };
+        // Whatever the key's scoring, an AI or an assistant believes, nothing
+        // says which choice is right, so only a person may give this grade.
+        if after.points_awarded.is_some() && before.question.awaits_choice() && !by_a_person(&actor)
+        {
+            return Err(SubmissionError::Invalid(NO_CORRECT_CHOICE.into()));
+        }
         // A person who saves another score or other rubric items than an
         // unreviewed AI grade had has made the grade their own: the AI tag
         // is marked `overridden`, so the paper may go to Canvas. Saving the
@@ -522,7 +532,7 @@ pub(crate) fn score_answers_by_key(
         let Some(edit) = key_grade(answer, &true_false) else {
             continue;
         };
-        if doubtful(course, assignment_id, answer)? {
+        if super::read(course, |db| doubtful(db, assignment_id, answer))? {
             continue;
         }
         match save_grade(
@@ -544,17 +554,15 @@ pub(crate) fn score_answers_by_key(
 
 /// Whether an answer's text was read too poorly to give points for. A circled
 /// choice is scored all the same, and listed under "Needs a look".
-fn doubtful(
-    course: &Course,
+pub(super) fn doubtful(
+    db: &Connection,
     assignment_id: &str,
     answer: &Answer,
 ) -> Result<bool, SubmissionError> {
     if answer.response_source.as_deref() == Some(MARKED_CHOICE) {
         return Ok(false);
     }
-    let paper = super::read(course, |db| {
-        super::stored_document(db, assignment_id, answer.submission_id)
-    })?;
+    let paper = super::stored_document(db, assignment_id, answer.submission_id)?;
     Ok(paper
         .questions
         .iter()

@@ -290,6 +290,7 @@ function Criterion({
             type="button"
             variant="ghost"
             size="icon"
+            data-tone="red"
             disabled={disabled}
             aria-label={`Remove ${name}`}
             title="Remove criterion"
@@ -413,6 +414,7 @@ function CriterionGroup({
             type="button"
             variant="ghost"
             size="icon"
+            data-tone="red"
             disabled={disabled}
             aria-label={`Remove group ${name}`}
             title="Remove the group and keep its criteria"
@@ -774,6 +776,7 @@ function RubricLevel({
             type="button"
             variant="ghost"
             size="icon"
+            data-tone="red"
             disabled={disabled}
             aria-label={`Remove ${item.label}`}
             title={`Remove ${item.label.toLowerCase()}`}
@@ -821,6 +824,7 @@ function RubricLevel({
                 variant="ghost"
                 size="sm"
                 disabled={disabled}
+                data-tone="red"
                 onClick={() => onChange({ ...item, default_comment: null })}
               >
                 Remove it
@@ -1014,6 +1018,7 @@ export function RubricEditor({
           variant="ghost"
           size="sm"
           className="ms-auto"
+          data-tone="red"
           disabled={disabled}
           onClick={() => update([])}
         >

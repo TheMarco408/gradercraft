@@ -9,6 +9,7 @@ use crate::qa::{
     qa_line_notes, quoted,
 };
 use crate::question_moves::{REOPEN, carried_regions, require_same_places};
+use crate::template::{own_pdf_versions, print_key, refresh_generated, store_printed};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -261,18 +262,21 @@ pub(crate) fn source_in(
 }
 
 /// Add an assignment with the answer key `source` (check it with
-/// [`preview_qa`] first).
+/// [`preview_qa`] first), with the PDF and outline of every version.
 pub fn create(course: &Course, source: &str) -> Result<Assignment, AssignmentError> {
     let document = parse_qa_markdown(source)?;
     let assignment = Assignment {
         id: uuid::Uuid::new_v4().to_string(),
         title: title_of(&document),
     };
+    // Before the transaction, so that nobody waits for the PDFs to be made.
+    let printed = print_key(course, None, &document)?;
     course.write(|db| {
         db.execute(
             "INSERT INTO assignments (id, title, source) VALUES (?1, ?2, ?3)",
             [&assignment.id, &assignment.title, source],
         )?;
+        store_printed(db, &assignment.id, &printed)?;
         record_event(db, &assignment.id, "assignment")
     })?;
     Ok(assignment)
@@ -297,9 +301,12 @@ pub(crate) fn scanned(course: &Course, assignment_id: &str) -> Result<bool, Assi
 /// editor started from: if the stored one differs, someone else saved in
 /// between and nothing is written.
 ///
-/// With an outline, `edits` (what the question editor changed to make
-/// `source`) lets questions be added, removed or reordered, their answer boxes
-/// moving with them. Without `edits`, every question must keep its place.
+/// The outline of a PDF GraderCraft makes is made again when the printed page
+/// changed, in the same transaction as the key.
+///
+/// On a PDF the teacher uploaded, `edits` (what the question editor changed to
+/// make `source`) lets questions be added, removed or reordered, their answer
+/// boxes moving with them. Without `edits`, every question must keep its place.
 pub fn update(
     course: &Course,
     assignment_id: &str,
@@ -312,6 +319,10 @@ pub fn update(
         id: assignment_id.to_string(),
         title: title_of(&document),
     };
+    let printed = print_key(course, Some(assignment_id), &document)?;
+    // Held until the key is stored, so no scan is accepted in between and split
+    // by the pages of the old outline.
+    let _guard = crate::scans::coordinate();
     let scanned = scanned(course, assignment_id)?;
     // Any refusal undoes the whole save, so the key and the boxes always match.
     course.write_or_undo(|db| {
@@ -329,9 +340,10 @@ pub fn update(
         if scanned || exists(db, "submissions", assignment_id)? {
             return Err(AssignmentError::Conflict(PAPERS_ARRIVED.into()));
         }
-        if exists(db, "outlines", assignment_id)? {
+        let own = own_pdf_versions(db, assignment_id)?;
+        if !own.is_empty() {
             match edits {
-                Some(edits) => move_boxes(db, assignment_id, &stored, source, edits)?,
+                Some(edits) => move_boxes(db, assignment_id, &own, &stored, source, edits)?,
                 None => {
                     let before = parse_qa_markdown(&stored)?;
                     // A key without questions yet (a blank PDF just uploaded)
@@ -342,7 +354,7 @@ pub fn update(
                         && before.version_questions.is_empty()
                         && document.version_questions.is_empty();
                     if !first_questions {
-                        require_same_places(&before, &document)?;
+                        require_same_places(&before, &document, &own)?;
                     }
                 }
             }
@@ -351,17 +363,19 @@ pub fn update(
             "UPDATE assignments SET title=?1, source=?2 WHERE id=?3",
             [&assignment.title, source, assignment_id],
         )?;
+        store_printed(db, assignment_id, &printed)?;
         record_event(db, assignment_id, "assignment")?;
         Ok(())
     })?;
     Ok(assignment)
 }
 
-/// Store every version's answer boxes under the names their questions have
+/// Store the answer boxes of `versions` under the names their questions have
 /// once `edits` turned the key `stored` into `source`.
 fn move_boxes(
     db: &Connection,
     assignment_id: &str,
+    versions: &[String],
     stored: &str,
     source: &str,
     edits: &QuestionEdits,
@@ -372,6 +386,7 @@ fn move_boxes(
         .collect::<Result<_, _>>()?;
     let regions = rows
         .into_iter()
+        .filter(|(version, _)| versions.contains(version))
         .map(|(version, regions)| {
             serde_json::from_str(&regions)
                 .map(|regions| (version, regions))
@@ -470,7 +485,8 @@ pub fn duplicate_title(title: &str) -> String {
 }
 
 /// Copy an assignment as a new one named `title`, in one transaction: the
-/// answer key (renamed), its outlines, style and scan settings. Scans,
+/// answer key (renamed), its outlines, style and scan settings. The PDF shows
+/// the title, so a PDF GraderCraft makes is then made again for the copy. Scans,
 /// submissions and grades stay behind; pictures are course assets that no
 /// assignment owns, so the copy keeps showing them.
 pub fn duplicate(
@@ -482,7 +498,11 @@ pub fn duplicate(
     if title.is_empty() {
         return Err(AssignmentError::Invalid("Enter an assignment name.".into()));
     }
-    course.write(|db| copy_assignment(db, db, assignment_id, &title))?
+    let copy = course.write(|db| copy_assignment(db, db, assignment_id, &title))??;
+    // The copy is there whatever happens here, so a failure is not an error of
+    // copying: the PDF and boxes it came with still belong together.
+    let _ = refresh_generated(course, &copy.id);
+    Ok(copy)
 }
 
 /// Copy `assignment_id` from the database `old` into `new` as a new
@@ -758,7 +778,7 @@ mod tests {
                     .collect::<Vec<_>>()
                     .join(", ");
                 db.execute(
-                    &format!("INSERT INTO outlines ({names}) VALUES ({marks})"),
+                    &format!("INSERT OR REPLACE INTO outlines ({names}) VALUES ({marks})"),
                     [&made.id],
                 )?;
                 Ok(())
@@ -798,7 +818,7 @@ mod tests {
         course
             .write(|db| {
                 db.execute(
-                    "INSERT INTO outlines (assignment_id, version, template, regions) VALUES (?1, '', 't.pdf', '{\"assignment_title\":\"Quiz 1\",\"pages\":[]}')",
+                    "INSERT OR REPLACE INTO outlines (assignment_id, version, template, regions) VALUES (?1, '', 't.pdf', '{\"assignment_title\":\"Quiz 1\",\"pages\":[]}')",
                     [&made.id],
                 )?;
                 db.execute("INSERT INTO assignment_scan (assignment_id, settings) VALUES (?1, '{}')", [&made.id])?;

@@ -1,33 +1,33 @@
 /**
  * "Page setup" in the question editor: what prints around the questions (date
- * and time limit, a heading, pictures, extra pages and a formula sheet). It
- * starts closed, with one line saying what is set.
+ * and time limit, where the name goes, a cover page, a heading, a subtitle, the
+ * footer, extra pages and a formula sheet). It starts closed, with one line saying what is set, and closes again
+ * when the teacher moves on to something else.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
-  ChevronRight,
-  Eye,
-  ImagePlus,
-  LoaderCircle,
-  Trash2,
-} from 'lucide-react';
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronRight, Eye, LoaderCircle } from 'lucide-react';
+import { assignmentStylesQuery } from '@/api/assignment-styles';
 import { uploadFormulaSheet, formulaSheetUrl } from '@/api/formula-sheets';
-import { questionImageUrl, uploadQuestionImage } from '@/api/question-images';
 import type { DocumentEdit } from '@/api/queries';
+import { useCloseWhenLeft } from '@/hooks/use-close-when-left';
 import { errorMessage } from '@/lib/error-message';
-import {
-  DEFAULT_IMAGE_WIDTH,
-  IMAGE_ACCEPT,
-  IMAGE_SIZES,
-  defaultImageAlt,
-} from '@/lib/image-sizes';
 import { Button } from './ui/button';
+import { SetupPicture } from './setup-picture';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Switch } from './ui/switch';
 import { Textarea } from './ui/textarea';
 
-type Place = NonNullable<DocumentEdit['instructions_image']>['place'];
+type PageNumbers = NonNullable<DocumentEdit['page_numbers']>;
+type NamePosition = NonNullable<DocumentEdit['name_position']>;
 
 /** The fields of an edit that this part of the editor changes. In it, an empty
  * `src` or text means "none", as the server reads it. */
@@ -36,7 +36,16 @@ export type PageSetupValues = {
   time_limit: string;
   show_date: boolean;
   show_time_limit: boolean;
+  /** Where students write their name and ID; `center` is under the title. */
+  name_position: NamePosition;
+  /** Page 1 holds no questions: title, name and instructions only. */
+  cover_page: boolean;
   heading: string;
+  subtitle: string;
+  /** How the pages are numbered; `number`, a bare "3", is the usual way. */
+  page_numbers: PageNumbers;
+  /** One line at the bottom of every page. */
+  footer: string;
   heading_image: NonNullable<DocumentEdit['heading_image']>;
   instructions_image: NonNullable<DocumentEdit['instructions_image']>;
   blank_pages: number;
@@ -45,11 +54,20 @@ export type PageSetupValues = {
 
 const MAX_EXTRA_PAGES = 20;
 
-const places: { value: Place; label: string }[] = [
-  { value: 'above', label: 'Above' },
-  { value: 'below', label: 'Below' },
-  { value: 'left', label: 'Left' },
-  { value: 'right', label: 'Right' },
+/** The longest footer the server accepts: it has to fit on one line. */
+const MAX_FOOTER = 120;
+
+const pageNumberStyles: { value: PageNumbers; label: string }[] = [
+  { value: 'number', label: '3' },
+  { value: 'page', label: 'Page 3' },
+  { value: 'page_of', label: 'Page 3 of 5' },
+  { value: 'none', label: 'None' },
+];
+
+const namePositions: { value: NamePosition; label: string }[] = [
+  { value: 'center', label: 'Under the title' },
+  { value: 'left', label: 'Top left' },
+  { value: 'right', label: 'Top right' },
 ];
 
 /** What is set, in a few words, for the closed line. */
@@ -59,8 +77,18 @@ export function pageSetupSummary(values: PageSetupValues) {
   return [
     shown('Date', values.date, values.show_date),
     shown('Time', values.time_limit, values.show_time_limit),
+    values.name_position === 'center'
+      ? ''
+      : `Name: ${namePositions.find((place) => place.value === values.name_position)?.label.toLowerCase()}`,
+    values.cover_page ? 'Cover page' : '',
     values.heading.trim() || values.heading_image.src ? 'Heading' : '',
-    values.instructions_image.src ? 'Picture' : '',
+    values.subtitle.trim() ? 'Subtitle' : '',
+    values.page_numbers === 'number'
+      ? ''
+      : values.page_numbers === 'none'
+        ? 'No page numbers'
+        : `Numbers: ${pageNumberStyles.find((style) => style.value === values.page_numbers)?.label}`,
+    values.footer.trim() ? 'Footer' : '',
     values.blank_pages
       ? `${values.blank_pages} extra ${values.blank_pages === 1 ? 'page' : 'pages'}`
       : '',
@@ -139,137 +167,19 @@ function Printed({
   );
 }
 
-/** A picture: a button to add one, or its preview, description, size and
- * removal. `children` are settings only this picture has. */
-function Picture({
-  noun,
-  image,
-  disabled,
-  onChange,
-  onRemove,
-  children,
-}: {
-  noun: string;
-  image: { src: string; alt?: string; width?: number };
-  disabled: boolean;
-  onChange: (change: { src?: string; alt?: string; width?: number }) => void;
-  onRemove: () => void;
-  children?: ReactNode;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const url = image.src ? questionImageUrl(image.src) : null;
-
-  async function add(file: File | undefined) {
-    if (!file) return;
-    setBusy(true);
-    setError('');
-    try {
-      const uploaded = await uploadQuestionImage(file);
-      onChange({
-        src: uploaded.src,
-        alt: defaultImageAlt(file.name),
-        width: DEFAULT_IMAGE_WIDTH,
-      });
-    } catch (cause) {
-      setError(errorMessage(cause, 'Could not add the picture.'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+/** Says that a style with the teacher's own header PDF keeps the name lines
+ * printed on it, whatever is chosen here. Nothing for other styles. */
+function OwnHeaderNote({ styleId }: { styleId: string }) {
+  const style = useQuery(assignmentStylesQuery).data?.find(
+    (item) => item.id === styleId
+  );
+  // A header built from rows can be moved; an uploaded one is a picture.
+  if (!style?.header || style.built_header) return null;
   return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        accept={IMAGE_ACCEPT}
-        hidden
-        aria-label={`Choose the ${noun}`}
-        onChange={(event) => {
-          void add(event.target.files?.[0]);
-          event.target.value = '';
-        }}
-      />
-      {!image.src ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled || busy}
-          onClick={() => input.current?.click()}
-        >
-          {busy ? (
-            <LoaderCircle
-              aria-hidden="true"
-              className="motion-safe:animate-spin"
-            />
-          ) : (
-            <ImagePlus aria-hidden="true" />
-          )}
-          Add {noun}
-        </Button>
-      ) : (
-        <div className="flex flex-wrap items-start gap-3">
-          {url && (
-            <img
-              src={url}
-              alt={image.alt || noun}
-              className="max-h-24 max-w-40 border bg-white object-contain"
-            />
-          )}
-          <div className="min-w-48 flex-1 space-y-2">
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label={`Description of the ${noun}`}
-                value={image.alt ?? ''}
-                disabled={disabled}
-                maxLength={200}
-                placeholder="Describe it, for screen readers"
-                onChange={(event) => onChange({ alt: event.target.value })}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={disabled}
-                aria-label={`Remove the ${noun}`}
-                title={`Remove the ${noun}`}
-                onClick={onRemove}
-              >
-                <Trash2 aria-hidden="true" />
-              </Button>
-            </div>
-            <div
-              role="group"
-              aria-label={`Size of the ${noun}`}
-              className="flex w-fit flex-wrap border border-border"
-            >
-              {IMAGE_SIZES.map((size) => (
-                <Button
-                  key={size.key}
-                  type="button"
-                  size="sm"
-                  variant={image.width === size.width ? 'secondary' : 'ghost'}
-                  aria-pressed={image.width === size.width}
-                  disabled={disabled}
-                  onClick={() => onChange({ width: size.width })}
-                >
-                  {size.label}
-                </Button>
-              ))}
-            </div>
-            {children}
-          </div>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </>
+    <p className="text-sm text-muted-foreground">
+      The style “{style.name}” prints your own header, so it decides where the
+      name goes.
+    </p>
   );
 }
 
@@ -331,6 +241,7 @@ function FormulaSheet({
       type="button"
       variant="outline"
       size="sm"
+      data-tone="blue"
       disabled={disabled || busy}
       onClick={() => input.current?.click()}
     >
@@ -375,6 +286,7 @@ function FormulaSheet({
               type="button"
               variant="ghost"
               size="sm"
+              data-tone="red"
               disabled={disabled || busy}
               onClick={() => onChange('', '')}
             >
@@ -404,6 +316,8 @@ export function PageSetup({
   onSheetName,
   onChange,
   onSeePages,
+  scrollElementRef,
+  styleId,
 }: {
   values: PageSetupValues;
   disabled: boolean;
@@ -417,22 +331,46 @@ export function PageSetup({
   ) => void;
   /** Opens the printed pages; left out when the teacher uploaded the PDF. */
   onSeePages?: () => void;
+  /** The box the editor scrolls in, adjusted when Page setup closes itself. */
+  scrollElementRef?: RefObject<HTMLElement | null>;
+  /** The style the assignment prints in, if it has one. */
+  styleId?: string | null;
 }) {
   const id = useId();
   const bodyId = `${id}-body`;
   const [pages, setPages] = useState(String(values.blank_pages || ''));
   const set = (patch: Partial<PageSetupValues>) => onChange(() => patch);
   const summary = pageSetupSummary(values);
+  const sectionRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  useCloseWhenLeft({
+    open,
+    ref: sectionRef,
+    scrollElementRef,
+    onClose: () => onOpenChange(false),
+  });
   return (
-    <section className="@container border">
+    <section
+      ref={sectionRef}
+      className="@container border"
+      onKeyDown={(event) => {
+        // A control that used Escape itself has marked the key as handled.
+        if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenChange(false);
+        toggleRef.current?.focus();
+      }}
+    >
       <div className="flex items-center">
         <h3 className="min-w-0 flex-1">
           <button
+            ref={toggleRef}
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={() => onOpenChange(!open)}
-            className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="gc-setup-toggle flex min-h-11 w-full items-center gap-2 px-3 py-2 text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <ChevronRight
               aria-hidden="true"
@@ -440,7 +378,7 @@ export function PageSetup({
             />
             <span className="shrink-0 font-semibold">Page setup</span>
             <span className="min-w-0 truncate text-sm font-normal text-muted-foreground">
-              {summary || 'Date, heading, pictures, extra pages, formula sheet'}
+              {summary || 'Date, heading, footer, extra pages, formula sheet'}
             </span>
           </button>
         </h3>
@@ -481,6 +419,43 @@ export function PageSetup({
           onValue={(time_limit) => set({ time_limit })}
           onShow={(show_time_limit) => set({ show_time_limit })}
         />
+        <Row name="Name and ID">
+          <div
+            role="group"
+            aria-label="Name and ID"
+            className="flex w-fit flex-wrap border border-border"
+          >
+            {namePositions.map((place) => (
+              <Button
+                key={place.value}
+                type="button"
+                size="sm"
+                variant={
+                  values.name_position === place.value ? 'secondary' : 'ghost'
+                }
+                aria-pressed={values.name_position === place.value}
+                disabled={disabled}
+                onClick={() => set({ name_position: place.value })}
+              >
+                {place.label}
+              </Button>
+            ))}
+          </div>
+          {styleId && <OwnHeaderNote styleId={styleId} />}
+        </Row>
+        <Row name="Cover page">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
+            <Switch
+              checked={values.cover_page}
+              disabled={disabled}
+              aria-label="Cover page"
+              onCheckedChange={(cover_page) => set({ cover_page })}
+            />
+            <span className="text-muted-foreground">
+              Questions start on page 2.
+            </span>
+          </div>
+        </Row>
         <Row name="Heading" htmlFor={`${id}-heading`}>
           <Textarea
             id={`${id}-heading`}
@@ -490,7 +465,7 @@ export function PageSetup({
             className="min-h-16"
             onChange={(event) => set({ heading: event.target.value })}
           />
-          <Picture
+          <SetupPicture
             noun="heading picture"
             image={values.heading_image}
             disabled={disabled}
@@ -506,58 +481,56 @@ export function PageSetup({
             }
           />
         </Row>
-        <Row name="Picture by the instructions">
-          <Picture
-            noun="picture"
-            image={values.instructions_image}
+        <Row name="Subtitle" htmlFor={`${id}-subtitle`}>
+          <Textarea
+            id={`${id}-subtitle`}
+            value={values.subtitle}
             disabled={disabled}
-            onChange={(change) =>
-              onChange((latest) => ({
-                instructions_image: { ...latest.instructions_image, ...change },
-              }))
-            }
-            onRemove={() =>
-              onChange((latest) => ({
-                instructions_image: { ...latest.instructions_image, src: '' },
-              }))
-            }
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm">Place</span>
-              <div
-                role="group"
-                aria-label="Where the picture goes"
-                className="flex border border-border"
-              >
-                {places.map((place) => (
-                  <Button
-                    key={place.value}
-                    type="button"
-                    size="sm"
-                    variant={
-                      values.instructions_image.place === place.value
-                        ? 'secondary'
-                        : 'ghost'
-                    }
-                    aria-pressed={
-                      values.instructions_image.place === place.value
-                    }
-                    disabled={disabled}
-                    onClick={() =>
-                      onChange((latest) => ({
-                        instructions_image: {
-                          ...latest.instructions_image,
-                          place: place.value,
-                        },
-                      }))
-                    }
-                  >
-                    {place.label}
-                  </Button>
-                ))}
-              </div>
+            placeholder="Printed below the title, such as Chapters 1 to 3"
+            className="min-h-16"
+            onChange={(event) => set({ subtitle: event.target.value })}
+          />
+        </Row>
+        <Row name="Footer">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Page numbers</span>
+            <div
+              role="group"
+              aria-label="Page numbers"
+              className="flex flex-wrap border border-border"
+            >
+              {pageNumberStyles.map((style) => (
+                <Button
+                  key={style.value}
+                  type="button"
+                  size="sm"
+                  variant={
+                    values.page_numbers === style.value ? 'secondary' : 'ghost'
+                  }
+                  aria-pressed={values.page_numbers === style.value}
+                  disabled={disabled}
+                  onClick={() => set({ page_numbers: style.value })}
+                >
+                  {style.label}
+                </Button>
+              ))}
             </div>
-          </Picture>
+          </div>
+          <Input
+            aria-label="Footer text"
+            value={values.footer}
+            disabled={disabled}
+            maxLength={MAX_FOOTER}
+            placeholder="Course name or exam rules"
+            onChange={(event) => set({ footer: event.target.value })}
+          />
+          {/* A centered number leaves the text only the room at its left. */}
+          {values.footer.trim() && values.page_numbers !== 'none' && (
+            <p className="text-sm text-muted-foreground">
+              Beside a page number there is room for about 55 characters; longer
+              text is cut. Choose None for more room.
+            </p>
+          )}
         </Row>
         <Row name="Extra pages" htmlFor={`${id}-pages`}>
           <Input

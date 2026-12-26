@@ -454,8 +454,6 @@ fn parse_rejects_bad_multiple_choice() {
     fails_with(dup, "unique labels");
     let gap = "\n- (1 points) Bad multiple choice\n  - **Choices**\n    - A) one\n    - C) two\n  - **Correct**\n    - A\n";
     fails_with(gap, "contiguous labels starting at A");
-    let none = "\n- (1 points) Bad multiple choice\n  - **Choices**\n    - A) one\n    - B) two\n";
-    fails_with(none, "at least one correct option label");
     let wrong = "\n- (1 points) Bad multiple choice\n  - **Choices**\n    - A) one\n    - B) two\n  - **Correct**\n    - C\n";
     let error = fails_with(wrong, "is not one of the defined choices");
     assert_eq!(
@@ -1125,7 +1123,7 @@ fn unknown_type_marker_rejected() {
     );
     assert_eq!(
         error.message,
-        "unknown question type 'essay'; use True/False, Numeric, Multiple Choice, or Free Response"
+        "unknown question type 'essay'; use True/False, Numeric, Multiple Choice, Select All, or Free Response"
     );
 }
 
@@ -1628,5 +1626,222 @@ fn the_format_guides_examples_can_be_read() {
             format!("---\ntitle: T\n---\n\n{example}")
         };
         parse(&text);
+    }
+}
+
+#[test]
+fn subtitle_page_numbers_and_footer_are_read() {
+    let document = parse(
+        "---\ntitle: Quiz\nsubtitle: |\n  Unit 3\n  Show your work\npage_numbers: page_of\nfooter:  Chem   101, Room 4 \n---\n- (1 points) a\n",
+    );
+    assert_eq!(document.subtitle.as_deref(), Some("Unit 3\nShow your work"));
+    assert_eq!(document.page_numbers, PageNumbers::PageOf);
+    assert_eq!(document.footer.as_deref(), Some("Chem 101, Room 4"));
+    // What is written back reads the same.
+    let written = render_qa_markdown(&document);
+    assert!(written.contains("page_numbers: page_of\n"), "{written}");
+    assert_eq!(parse(&written).subtitle, document.subtitle);
+    assert_eq!(parse(&written).footer, document.footer);
+}
+
+#[test]
+fn a_key_without_the_new_fields_reads_and_writes_as_before() {
+    let source = "---\ntitle: Quiz\n---\n\n- (1 point) a\n";
+    let document = parse(source);
+    assert_eq!(document.page_numbers, PageNumbers::Number);
+    assert_eq!((&document.subtitle, &document.footer), (&None, &None));
+    let written = render_qa_markdown(&document);
+    let json = serde_json::to_value(&document).unwrap();
+    for name in ["subtitle", "page_numbers", "footer"] {
+        assert!(!written.contains(name), "{written}");
+        assert!(json.get(name).is_none(), "{name}");
+    }
+    // Writing the default out means the same as leaving it out.
+    let stated = parse("---\ntitle: Quiz\npage_numbers: number\n---\n\n- (1 point) a\n");
+    assert_eq!(stated, document);
+}
+
+#[test]
+fn bad_page_numbers_and_footers_are_refused_with_their_line() {
+    let long = "x".repeat(MAX_KEY_FOOTER + 1);
+    for (line, fragment) in [
+        (
+            "page_numbers: roman".to_string(),
+            "number, page, page_of or none",
+        ),
+        (format!("footer: {long}"), "at most 120 characters"),
+        (
+            "footer: See page 2".to_string(),
+            "leave out \"page\" followed by a number",
+        ),
+    ] {
+        let source = format!("---\ntitle: Quiz\n{line}\n---\n- (1 points) a\n");
+        let error = fails_with(&source, fragment);
+        assert_eq!(error.location.line, Some(3), "{line}");
+    }
+    // Other numbers, and the word "page" alone, are fine.
+    let ok = "x".repeat(MAX_KEY_FOOTER);
+    for footer in [ok.as_str(), "Turn the page", "CHEM 101"] {
+        let source = format!("---\ntitle: Quiz\nfooter: {footer}\n---\n- (1 points) a\n");
+        assert_eq!(parse(&source).footer.as_deref(), Some(footer));
+    }
+}
+
+// ---- choices without an answer, and select all -----------------------------
+
+/// A choice question without a correct choice, one marked select all, and a
+/// part of each kind.
+pub(super) const OPEN_CHOICES: &str = "---
+title: Quiz
+---
+
+- (2 points) Pick one
+  - **Choices**
+    - A) Red
+    - B) Blue
+
+- (2 points) Pick every prime
+  - **Type**
+    - select all
+  - **Choices**
+    - A) 2
+    - B) 4
+    - C) 5
+
+- (4 points) Parts
+  - (2 points) One of them
+    - **Choices**
+      - A) x
+      - B) y
+  - (2 points) All of them
+    - **Type**
+      - select all
+    - **Choices**
+      - A) x
+      - B) y
+";
+
+#[test]
+fn a_choice_question_may_have_no_correct_choice_yet() {
+    let document = parse(OPEN_CHOICES);
+    let (one, all) = (&document.questions[0], &document.questions[1]);
+    let parts = &document.questions[2].subquestions;
+    for (item, kind, select_all) in [
+        (QaItem::Question(one), QuestionType::MultipleChoice, false),
+        (QaItem::Question(all), QuestionType::MultipleAnswer, true),
+        (
+            QaItem::Subquestion(&parts[0]),
+            QuestionType::MultipleChoice,
+            false,
+        ),
+        (
+            QaItem::Subquestion(&parts[1]),
+            QuestionType::MultipleAnswer,
+            true,
+        ),
+    ] {
+        assert!(item.awaits_choice(), "{}", item.id());
+        assert_eq!(item.correct_choice_label(), None);
+        assert!(item.correct_choice_labels().is_empty() && item.answers().is_empty());
+        assert_eq!(
+            (qa_question_type(item), item.select_all()),
+            (kind, select_all)
+        );
+    }
+    // A question that is not a choice question awaits none.
+    let written = parse("- (1 points) Why?\n");
+    assert!(!QaItem::Question(&written.questions[0]).awaits_choice());
+    // An empty section says as little as none.
+    let empty = parse("- (1 points) Q\n  - **Choices**\n    - A) 1\n    - B) 2\n  - **Correct**\n");
+    assert!(QaItem::Question(&empty.questions[0]).awaits_choice());
+}
+
+#[test]
+fn select_all_is_kept_with_one_several_or_no_correct_choices() {
+    let key = |mark: &str, correct: &str| {
+        format!("- (1 points) Q\n{mark}  - **Choices**\n    - A) 1\n    - B) 2\n{correct}")
+    };
+    let nested = "  - **Type**\n    - Select all that apply\n";
+    for mark in [
+        nested,
+        "  - **Type** select all\n",
+        "  - **Type:** Select All\n",
+    ] {
+        for (correct, labels) in [
+            ("", &[][..]),
+            ("  - **Correct**\n    - B\n", &["B"][..]),
+            ("  - **Correct**\n    - B\n    - A\n", &["A", "B"][..]),
+        ] {
+            let question = &parse(&key(mark, correct)).questions[0];
+            assert!(question.select_all, "{mark}");
+            // Never the single label: that would make it a pick-one question.
+            assert_eq!(question.correct_choice_label, None);
+            assert_eq!(question.correct_choice_labels, labels);
+            assert_eq!(
+                qa_question_type(QaItem::Question(question)),
+                QuestionType::MultipleAnswer
+            );
+        }
+    }
+    fails_with(
+        "- (1 points) Q\n  - **Type**\n    - select all\n",
+        "is marked select all, so it needs **Choices**",
+    );
+}
+
+#[test]
+fn a_key_without_select_all_says_nothing_of_it() {
+    let text = "- (2 points) Q\n  - **Choices**\n    - A) 1\n    - B) 2\n  - **Correct**\n    - A\n    - B\n";
+    let document = parse(text);
+    let json = serde_json::to_string(&document).unwrap();
+    assert!(!json.contains("select_all"), "{json}");
+    assert!(render_qa_markdown(&document).ends_with(text));
+    let marked = serde_json::to_value(parse(OPEN_CHOICES)).unwrap();
+    assert_eq!(marked["questions"][1]["select_all"], true);
+    assert_eq!(marked["questions"][0].get("select_all"), None);
+}
+
+#[test]
+fn name_position_and_cover_page_are_read_and_written() {
+    let document = parse_qa_markdown(
+        "---\ntitle: Quiz\nname_position: Right\ncover_page: yes\n---\n- (1 points) a\n",
+    )
+    .unwrap();
+    assert_eq!(document.name_position, NamePosition::Right);
+    assert!(document.cover_page);
+    let written = render_qa_markdown(&document);
+    assert!(
+        written.contains("name_position: right\ncover_page: yes\n"),
+        "{written}"
+    );
+    assert_eq!(parse_qa_markdown(&written).unwrap(), document);
+
+    // The usual choices are not written, even when a key states them.
+    let stated = parse_qa_markdown(
+        "---\ntitle: Quiz\nname_position: center\ncover_page: no\n---\n- (1 point) a\n",
+    )
+    .unwrap();
+    let written = render_qa_markdown(&stated);
+    assert!(!written.contains("name_position"), "{written}");
+    assert!(!written.contains("cover_page"), "{written}");
+}
+
+#[test]
+fn unknown_name_positions_and_cover_pages_are_refused_with_their_line() {
+    for (line, message) in [
+        (
+            "name_position: middle",
+            "name_position: write center, left or right, not 'middle'",
+        ),
+        (
+            "cover_page: maybe",
+            "cover_page: write yes or no, not 'maybe'",
+        ),
+    ] {
+        let error = parse_qa_markdown(&format!("---\ntitle: Quiz\n{line}\n---\n- (1 point) a\n"))
+            .unwrap_err();
+        let text = format!("{error:?}");
+        assert!(text.contains(message), "{text}");
+        assert!(text.contains("line: Some(3)"), "{text}");
     }
 }

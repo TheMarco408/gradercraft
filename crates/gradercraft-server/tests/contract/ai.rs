@@ -375,9 +375,19 @@ async fn an_unfenced_assistant_needs_the_teachers_confirmation() {
     )
     .unwrap();
     let scratch = Scratch { dir, state };
-    let (_, one, course) = assignment_with(&scratch, QUIZ).await;
+    let (whole, one, course) = assignment_with(&scratch, QUIZ).await;
     written(&course, &one, "Ann Lee", "because");
     let base = format!("{one}/assistant");
+
+    let (_, _, pdf) = raw(&scratch, "GET", &format!("{one}/pdf"), Vec::new()).await;
+    let new = format!("{whole}/assistant/new-assignments?filename=a.pdf");
+    for (uri, expected) in [
+        (new.clone(), StatusCode::UNPROCESSABLE_ENTITY),
+        (format!("{new}&confirm_unfenced=true"), StatusCode::CREATED),
+    ] {
+        let (status, said) = call_raw(&scratch, "POST", &uri, "application/pdf", pdf.clone()).await;
+        assert_eq!(status, expected, "{said}");
+    }
 
     let (_, shown) = call(&scratch, "GET", &base, None).await;
     assert_eq!(shown["assistant_fenced"], false);
@@ -485,4 +495,118 @@ async fn a_key_filled_in_by_hand_is_reviewed_before_it_counts() {
     assert_eq!(keys(&done), schema_keys("AssistantLines"));
     let (status, _) = call(&scratch, "POST", &adopt, Some(json!({"name": "other"}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Every route of the folders for copying a PDF into a new assignment.
+#[tokio::test]
+async fn an_assistant_copies_a_pdf_into_a_new_assignment() {
+    use gradercraft_core::assistant::new_assignment::{Cut, Transcription};
+    let scratch = Scratch::new(None);
+    let (base, one, _) = assignment_with(&scratch, QUIZ).await;
+    let folders = format!("{base}/assistant/new-assignments");
+    let send = async |query: &str, bytes: Vec<u8>| {
+        let uri = format!("{folders}{query}");
+        call_raw(&scratch, "POST", &uri, "application/pdf", bytes).await
+    };
+    for (query, bytes, expected) in [
+        ("", b"x".to_vec(), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "?filename=a.txt",
+            b"x".to_vec(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "?filename=a.pdf",
+            b"x".to_vec(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "?filename=a.pdf",
+            vec![0; gradercraft_core::template::MAX_TEMPLATE_BYTES + 1],
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let (status, said) = send(query, bytes).await;
+        assert_eq!((status, keys(&said)), (expected, vec!["detail".into()]));
+    }
+    let (_, _, pdf) = raw(&scratch, "GET", &format!("{one}/pdf"), Vec::new()).await;
+    let (status, made) = send("?filename=Old%20Quiz.PDF", pdf).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(keys(&made), schema_keys("NewAssignmentFolder"));
+    assert_eq!(made["title"], "Old Quiz");
+
+    let (status, listed) = call(&scratch, "GET", &folders, None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(keys(&listed), schema_keys("NewAssignmentFolders"));
+    assert_eq!(listed["folders"], json!([made]));
+    assert_eq!(listed["assistant_fenced"], true);
+
+    // Before the assistant wrote anything, and after.
+    let folder = format!("{folders}/{}", made["name"].as_str().unwrap());
+    let review = format!("{folder}/review");
+    let (status, said) = call(&scratch, "POST", &review, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}");
+    let path = std::path::Path::new(made["path"].as_str().unwrap());
+    let top = Cut {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 0.3,
+    };
+    let work = Transcription::around(path).unwrap();
+    let picture = work.cut_picture(1, top, "graph").unwrap();
+    let key =
+        format!("---\ntitle: Old Quiz\n---\n\n- (3 points) Why?\n  - **Image**\n    - {picture}\n");
+    std::fs::write(path.join("qa.md"), &key).unwrap();
+    let (status, reviewed) = call(&scratch, "POST", &review, None).await;
+    assert_eq!(status, StatusCode::OK, "{reviewed}");
+    assert_eq!(keys(&reviewed), schema_keys("NewAssignmentReview"));
+    assert_eq!(
+        (&reviewed["questions"], &reviewed["total_points"]),
+        (&json!(1), &json!(3.0))
+    );
+    // The editor accepts what came back, and shows its picture.
+    let draft = Some(json!({ "qa_markdown": reviewed["qa_markdown"] }));
+    let (status, shown) = call(&scratch, "POST", &format!("{base}/drafts/preview"), draft).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    let (_, assignments) = call(&scratch, "GET", &format!("{base}/assignments"), None).await;
+    assert_eq!(assignments.as_array().unwrap().len(), 1);
+
+    std::fs::write(path.join("qa.md"), key.replace("graph.png", "gone.png")).unwrap();
+    let (status, reviewed) = call(&scratch, "POST", &review, None).await;
+    assert_eq!(
+        (status, &reviewed["qa_markdown"]),
+        (StatusCode::OK, &Value::Null)
+    );
+    assert_eq!(reviewed["errors"].as_array().unwrap().len(), 1);
+
+    let (status, _) = call(&scratch, "DELETE", &folder, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!path.exists());
+    for (method, uri) in [("DELETE", &folder), ("POST", &review)] {
+        let (status, said) = call(&scratch, method, uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{said}");
+    }
+}
+
+/// An instructor who is not the owner may create assignments, but not have
+/// folders made on the owner's computer.
+#[tokio::test]
+async fn only_the_owner_has_a_pdf_copied_by_an_assistant() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 146", "Courses/a").await;
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let prof = account(&scratch, "prof@school.edu").await;
+    let base = format!("/courses/{course}/api/assistant/new-assignments");
+    for (method, uri) in [
+        ("GET", base.clone()),
+        ("POST", format!("{base}?filename=a.pdf")),
+        ("DELETE", format!("{base}/one")),
+        ("POST", format!("{base}/one/review")),
+    ] {
+        let reply = remote(&scratch, method, &uri, Some(&prof), None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {uri}");
+        let said = reply.body["detail"].as_str().unwrap();
+        assert!(said.contains("who owns this course"), "{said}");
+    }
 }

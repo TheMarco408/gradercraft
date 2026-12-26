@@ -26,9 +26,7 @@ use crate::qa::answer_fields;
 use crate::qa::answer_import::{ImportReview, review_import};
 use crate::qa::media::replace_image_paths;
 use crate::qa::parse_qa_markdown;
-use crate::question_images::{
-    MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, add_question_image, normalize_question_image,
-};
+use crate::question_images::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, normalize_question_image};
 use crate::registry::user_home;
 use crate::styles::STYLE_SUFFIX;
 use crate::template::{add_asset, sha256_hex};
@@ -305,12 +303,24 @@ fn bring_in(
 fn keep_picture(course: &Course, folder: &Path, name: &Path) -> Result<String, String> {
     let too_large = "A picture can be at most 10 MB.";
     let (path, bytes) = read_inside(folder, name, MAX_IMAGE_BYTES, too_large)?;
-    if let Some(extension) = ready_picture(&path, &bytes) {
-        return add_asset(course, &bytes, extension).map_err(|e| e.to_string());
+    let (printable, extension) = printable_picture(&path, bytes)?;
+    add_asset(course, &printable, extension).map_err(|e| e.to_string())
+}
+
+/// The picture `bytes`, read from `path`, as it is kept in a course, and its
+/// extension: checked and made ready to print as an uploaded one is, or as it
+/// is when GraderCraft did that before. Nothing is written.
+///
+/// Fails with a sentence for the teacher when it is no picture that can be
+/// used.
+pub(crate) fn printable_picture(
+    path: &Path,
+    bytes: Vec<u8>,
+) -> Result<(Vec<u8>, &'static str), String> {
+    if let Some(extension) = ready_picture(path, &bytes) {
+        return Ok((bytes, extension));
     }
-    add_question_image(course, &bytes, &path.to_string_lossy())
-        .map(|image| image.src)
-        .map_err(|e| e.to_string())
+    normalize_question_image(&bytes, &path.to_string_lossy()).map_err(|e| e.to_string())
 }
 
 /// The extension of a picture that GraderCraft already made ready to print:

@@ -13,6 +13,13 @@ fn course_with(key: &str) -> (tempfile::TempDir, Course, String) {
     (dir, course, id)
 }
 
+/// Take an assignment's outlines away, as if its PDF could not be made.
+fn without_outlines(course: &Course) {
+    course
+        .write(|db| Ok(db.execute("DELETE FROM outlines", [])?))
+        .unwrap();
+}
+
 fn blank_pdf(pages: usize) -> Vec<u8> {
     let one = generate_template_pdf(&[], &TemplateSpec::letter("Blank"))
         .unwrap()
@@ -95,8 +102,9 @@ fn invalid_stored_settings_fall_back_to_the_defaults() {
 }
 
 #[test]
-fn a_new_assignment_has_no_template_and_waits() {
+fn an_assignment_without_a_template_waits() {
     let (_dir, course, id) = course_with(KEY);
+    without_outlines(&course);
     let setup = scan_setup(&course, &id).unwrap();
     assert_eq!(
         setup,
@@ -170,6 +178,8 @@ fn an_uploaded_template_takes_the_teachers_number() {
 #[test]
 fn bad_changes_are_refused_with_the_reason() {
     let (_dir, course, id) = course_with(VERSIONED);
+    // GraderCraft's own template would refuse every number.
+    without_outlines(&course);
     let pages = |version: &str, count| ScanSetupUpdate {
         pages_per_student: Some(Some(BTreeMap::from([(version.to_string(), count)]))),
         ..Default::default()

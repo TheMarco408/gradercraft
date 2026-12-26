@@ -1784,6 +1784,45 @@ async fn a_draft_is_previewed_with_notes_or_refused_with_where() {
     );
 }
 
+/// The web editor marks a question select all, without a correct choice, and
+/// the key check of the saved assignment says that it is still open.
+#[tokio::test]
+async fn select_all_without_an_answer_is_kept_and_pointed_out() {
+    let scratch = Scratch::new(None);
+    let key =
+        "---\ntitle: Quiz\n---\n\n- (2 points) Primes\n  - **Choices**\n    - A) 2\n    - B) 4\n";
+    let (base, one, _) = assignment_with(&scratch, key).await;
+    let (_, qa) = call(&scratch, "GET", &format!("{one}/qa"), None).await;
+    let question = &qa["document"]["questions"][0];
+    // Left out while it is not set, as in keys written before it existed.
+    assert_eq!(question.get("select_all"), None);
+    let mut edit = serde_json::json!({ "select_all": true });
+    for field in ["source_line", "prompt", "points", "answers", "rubric"] {
+        edit[field] = question[field].clone();
+    }
+    edit["rubric"] = serde_json::json!([]);
+    let (status, result) = call(
+        &scratch,
+        "POST",
+        &format!("{base}/drafts/edit"),
+        Some(serde_json::json!({ "qa_markdown": key, "edits": [edit] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let edited = &result["preview"]["document"]["questions"][0];
+    assert_eq!(edited["select_all"], true);
+    assert_eq!(edited["correct_choice_labels"], serde_json::json!([]));
+    let (_, check) = call(&scratch, "GET", &format!("{one}/key-check"), None).await;
+    let problem = &check["problems"][0];
+    assert_eq!(problem["question_id"], "q1");
+    assert!(
+        problem["message"]
+            .as_str()
+            .unwrap()
+            .contains("no correct choice yet")
+    );
+}
+
 #[tokio::test]
 async fn an_edit_comes_back_with_its_preview_or_why_it_does_not_read() {
     let scratch = Scratch::new(None);
@@ -1924,6 +1963,41 @@ async fn an_edit_comes_back_with_its_preview_or_why_it_does_not_read() {
 }
 
 #[tokio::test]
+async fn a_drafts_pdf_and_layout_answer_in_either_order() {
+    let scratch = Scratch::new(None);
+    let (id, _) = new_course(&scratch).await;
+    let drafts = format!("/courses/{id}/api/drafts");
+    let body = serde_json::json!({ "qa_markdown":
+        "---\ntitle: Quiz\nsubtitle: Unit 3\npage_numbers: page_of\nfooter: Good luck\nname_position: right\ncover_page: yes\n---\n\n- (2 points) a\n" });
+    let body = serde_json::to_vec(&body).unwrap();
+    for order in [["pdf", "layout"], ["layout", "pdf"]] {
+        for name in order {
+            let path = format!("{drafts}/{name}");
+            let request = Request::builder()
+                .method("POST")
+                .uri(&path)
+                .header("host", "127.0.0.1:8100")
+                .header("content-type", "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap();
+            let response = scratch
+                .app("127.0.0.1:50000")
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            if name == "pdf" {
+                assert!(bytes.starts_with(b"%PDF"));
+            } else {
+                let layout: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(keys(&layout), schema_keys("AssignmentLayout"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn points_are_balanced_to_a_total_or_refused_with_why() {
     let scratch = Scratch::new(None);
     let (id, _) = new_course(&scratch).await;
@@ -2027,6 +2101,13 @@ async fn assignment_with(scratch: &Scratch, key: &str) -> (String, String, std::
     assert_eq!(status, StatusCode::CREATED, "{made}");
     let one = format!("{base}/assignments/{}", made["id"].as_str().unwrap());
     (base, one, folder)
+}
+
+/// Take an assignment's outline away, as when its PDF could not be made: every
+/// assignment made from a key has one otherwise.
+fn without_outline(folder: &std::path::Path, one: &str) {
+    let id = one.rsplit('/').next().unwrap().to_string();
+    exec_sql(folder, "DELETE FROM outlines WHERE assignment_id=?1", &[id]);
 }
 
 /// Put a paper with these points per question into the course database.
@@ -3609,7 +3690,8 @@ async fn upload_scan(
 #[tokio::test]
 async fn a_scan_is_uploaded_listed_and_read_back() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
 
     let (status, list) = call(&scratch, "GET", &format!("{one}/scans"), None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
@@ -3704,6 +3786,7 @@ async fn a_scan_is_uploaded_listed_and_read_back() {
 async fn a_scan_upload_that_is_wrong_says_what_is() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let issue = |body: &Value| body["detail"][0].clone();
 
     let (status, body) = upload_scan(&scratch, &one, "", scan_pdf(1)).await;
@@ -3853,7 +3936,8 @@ async fn scan_pages_and_files_that_are_not_there_are_404_or_422() {
 #[tokio::test]
 async fn a_scan_is_removed_restored_and_deleted_against_its_revision() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let pdf = scan_pdf(2);
     let (_, batch) = upload_scan(&scratch, &one, "filename=a.pdf", pdf.clone()).await;
     let id = batch["id"].as_str().unwrap().to_string();
@@ -4404,10 +4488,57 @@ async fn a_question_picture_is_kept_then_printed() {
     );
 }
 
+/// Saving the key is all a teacher does: the outline and the pages per student
+/// of the scans are there after creating, and follow every save.
+#[tokio::test]
+async fn the_outline_and_scan_pages_follow_every_save_of_the_key() {
+    let scratch = Scratch::new(None);
+    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let views = async || {
+        let (status, outline) = call(&scratch, "GET", &format!("{one}/outline"), None).await;
+        assert_eq!(status, StatusCode::OK, "{outline}");
+        let (status, setup) = call(&scratch, "GET", &format!("{one}/scan-setup"), None).await;
+        assert_eq!(status, StatusCode::OK, "{setup}");
+        (outline, setup)
+    };
+    let (outline, setup) = views().await;
+    assert_eq!(outline["versions_with_own_pdf"], serde_json::json!([]));
+    assert_eq!(outline["outline"]["name_box"]["page"], 1);
+    assert_eq!(outline["outline"]["id_box"]["page"], 1);
+    let boxes = |outline: &Value, question: usize| {
+        let boxes = &outline["outline"]["questions"][question]["boxes"];
+        boxes.as_array().unwrap().len()
+    };
+    assert_eq!(boxes(&outline, 0), 1);
+    assert_eq!(
+        (&setup["pages"], &setup["versions"][0]["generated"]),
+        (&serde_json::json!(1), &Value::Bool(true))
+    );
+
+    // A question on a page of its own, saved without the editor's edits.
+    let longer = format!("{QUIZ}- (1 point) Why?\n  - **New page**\n");
+    let save = serde_json::json!({ "qa_markdown": longer, "expected_qa_markdown": QUIZ });
+    let (status, saved) = call(&scratch, "PUT", &one, Some(save)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (outline, setup) = views().await;
+    assert_eq!(boxes(&outline, 1), 1);
+    assert_eq!(setup["pages"], 2);
+
+    // A picture that is not there does not stop the save, but there is no PDF.
+    let broken = format!("{longer}  - **Image**\n    - ![p](assets/gone.png)\n");
+    let save = serde_json::json!({ "qa_markdown": broken, "expected_qa_markdown": longer });
+    let (status, saved) = call(&scratch, "PUT", &one, Some(save)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (outline, setup) = views().await;
+    assert_eq!(outline["template"], Value::Null);
+    assert_eq!(setup["pages"], Value::Null);
+}
+
 #[tokio::test]
 async fn a_template_is_generated_read_replaced_and_refused_once_papers_arrive() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let assignment_id = one.rsplit('/').next().unwrap().to_string();
     let template = format!("{one}/template");
 
@@ -6076,6 +6207,8 @@ async fn a_grader_may_not_delete_a_scan() {
     )
     .unwrap();
     let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    // Without pages per student the scan waits, so it can be deleted at once.
+    without_outline(&folder, &one);
     let (status, batch) = upload_scan(&scratch, &one, "filename=s.pdf", scan_pdf(2)).await;
     assert_eq!(status, StatusCode::OK, "{batch}");
     let url = format!(
@@ -6102,7 +6235,8 @@ async fn a_grader_may_not_delete_a_scan() {
 #[tokio::test]
 async fn how_scans_split_is_read_and_changed_a_field_at_a_time() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let path = format!("{one}/scan-setup");
 
     let (status, setup) = call(&scratch, "GET", &path, None).await;
@@ -6163,7 +6297,8 @@ async fn how_scans_split_is_read_and_changed_a_field_at_a_time() {
 #[tokio::test]
 async fn a_bad_scan_setup_change_says_what_is_wrong() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let path = format!("{one}/scan-setup");
     for (body, message) in [
         (
@@ -6309,7 +6444,8 @@ fn outline_body(before: &Value, change: impl FnOnce(&mut Value)) -> Value {
 #[tokio::test]
 async fn an_outline_is_read_saved_and_refused_when_stale_or_wrong() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, PRINT_KEY).await;
+    let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let outline = format!("{one}/outline");
 
     // Without a template there is nothing to draw on.
@@ -6482,7 +6618,12 @@ async fn answer_boxes_move_with_the_questions_the_editor_changes() {
     const KEY: &str = "---\ntitle: Quiz\n---\n\n- (2 points) Alpha\n- (2 points) Bravo\n  - (1 points) Bravo one\n  - (1 points) Bravo two\n- (2 points) Charlie\n";
     let scratch = Scratch::new(None);
     let (base, one, _) = assignment_with(&scratch, KEY).await;
-    let (status, _) = call(&scratch, "POST", &format!("{one}/template/generate"), None).await;
+    // On the teacher's own PDF: GraderCraft's own is printed again instead.
+    // This one is the same file, so its boxes fit and stay.
+    let template = format!("{one}/template");
+    let (_, _, pdf) = raw(&scratch, "GET", &template, vec![]).await;
+    let mine = format!("{template}?filename=mine.pdf");
+    let (status, _, _) = raw(&scratch, "PUT", &mine, pdf).await;
     assert_eq!(status, StatusCode::OK);
     let before = boxes_of(&scratch, &one).await;
     assert_eq!(
@@ -6559,6 +6700,7 @@ async fn answer_boxes_move_with_the_questions_the_editor_changes() {
 async fn answer_areas_are_found_and_checked() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let assignment_id = one.rsplit('/').next().unwrap().to_string();
     let outline = format!("{one}/outline");
     let check = format!("{outline}/area-check");
@@ -8134,6 +8276,7 @@ async fn only_instructors_mark_a_paper_late_or_add_a_second_one() {
 async fn a_late_paper_without_a_student_is_one_submission() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let assignment = one.rsplit('/').next().unwrap().to_string();
 
     // With no outline there is nothing to cut it with.

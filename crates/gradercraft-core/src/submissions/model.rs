@@ -228,6 +228,18 @@ pub struct Question {
     pub answer_code: Option<QuestionCode>,
 }
 
+impl Question {
+    /// Whether this is a choice question whose correct choice is not chosen
+    /// yet. Without one no answer is right or wrong, so only a person may
+    /// grade it.
+    pub fn awaits_choice(&self) -> bool {
+        matches!(
+            self.question_type,
+            QuestionType::MultipleChoice | QuestionType::MultipleAnswer
+        ) && self.expected_answers.is_empty()
+    }
+}
+
 /// One answer, as graders see and grade it (the contract's `Answer`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Answer {

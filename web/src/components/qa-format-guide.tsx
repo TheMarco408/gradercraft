@@ -5,6 +5,7 @@ import assignment from '@/lib/qa-format/assignment.md?raw';
 import extras from '@/lib/qa-format/extras.md?raw';
 import question from '@/lib/qa-format/question.md?raw';
 import multipleChoice from '@/lib/qa-format/multiple-choice.md?raw';
+import namePage from '@/lib/qa-format/name-page.md?raw';
 import parts from '@/lib/qa-format/parts.md?raw';
 import rubric from '@/lib/qa-format/rubric.md?raw';
 import versions from '@/lib/qa-format/versions.md?raw';
@@ -35,13 +36,29 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
     title: 'Heading, date and extra pages',
     description: (
       <>
-        All optional. <Code>heading</Code> prints above the title. The date and
-        time limit print unless <Code>show_date</Code> or{' '}
-        <Code>show_time_limit</Code> says <Code>no</Code>.{' '}
-        <Code>blank_pages</Code> adds extra answer pages after the questions.
+        All optional. <Code>heading</Code> prints above the title and{' '}
+        <Code>subtitle</Code> below it. The date and time limit print unless{' '}
+        <Code>show_date</Code> or <Code>show_time_limit</Code> says{' '}
+        <Code>no</Code>. <Code>blank_pages</Code> adds extra answer pages after
+        the questions. <Code>page_numbers</Code> (<Code>number</Code>,{' '}
+        <Code>page</Code>, <Code>page_of</Code> or <Code>none</Code>) and{' '}
+        <Code>footer</Code> set what prints at the bottom of each page.
       </>
     ),
     example: extras,
+  },
+  {
+    title: 'Name and cover page',
+    description: (
+      <>
+        <Code>name_position</Code> puts the Name and Student ID lines under the
+        title (<Code>center</Code>, the default) or in the top <Code>left</Code>{' '}
+        or <Code>right</Code> corner of page 1. <Code>cover_page: yes</Code>{' '}
+        makes page 1 a cover, with the header centred and the questions on page
+        2. The two can be combined.
+      </>
+    ),
+    example: namePage,
   },
   {
     title: 'Question',
@@ -59,7 +76,9 @@ const sections: { title: string; description: ReactNode; example: string }[] = [
     description: (
       <>
         Label choices A, B, C in order under <Code>**Choices**</Code>. List each
-        correct label under <Code>**Correct**</Code>.
+        correct label under <Code>**Correct**</Code>, or leave it out until you
+        have chosen: the question is not scored before that. Add{' '}
+        <Code>**Type** select all</Code> to print “Select all that apply.”
       </>
     ),
     example: multipleChoice,

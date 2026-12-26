@@ -484,3 +484,40 @@ fn page_number_formats_read_back_as_the_page() {
     assert_eq!(page_number_text("page", 3, 5), "Page 3");
     assert_eq!(page_number_text("page_of", 3, 5), "Page 3 of 5");
 }
+
+#[test]
+fn a_subtitle_goes_under_a_teachers_own_header() {
+    let mut document = key(1);
+    document.subtitle = Some("Unit 3".into());
+    document.heading = Some("Lincoln".into());
+    let applied = own(style(|_| {}));
+    let a = render_assignment_styled(
+        &document,
+        None,
+        None,
+        AssignmentStyle::default(),
+        Some(&applied),
+    )
+    .unwrap();
+    let y = |wanted: &str| {
+        a.page_ops[0]
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Text { text, y, .. } if text.contains(wanted) => Some(*y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let plain = render(1, &applied);
+    let header_bottom = applied
+        .style
+        .header
+        .as_ref()
+        .unwrap()
+        .points(612.0, 792.0)
+        .3;
+    assert!(y("Unit 3") > header_bottom && y("Unit 3") < y("Lincoln"));
+    assert_eq!(a.layout.fields.title, plain.layout.fields.title);
+    assert!(a.layout.drawn[0].rect.y0 > plain.layout.drawn[0].rect.y0);
+}

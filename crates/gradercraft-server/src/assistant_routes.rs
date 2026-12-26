@@ -1,6 +1,6 @@
 //! The teacher's own AI assistant under `/courses/{id}/api`: the copies and
-//! answer-key folders it works in, and taking its work into the course. The
-//! rules live in `gradercraft_core::assistant`; these routes only translate
+//! answer-key folders it works in, taking its work into the course, and the
+//! folders in which it copies a PDF into a new assignment. The rules live in `gradercraft_core::assistant`; these routes only translate
 //! HTTP. Folders are made on the computer GraderCraft runs on, so everything
 //! here is for the course's owner.
 
@@ -19,10 +19,11 @@ use axum::{
     routing::{delete, get, post},
 };
 use gradercraft_core::assistant::copies::{self, MakeCopy};
-use gradercraft_core::assistant::{AssistantError, Program, key_folder};
+use gradercraft_core::assistant::{AssistantError, Program, key_folder, new_assignment};
 use gradercraft_core::course::Course;
 use gradercraft_core::key_file::MAX_KEY_FILE_BYTES;
 use gradercraft_core::submissions::{AgentGrades, merge_agent_work};
+use gradercraft_core::template::MAX_TEMPLATE_BYTES;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -31,8 +32,17 @@ use std::time::Duration;
 
 pub fn routes() -> Router<crate::AppState> {
     let one = |rest: &str| format!("/api/assignments/{{assignment_id}}/{rest}");
+    let new = |rest: &str| format!("/api/assistant/new-assignments{rest}");
     let copy = |rest: &str| one(&format!("assistant/copies/{{name}}{rest}"));
     Router::new()
+        .route(
+            &new(""),
+            get(new_assignments)
+                .post(make_new_assignment)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(&new("/{name}"), delete(delete_new_assignment))
+        .route(&new("/{name}/review"), post(review_new_assignment))
         .route(&one("assistant"), get(overview))
         .route(&one("assistant/leftovers"), get(leftovers))
         .route(
@@ -184,7 +194,11 @@ async fn delete_copy(
     Path((_, id, name)): CopyPath,
 ) -> Response {
     let gone = move |course: &Course| copies::delete(course, &id, &name);
-    let done = owner(&opened, &caller, StatusCode::OK, gone).await;
+    emptied(owner(&opened, &caller, StatusCode::OK, gone).await)
+}
+
+/// The answer to a deletion: nothing when it worked, else why it did not.
+fn emptied(done: Response) -> Response {
     if done.status().is_success() {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -296,6 +310,22 @@ async fn use_key(
     done
 }
 
+/// The `filename` an upload must come with.
+fn filename(query: &mut HashMap<String, String>) -> Result<String, Response> {
+    query.remove("filename").ok_or_else(|| {
+        validation(vec![json!({
+            "type": "missing", "loc": ["query", "filename"], "msg": "Field required",
+            "input": null,
+        })])
+    })
+}
+
+/// `confirm_unfenced=true`: the teacher's answer to the warning given where
+/// the assistant is not fenced.
+fn confirmed(query: &HashMap<String, String>) -> bool {
+    query.get("confirm_unfenced").is_some_and(|v| v == "true")
+}
+
 /// A folder with the assignment and the copy the teacher filled in by hand.
 async fn handwritten(
     State(state): State<crate::AppState>,
@@ -308,11 +338,9 @@ async fn handwritten(
     if let Err(refusal) = caller.require_owner(GIVE) {
         return refusal;
     }
-    let Some(filename) = query.remove("filename") else {
-        return validation(vec![json!({
-            "type": "missing", "loc": ["query", "filename"], "msg": "Field required",
-            "input": null,
-        })]);
+    let filename = match filename(&mut query) {
+        Ok(filename) => filename,
+        Err(refusal) => return refusal,
     };
     if !filename.to_lowercase().ends_with(".pdf") {
         return detail(
@@ -325,10 +353,7 @@ async fn handwritten(
         Ok(pdf) => pdf,
         Err(refusal) => return refusal,
     };
-    // `confirm_unfenced=true`: the teacher's answer to the warning given
-    // where the assistant is not fenced.
-    let confirmed = query.get("confirm_unfenced").is_some_and(|v| v == "true");
-    let program = program(&state, confirmed);
+    let program = program(&state, confirmed(&query));
     let make = move |course: &Course| key_folder::make(course, &id, Some(&pdf), &program);
     owner(&opened, &caller, StatusCode::CREATED, make).await
 }
@@ -340,6 +365,69 @@ async fn review_key(
     Path((_, id, name)): CopyPath,
 ) -> Response {
     let review = move |course: &Course| key_folder::review(course, &id, &name);
+    owner(&opened, &caller, StatusCode::OK, review).await
+}
+
+// ----- A new assignment from a PDF -----
+
+const COPY_PDF: &str = "have an AI assistant copy a PDF into a new assignment";
+
+/// The folders made for new assignments of this course.
+async fn new_assignments(
+    State(state): State<crate::AppState>,
+    Extension(opened): Opened,
+    Extension(caller): Caller,
+) -> Response {
+    let program = program(&state, false);
+    let list = move |course: &Course| Ok(new_assignment::list(course, &program));
+    owner(&opened, &caller, StatusCode::OK, list).await
+}
+
+/// Make a folder for the PDF in the body.
+async fn make_new_assignment(
+    State(state): State<crate::AppState>,
+    Extension(opened): Opened,
+    Extension(caller): Caller,
+    Query(mut query): Query<HashMap<String, String>>,
+    body: Body,
+) -> Response {
+    // Before the upload is read.
+    if let Err(refusal) = caller.require_owner(COPY_PDF) {
+        return refusal;
+    }
+    let filename = match filename(&mut query) {
+        Ok(filename) => filename,
+        Err(refusal) => return refusal,
+    };
+    let pdf = match upload(body, MAX_TEMPLATE_BYTES, new_assignment::TOO_LARGE).await {
+        Ok(pdf) => pdf,
+        Err(refusal) => return refusal,
+    };
+    let program = program(&state, confirmed(&query));
+    let make = move |course: &Course| new_assignment::make(course, &filename, &pdf, &program);
+    owner(&opened, &caller, StatusCode::CREATED, make).await
+}
+
+/// The path of one folder: the course and the folder's name.
+type NewPath = Path<(String, String)>;
+
+async fn delete_new_assignment(
+    Extension(opened): Opened,
+    Extension(caller): Caller,
+    Path((_, name)): NewPath,
+) -> Response {
+    let gone = move |course: &Course| new_assignment::delete(course, &name);
+    emptied(owner(&opened, &caller, StatusCode::OK, gone).await)
+}
+
+/// The key the assistant wrote, ready for the editor. Only its pictures are
+/// kept in the course, so this is a POST although it creates no assignment.
+async fn review_new_assignment(
+    Extension(opened): Opened,
+    Extension(caller): Caller,
+    Path((_, name)): NewPath,
+) -> Response {
+    let review = move |course: &Course| new_assignment::review(course, &name);
     owner(&opened, &caller, StatusCode::OK, review).await
 }
 

@@ -17,6 +17,7 @@ use crate::qa::{
 };
 use crate::question_moves::require_same_places;
 use crate::submissions::{UnusableGrade, carry_to_key};
+use crate::template::{PrintedKey, own_pdf_versions, print_key, refresh_generated, store_printed};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -80,28 +81,25 @@ fn write_key(
     Ok(())
 }
 
-/// Store `source` as the answer key of an assignment with no submissions.
-/// The questions of an assignment with an outline must stay the same, so its
+/// Store `source` as the answer key of an assignment with no submissions, and
+/// the outlines of the PDFs GraderCraft makes from it (`printed`).
+/// On a PDF the teacher uploaded the questions must stay the same, so its
 /// boxes stay with them.
 fn store_key(
     db: &Connection,
     assignment_id: &str,
     stored: &str,
     source: &str,
+    printed: &PrintedKey,
 ) -> Result<(), AssignmentError> {
     let document = parse_qa_markdown(source)?;
-    let has_outline = db
-        .query_row(
-            "SELECT 1 FROM outlines WHERE assignment_id=?1 LIMIT 1",
-            [assignment_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if has_outline {
-        require_same_places(&parse_qa_markdown(stored)?, &document)?;
+    let own = own_pdf_versions(db, assignment_id)?;
+    if !own.is_empty() {
+        require_same_places(&parse_qa_markdown(stored)?, &document, &own)?;
     }
-    write_key(db, assignment_id, source, &document)
+    write_key(db, assignment_id, source, &document)?;
+    store_printed(db, assignment_id, printed)?;
+    Ok(())
 }
 
 /// Each version's writing space and page breaks: what the papers were printed
@@ -158,6 +156,10 @@ fn require_same_paper(before: &QaDocument, after: &QaDocument) -> Result<(), Ass
     Ok(())
 }
 
+/// Why a save is refused when the last paper went while it was made: trying
+/// again saves it with its outline.
+const PAPERS_GONE: &str = "Submissions were removed while this was being saved. Save again.";
+
 /// `PUT .../answer-key`: replace a whole answer key. `expected` is the key
 /// the caller started from; `actor` is the signed-in person, `None` for the
 /// course's owner. With papers, their grades follow the new key.
@@ -168,6 +170,17 @@ pub fn replace_key(
     expected: &str,
     actor: Option<&str>,
 ) -> Result<AnswerKeyReplaced, AssignmentError> {
+    // With papers the printed page stays, so there is nothing to print. A key
+    // that does not read is refused below, in the order callers rely on.
+    let printed = match parse_qa_markdown(source) {
+        Ok(document) if !has_papers(course, assignment_id)? => {
+            Some(print_key(course, Some(assignment_id), &document)?)
+        }
+        _ => None,
+    };
+    // Held until the key is stored, so no scan is accepted in between and split
+    // by the pages of the old outline.
+    let _guard = crate::scans::coordinate();
     // Scans count as started work, as submissions do.
     let scanned = crate::assignments::scanned(course, assignment_id)?;
     course.write_or_undo(|db| {
@@ -180,7 +193,11 @@ pub fn replace_key(
             ));
         }
         if !scanned && !has_submissions(db, assignment_id)? {
-            store_key(db, assignment_id, &stored, source)?;
+            // The last paper was removed since the check above.
+            let Some(printed) = &printed else {
+                return Err(AssignmentError::Conflict(PAPERS_GONE.into()));
+            };
+            store_key(db, assignment_id, &stored, source, printed)?;
             return Ok(AnswerKeyReplaced::default());
         }
         require_same_paper(&parse_qa_markdown(&stored)?, &document)?;
@@ -224,7 +241,14 @@ pub fn edit_rubric(
     change: &RubricChange,
     actor: Option<&str>,
 ) -> Result<RubricEditResult, AssignmentError> {
-    course.write_or_undo(|db| edit_rubric_in(db, assignment_id, question_id, change, actor))
+    let done =
+        course.write_or_undo(|db| edit_rubric_in(db, assignment_id, question_id, change, actor))?;
+    if done.changed {
+        // A rubric is not printed, so this only makes an outline that is
+        // missing. The rubric is saved either way: a failure is not its error.
+        let _ = refresh_generated(course, assignment_id);
+    }
+    Ok(done)
 }
 
 fn edit_rubric_in(
@@ -309,15 +333,21 @@ fn require_unlocked(course: &Course, assignment_id: &str) -> Result<(), Assignme
     }
 }
 
-/// Save a key whose versions changed, keeping each outline with its version.
+/// Save a key whose versions changed, keeping each outline with its version
+/// and making those of the PDFs GraderCraft prints again.
 fn change_versions(
     course: &Course,
     assignment_id: &str,
-    source: &str,
+    document: &QaDocument,
     expected: &str,
     renamed: &[(&str, &str)],
     removed: Option<&str>,
 ) -> Result<(), AssignmentError> {
+    let source = &render_qa_markdown(document);
+    let printed = print_key(course, Some(assignment_id), document)?;
+    // As in `replace_key`: no scan may arrive between this check and the write.
+    let _guard = crate::scans::coordinate();
+    let scanned = crate::assignments::scanned(course, assignment_id)?;
     course.write(|db| {
         let Some(stored) = stored_source(db, assignment_id).map_err(into_course)? else {
             return Ok(Err(AssignmentError::NotFound));
@@ -352,6 +382,10 @@ fn change_versions(
                 )?;
             }
         }
+        // Scanned papers were printed already: their outline has to stay.
+        if !scanned {
+            store_printed(db, assignment_id, &printed)?;
+        }
         record_event(db, assignment_id, "assignment")?;
         Ok(Ok(()))
     })?
@@ -373,14 +407,7 @@ pub fn create_version(
     } else {
         Vec::new()
     };
-    change_versions(
-        course,
-        assignment_id,
-        &render_qa_markdown(&updated),
-        &source,
-        &renamed,
-        None,
-    )?;
+    change_versions(course, assignment_id, &updated, &source, &renamed, None)?;
     let last = updated.versions.last().cloned();
     assignment_outline(course, assignment_id, last.as_deref())
 }
@@ -395,14 +422,7 @@ pub fn delete_version(
     require_unlocked(course, assignment_id)?;
     let document = parse_qa_markdown(&source)?;
     let updated = remove_version(&document, version).map_err(AssignmentError::Invalid)?;
-    change_versions(
-        course,
-        assignment_id,
-        &render_qa_markdown(&updated),
-        &source,
-        &[],
-        Some(version),
-    )?;
+    change_versions(course, assignment_id, &updated, &source, &[], Some(version))?;
     assignment_outline(course, assignment_id, None)
 }
 
@@ -577,11 +597,11 @@ mod tests {
     #[test]
     fn versions_are_added_and_removed_with_their_outlines() {
         let (_dir, course, id) = course_with_quiz();
-        // An outline stored for the unversioned key follows it to version A.
+        // The teacher's own outline of the unversioned key follows it to version A.
         course
             .write(|db| {
                 db.execute(
-                    "INSERT INTO outlines (assignment_id, version, template, regions) VALUES (?1, '', 't.pdf', \
+                    "INSERT OR REPLACE INTO outlines (assignment_id, version, template, regions) VALUES (?1, '', 't.pdf', \
                      '{\"source\": {\"filename\": \"t.pdf\", \"sha256\": \"ab\", \"pages\": 2}, \
                      \"fields\": {\"name\": {\"page\": 1, \"bbox\": [0.1, 0.1, 0.5, 0.1]}}, \
                      \"questions\": [{\"id\": \"q1\", \"number\": 1, \"page\": 1, \
@@ -594,9 +614,11 @@ mod tests {
         let outline = create_version(&course, &id, "B", Some("A")).unwrap();
         assert_eq!(outline.version, "B");
         assert_eq!(outline.versions, ["A", "B"]);
-        assert_eq!(outline.versions_with_template, ["A"]);
-        assert_eq!(outline.versions_with_regions, ["A"]);
-        assert!(outline.template.is_none());
+        // Version B has a PDF of its own at once, printed from its questions.
+        assert_eq!(outline.versions_with_template, ["A", "B"]);
+        assert_eq!(outline.versions_with_regions, ["A", "B"]);
+        assert_eq!(outline.versions_with_own_pdf, ["A"]);
+        assert_eq!(outline.template.unwrap().filename, "template-B.pdf");
         assert_eq!(outline.outline.questions.len(), 1);
         let first = assignment_outline(&course, &id, Some("A")).unwrap();
         assert_eq!(first.template.unwrap().page_count, 2);
@@ -610,7 +632,8 @@ mod tests {
 
         let outline = delete_version(&course, &id, "A").unwrap();
         assert_eq!(outline.versions, ["B"]);
-        assert!(outline.versions_with_template.is_empty());
+        assert_eq!(outline.versions_with_template, ["B"]);
+        assert!(outline.versions_with_own_pdf.is_empty());
         assert!(matches!(
             delete_version(&course, &id, "B"),
             Err(AssignmentError::Invalid(m)) if m == "An assignment needs at least one version."
@@ -1021,5 +1044,151 @@ mod graded_tests {
         assert!(cleared.rubric_labels.is_empty());
         assert_eq!(cleared.points_awarded, None);
         assert_eq!(cleared.question.rubric.len(), 4);
+    }
+
+    /// What makes B the correct choice of q1.
+    const CORRECT_B: &str = "  - **Correct**\n    - B\n";
+
+    impl Graded {
+        /// As `new`, but q1 has no correct choice yet and three students
+        /// circled B, circled A, and wrote "B" that was read poorly.
+        fn open() -> (Self, i64, i64) {
+            let mut graded = Self::new();
+            let open = KEY.replace(CORRECT_B, "");
+            // A new assignment, so that its papers come in with the open key.
+            graded.id = assignments::create(&graded.course, &open).unwrap().id;
+            let publish_one = |text: &str, source: &str, sure: f64, name: &str| {
+                let read = SubmissionDocument {
+                    questions: vec![SubmissionQuestion {
+                        question_id: "q1".into(),
+                        response_text: text.into(),
+                        response_source: Some(source.into()),
+                        response_confidence: Some(sure),
+                        ..SubmissionQuestion::default()
+                    }],
+                    ..SubmissionDocument::default()
+                };
+                publish(&graded.course, &graded.id, read, &HashMap::new(), name).unwrap()
+            };
+            let right = publish_one("B", MARKED_CHOICE, 90.0, "one");
+            let wrong = publish_one("A", MARKED_CHOICE, 90.0, "two");
+            let poor = publish_one("B", crate::submissions::READ_BY_AI, 5.0, "three");
+            graded.paper = right;
+            (graded, wrong, poor)
+        }
+
+        fn points(&self, paper: i64) -> Option<f64> {
+            answer(&self.course, &self.id, paper, "q1")
+                .unwrap()
+                .points_awarded
+        }
+
+        /// Try to grade q1 of `paper` as `actor`.
+        fn grade_as(&self, paper: i64, labels: &[&str], actor: Option<&str>) -> Result<(), String> {
+            let before = answer(&self.course, &self.id, paper, "q1").unwrap();
+            let edit = GradeEdit {
+                request_id: uuid::Uuid::new_v4(),
+                expected_context_revision: before.context_revision,
+                expected_revision: before.revision,
+                rubric_labels: labels.iter().map(|l| (*l).to_string()).collect(),
+                analysis: String::new(),
+                score_mode: ScoreMode::Rubric,
+                points_awarded: None,
+                confirm_assigned: false,
+            };
+            save_grade(&self.course, &self.id, paper, "q1", &edit, actor)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn a_question_without_a_correct_choice_is_scored_only_by_a_person() {
+        let (graded, wrong, poor) = Graded::open();
+        for paper in [graded.paper, wrong, poor] {
+            assert_eq!(score_by_key(&graded.course, &graded.id, paper).unwrap(), 0);
+            assert_eq!(graded.points(paper), None);
+        }
+        // Not by the key, an AI or an assistant, whatever they think.
+        for actor in ["automated-grading", "automated-grading:llm", "agent:copy"] {
+            for label in ["Correct", "Incorrect"] {
+                let refused = graded.grade_as(wrong, &[label], Some(actor)).unwrap_err();
+                assert!(refused.contains("no correct choice yet"), "{refused}");
+            }
+        }
+        assert_eq!(graded.points(wrong), None);
+        graded.grade_as(wrong, &["Incorrect"], None).unwrap();
+        assert_eq!(graded.points(wrong), Some(0.0));
+    }
+
+    #[test]
+    fn the_answer_chosen_later_scores_the_papers_already_read() {
+        let (graded, wrong, poor) = Graded::open();
+        let choices = "    - B) Blue\n";
+        let done = graded
+            .change(choices, &format!("{choices}{CORRECT_B}"))
+            .unwrap();
+        assert_eq!((done.refreshed, done.regraded), (3, 2));
+        assert_eq!(graded.points(graded.paper), Some(2.0));
+        assert_eq!(graded.points(wrong), Some(0.0));
+        // Read too poorly to give points for, as on a new paper.
+        assert_eq!(graded.points(poor), None);
+        assert!(graded.actors().iter().all(|by| by == "automated-grading"));
+
+        // Another answer scores them again, as any changed key does.
+        graded
+            .change("**Correct**\n    - B", "**Correct**\n    - A")
+            .unwrap();
+        assert_eq!(graded.points(graded.paper), Some(0.0));
+        assert_eq!(graded.points(wrong), Some(2.0));
+
+        // Taken away again, nobody is left marked wrong or right by it.
+        graded.change("  - **Correct**\n    - A\n", "").unwrap();
+        for paper in [graded.paper, wrong, poor] {
+            let now = answer(&graded.course, &graded.id, paper, "q1").unwrap();
+            assert_eq!((now.points_awarded, now.rubric_labels.len()), (None, 0));
+        }
+        // And back, they are scored once more.
+        graded
+            .change(choices, &format!("{choices}{CORRECT_B}"))
+            .unwrap();
+        assert_eq!(graded.points(graded.paper), Some(2.0));
+        assert_eq!(graded.points(wrong), Some(0.0));
+    }
+
+    #[test]
+    fn choosing_the_answer_later_leaves_what_a_person_decided() {
+        let (graded, wrong, _) = Graded::open();
+        // One grade given, and one given and taken back.
+        graded.grade_as(graded.paper, &["Incorrect"], None).unwrap();
+        graded.grade_as(wrong, &["Correct"], None).unwrap();
+        graded.grade_as(wrong, &[], None).unwrap();
+        let choices = "    - B) Blue\n";
+        let done = graded
+            .change(choices, &format!("{choices}{CORRECT_B}"))
+            .unwrap();
+        assert_eq!(done.regraded, 0);
+        assert_eq!(graded.points(graded.paper), Some(0.0));
+        assert_eq!(graded.points(wrong), None);
+    }
+
+    #[test]
+    fn a_circled_choice_is_not_left_scored_when_several_become_correct() {
+        let graded = Graded::new();
+        score_by_key(&graded.course, &graded.id, graded.paper).unwrap();
+        assert_eq!(graded.points(graded.paper), Some(2.0));
+        // One mark is not the whole answer any more, so a person looks.
+        graded
+            .change(CORRECT_B, "  - **Correct**\n    - A\n    - B\n")
+            .unwrap();
+        assert_eq!(graded.points(graded.paper), None);
+        // Marked select all with that one choice correct, it is right again.
+        graded
+            .change(
+                "  - **Correct**\n    - A\n    - B\n",
+                "  - **Type**\n    - select all\n  - **Correct**\n    - B\n",
+            )
+            .unwrap();
+        assert_eq!(graded.points(graded.paper), Some(2.0));
     }
 }

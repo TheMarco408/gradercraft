@@ -65,6 +65,8 @@ pub struct OpenCourse {
     pub(crate) ai_work: crate::ai_routes::AiWork,
     /// Held while answers are read or grades drafted.
     pub(crate) ai_working: std::sync::Mutex<()>,
+    /// The half of the last printed draft that its other request still wants.
+    pub(crate) draft_pair: crate::draft_routes::DraftPair,
 }
 
 impl OpenCourse {
@@ -354,6 +356,7 @@ fn open_course(
         canvas_working: std::sync::Mutex::new(()),
         ai_work: Default::default(),
         ai_working: std::sync::Mutex::new(()),
+        draft_pair: Default::default(),
     };
     Ok((opened, unfinished))
 }

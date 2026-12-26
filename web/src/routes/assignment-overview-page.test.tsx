@@ -33,7 +33,7 @@ vi.mock('@/api/queries', () => {
   };
 });
 vi.mock('@/components/assignment-editor', () => ({
-  AssignmentEditor: () => <p>The editor</p>,
+  AssignmentEditor: ({ view }: { view: string }) => <p>The {view} editor</p>,
 }));
 
 let root: Root;
@@ -52,14 +52,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show() {
+async function show(ownPdf: string[] = []) {
   const data = {
     assignment: { id: 'a1' },
     qa: state.qa,
     source: { qa_markdown: 'key' },
     scans: { batches: [] },
     submissions: [],
-    outline: { versions_with_template: [] },
+    outline: { versions_with_template: [], versions_with_own_pdf: ownPdf },
   } as unknown as Parameters<typeof AssignmentOverviewPage>[0]['data'];
   await act(async () =>
     root.render(
@@ -76,7 +76,13 @@ async function show() {
 
 it('opens on the editor for someone who may change the key', async () => {
   await show();
-  expect(container.textContent).toBe('The editor');
+  expect(container.textContent).toBe('The answers editor');
+  // A paper made from the teacher's own PDF keeps everything on this page,
+  // also when only one of its versions is.
+  act(() => root.unmount());
+  root = createRoot(container);
+  await show(['B']);
+  expect(container.textContent).toBe('The full editor');
 });
 
 it('shows a grader the answer key to read and print', async () => {
@@ -87,6 +93,6 @@ it('shows a grader the answer key to read and print', async () => {
   );
   expect(container.textContent).toContain('Sum?');
   expect(container.textContent).toContain('Total: 4 points');
-  expect(container.textContent).not.toContain('The editor');
+  expect(container.textContent).not.toMatch(/The .* editor/);
   expect(container.querySelector('input, textarea')).toBeNull();
 });

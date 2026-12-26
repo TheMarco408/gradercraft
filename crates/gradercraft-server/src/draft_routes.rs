@@ -16,13 +16,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use gradercraft_core::assignment_pdf;
+use gradercraft_core::assignment_pdf::{self, AssignmentLayout};
 use gradercraft_core::assignments::{self, AssignmentError};
 use gradercraft_core::qa::points_balance::{BalanceMode, QuestionPoints, balance_points};
 use gradercraft_core::qa::{DocumentEdit, Points, QuestionEdit, normalize_points};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 pub fn routes() -> Router<crate::AppState> {
     Router::new()
@@ -44,21 +45,96 @@ struct PdfInput {
     style_id: Option<String>,
 }
 
-/// The draft printed: its key is checked first (422, with where when
-/// known), then rendered.
+/// How long the other half of a printed draft waits for its request. A live
+/// preview sends both at once, so a few seconds are plenty, and nothing older
+/// is served: a picture or a style may have changed while the body did not.
+const PAIR_WAIT: Duration = Duration::from_secs(3);
+
+/// What one request of the pair answers with.
+enum Half {
+    Pdf(Vec<u8>),
+    Layout(Box<AssignmentLayout>),
+}
+
+/// Which half a request wants.
+#[derive(Clone, Copy, PartialEq)]
+enum Wanted {
+    Pdf,
+    Layout,
+}
+
+/// A half made for one request and not yet asked for.
+struct Kept {
+    /// The exact request body it was made from.
+    body: Bytes,
+    made: Instant,
+    half: Half,
+}
+
+/// Lets a live preview's two requests, the PDF and its layout, print the draft
+/// once: whichever comes first makes both and leaves the other's half here.
+/// A half is served once, only to a request with the same body, and only for
+/// [`PAIR_WAIT`]. Only the latest is kept, so each open course holds at most
+/// one.
+#[derive(Default)]
+pub(crate) struct DraftPair(Mutex<Option<Kept>>);
+
+impl DraftPair {
+    /// The `wanted` half of the draft `body` asks for: the one its partner left
+    /// here, or else made with `print`, which returns both.
+    fn half<E>(
+        &self,
+        wanted: Wanted,
+        body: &Bytes,
+        print: impl FnOnce() -> Result<(Vec<u8>, AssignmentLayout), E>,
+    ) -> Result<Half, E> {
+        // The lock is held while printing, so that a partner arriving at the
+        // same time waits for this result instead of making its own.
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = kept.take_if(|kept| {
+            matches!(kept.half, Half::Pdf(_)) == (wanted == Wanted::Pdf)
+                && kept.body == *body
+                && kept.made.elapsed() < PAIR_WAIT
+        });
+        if let Some(found) = found {
+            return Ok(found.half);
+        }
+        let (pdf, layout) = print()?;
+        let (answer, other) = match wanted {
+            Wanted::Pdf => (Half::Pdf(pdf), Half::Layout(Box::new(layout))),
+            Wanted::Layout => (Half::Layout(Box::new(layout)), Half::Pdf(pdf)),
+        };
+        *kept = Some(Kept {
+            body: body.clone(),
+            made: Instant::now(),
+            half: other,
+        });
+        Ok(answer)
+    }
+}
+
+/// The draft printed, or the half of it already made for this request: its key
+/// is checked first (422, with where when known), then rendered.
 async fn print_draft(
     opened: Arc<OpenCourse>,
-    body: &[u8],
-) -> Result<gradercraft_core::pdf::generate::GeneratedAssignment, Response> {
-    let input: PdfInput = serde_json::from_slice(body).map_err(unreadable)?;
+    body: Bytes,
+    wanted: Wanted,
+) -> Result<Half, Response> {
+    let input: PdfInput = serde_json::from_slice(&body).map_err(unreadable)?;
+    // Printing and waiting for the lock happen off the async threads; a request
+    // the browser gives up on still finishes and leaves its partner's half.
     work(move || {
-        let document = assignments::preview_qa(&input.qa_markdown)?.document;
-        assignment_pdf::render(
-            &opened.course,
-            &document,
-            input.version.as_deref(),
-            input.style_id.as_deref(),
-        )
+        opened.draft_pair.half(wanted, &body, || {
+            let document = assignments::preview_qa(&input.qa_markdown)?.document;
+            let generated = assignment_pdf::render(
+                &opened.course,
+                &document,
+                input.version.as_deref(),
+                input.style_id.as_deref(),
+            )?;
+            let layout = assignment_pdf::assignment_layout(&generated);
+            Ok((generated.pdf, layout))
+        })
     })
     .await
     .map_err(template_failed)
@@ -73,8 +149,10 @@ async fn pdf(
     if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
         return refusal;
     }
-    match print_draft(opened, &body).await {
-        Ok(generated) => assignment_pdf_response(generated.pdf),
+    match print_draft(opened, body, Wanted::Pdf).await {
+        Ok(Half::Pdf(pdf)) => assignment_pdf_response(pdf),
+        // A request is only ever handed the half it asked for.
+        Ok(Half::Layout(_)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         Err(response) => response,
     }
 }
@@ -89,8 +167,9 @@ async fn layout(
     if let Err(refusal) = caller.require_instructor(KEY_FORBIDDEN) {
         return refusal;
     }
-    match print_draft(opened, &body).await {
-        Ok(generated) => Json(assignment_pdf::assignment_layout(&generated)).into_response(),
+    match print_draft(opened, body, Wanted::Layout).await {
+        Ok(Half::Layout(layout)) => Json(layout).into_response(),
+        Ok(Half::Pdf(_)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         Err(response) => response,
     }
 }
@@ -450,4 +529,76 @@ async fn balance(Extension(caller): Extension<CourseCaller>, body: Bytes) -> Res
         }
     }
     Json(json!({ "questions": result })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Ask for a half, counting how often the draft is printed.
+    fn ask(pair: &DraftPair, wanted: Wanted, body: &str, prints: &AtomicU32) -> Half {
+        let body = Bytes::from(body.to_string());
+        pair.half(wanted, &body, || {
+            let number = prints.fetch_add(1, Ordering::SeqCst) as u8;
+            let document = assignments::preview_qa("- (1 points) a\n")?.document;
+            let generated = gradercraft_core::pdf::generate::render_assignment(
+                &document,
+                None,
+                None,
+                Default::default(),
+            )?;
+            let layout = assignment_pdf::assignment_layout(&generated);
+            Ok::<_, assignment_pdf::TemplateError>((vec![number], layout))
+        })
+        .unwrap()
+    }
+
+    fn number(half: Half) -> u8 {
+        match half {
+            Half::Pdf(pdf) => pdf[0],
+            Half::Layout(_) => panic!("a layout, not a PDF"),
+        }
+    }
+
+    #[test]
+    fn a_pdf_and_its_layout_print_once_and_nothing_is_served_twice() {
+        let (pair, prints) = (DraftPair::default(), AtomicU32::new(0));
+        assert_eq!(number(ask(&pair, Wanted::Pdf, "a", &prints)), 0);
+        assert!(matches!(
+            ask(&pair, Wanted::Layout, "a", &prints),
+            Half::Layout(_)
+        ));
+        assert_eq!(prints.load(Ordering::SeqCst), 1);
+        // The pair is used up: the same body prints again.
+        assert!(matches!(
+            ask(&pair, Wanted::Layout, "a", &prints),
+            Half::Layout(_)
+        ));
+        assert_eq!(prints.load(Ordering::SeqCst), 2);
+        // That left a PDF, which another body does not get.
+        assert_eq!(number(ask(&pair, Wanted::Pdf, "b", &prints)), 2);
+        // The same kind twice prints twice.
+        assert_eq!(number(ask(&pair, Wanted::Pdf, "b", &prints)), 3);
+    }
+
+    #[test]
+    fn a_half_left_too_long_is_not_served() {
+        let (pair, prints) = (DraftPair::default(), AtomicU32::new(0));
+        ask(&pair, Wanted::Layout, "a", &prints);
+        if let Some(kept) = pair.0.lock().unwrap().as_mut() {
+            kept.made -= PAIR_WAIT;
+        }
+        assert_eq!(number(ask(&pair, Wanted::Pdf, "a", &prints)), 1);
+    }
+
+    #[test]
+    fn two_requests_at_the_same_time_print_once() {
+        let (pair, prints) = (DraftPair::default(), AtomicU32::new(0));
+        std::thread::scope(|scope| {
+            scope.spawn(|| ask(&pair, Wanted::Pdf, "a", &prints));
+            scope.spawn(|| ask(&pair, Wanted::Layout, "a", &prints));
+        });
+        assert_eq!(prints.load(Ordering::SeqCst), 1);
+    }
 }

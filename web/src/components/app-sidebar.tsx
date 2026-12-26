@@ -1,3 +1,7 @@
+/**
+ * The sidebar: the course's pages, the open assignment's pages, Help, and the
+ * buttons that belong to the whole app.
+ */
 import { workspaceBase } from '@/api/client';
 import { useContext } from 'react';
 import { WorkspacePages } from '@/lib/workspace-pages';
@@ -11,6 +15,7 @@ import {
   FileText,
   Files,
   LifeBuoy,
+  ListChecks,
   PenLine,
   Settings,
   Wrench,
@@ -18,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { authQuery, isInstructor } from '@/api/auth';
+import { outlineQuery } from '@/api/outline';
 import { useAssignmentNavigation } from '@/hooks/use-assignment-navigation';
 import { QuitButton } from './quit-button';
 import { ComputerLink } from './computer-link';
@@ -85,12 +91,26 @@ export function AppSidebar() {
   const courseLinks = Boolean(workspaceBase);
   const showPeople = courseLinks && managesPeople;
   const close = () => setOpenMobile(false);
+  // A paper printed from the teacher's own PDF has no Questions page. The last
+  // answer is kept while a save refreshes it, so the link does not blink.
+  const ownPdf = useQuery({
+    ...outlineQuery(assignment?.id ?? ''),
+    enabled: instructor && !!assignment,
+    placeholderData: (previous, query) =>
+      query?.queryKey[1] === assignment?.id ? previous : undefined,
+  }).data?.versions_with_own_pdf;
+  const hasQuestions = instructor && ownPdf?.length === 0;
   const destinations = (
     [
       {
         to: '/assignments/$assignmentId/outline',
         title: 'Outline',
         icon: SquareDashedMousePointer,
+      },
+      {
+        to: '/assignments/$assignmentId/questions',
+        title: 'Questions',
+        icon: ListChecks,
       },
       {
         to: '/assignments/$assignmentId',
@@ -131,7 +151,8 @@ export function AppSidebar() {
   ).filter(
     (destination) =>
       // The owner's page: a grader who joined grades, and is not shown it.
-      destination.title !== 'AI assistant' || managesPeople
+      (destination.title !== 'AI assistant' || managesPeople) &&
+      (destination.title !== 'Questions' || hasQuestions)
   );
   return (
     <>

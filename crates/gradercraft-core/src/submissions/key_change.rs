@@ -13,15 +13,17 @@
 //!   renamed group is still the same item, though its label changed.
 //! - **By the key alone** (a circled choice, or text that matched the key): the
 //!   new key scores it again. Text that no longer matches is ungraded, because
-//!   the key never says that a written answer is wrong.
+//!   the key never says that a written answer is wrong. So is every answer to a
+//!   choice question whose correct choice was taken away.
+//! - **Not at all, because the choice question had no correct choice:** once
+//!   the key names one, it scores the answers nobody graded meanwhile.
 //! - **By typing a score:** the score stays. If the question's points changed,
 //!   the answer is marked `key_changed` so a person looks at it again.
 
-use super::grading::{ACTOR_BY_KEY, TrueFalse, key_grade, record};
+use super::grading::{ACTOR_BY_KEY, TrueFalse, doubtful, key_grade, record};
 use super::{
-    Answer, MARKED_CHOICE, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner,
-    context_revision, corrupt, graded_questions, points_for, queue_feedback, refresh_feedback,
-    to_json,
+    Answer, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner, context_revision,
+    corrupt, graded_questions, is_graded, points_for, queue_feedback, refresh_feedback, to_json,
 };
 use crate::answer_key::AnswerKeyReplaced;
 use crate::identity::longest_run;
@@ -211,6 +213,24 @@ pub(super) fn graded_by_key(
     Ok(found)
 }
 
+/// The answers whose grade was ever changed by anyone but the key, as (paper,
+/// question id). One of these without a grade had it taken back on purpose.
+fn graded_by_others(
+    db: &Connection,
+    assignment_id: &str,
+) -> Result<HashSet<(i64, String)>, SubmissionError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT submission_id, question_id FROM history
+         WHERE assignment_id=?1 AND actor<>?2
+         AND (before->>'$.points_awarded' IS NOT after->>'$.points_awarded'
+              OR before->>'$.rubric_labels' IS NOT after->>'$.rubric_labels')",
+    )?;
+    let rows = statement.query_map([assignment_id, ACTOR_BY_KEY], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Every saved answer of an assignment with its paper's version, paper by paper.
 pub(super) fn saved_answers(
     db: &Connection,
@@ -273,19 +293,18 @@ fn carried(
                 by_key: true,
             });
         }
-        // Text that matched the old key but not this one: the key can no
-        // longer say what it is worth, so a person grades it. Recorded as the
-        // key's change, so that undoing it scores the answer again.
-        if before.response_source.as_deref() != Some(MARKED_CHOICE) {
-            after.points_awarded = None;
-            after.rubric_labels = Vec::new();
-            after.score_mode = ScoreMode::Rubric;
-            return Ok(Change {
-                before,
-                after,
-                by_key: true,
-            });
-        }
+        // Text that matched the old key but not this one, or a circled choice
+        // of a question that now has no correct choice, or several: the key
+        // can no longer say what it is worth, so a person grades it. Recorded
+        // as the key's change, so that undoing it scores the answer again.
+        after.points_awarded = None;
+        after.rubric_labels = Vec::new();
+        after.score_mode = ScoreMode::Rubric;
+        return Ok(Change {
+            before,
+            after,
+            by_key: true,
+        });
     }
 
     match before.score_mode {
@@ -333,6 +352,7 @@ pub(crate) fn carry_to_key(
     let key = KeyQuestions::of(document);
     let edited = edited.map(|(version, id)| (key.version_or_first(version), id));
     let by_key = graded_by_key(db, assignment_id)?;
+    let by_others = graded_by_others(db, assignment_id)?;
     let true_false = TrueFalse::of(document);
     let mut changes = Vec::new();
     // How many saved grades use each rubric item that is gone.
@@ -380,7 +400,17 @@ pub(crate) fn carry_to_key(
             continue;
         }
         let place = (before.submission_id, before.question.id.clone());
-        let scored_by_key = by_key.contains(&place).then_some(&true_false);
+        let key_scores = if before.question.awaits_choice() {
+            // The first correct choice of this question: score what a new paper
+            // would be scored for, and leave what a person decided or what was
+            // read too poorly.
+            !is_graded(&before)
+                && !by_others.contains(&place)
+                && !doubtful(db, assignment_id, &before)?
+        } else {
+            by_key.contains(&place)
+        };
+        let scored_by_key = key_scores.then_some(&true_false);
         changes.push(carried(before, question, labels, scored_by_key)?);
     }
 

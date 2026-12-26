@@ -23,8 +23,13 @@ Supported fields:
 - `show_date`, `show_time_limit` - `no` keeps the date or time limit in the answer key but does not print it. Both are printed when these are left out
 - `heading` - Optional text printed above the title, such as a school or course name
 - `heading_image` - Optional picture printed above the title: `![School logo](assets/logo.png){width=30%}`
+- `subtitle` - Optional text printed right below the title, such as a unit or chapter; it may have several lines
 - `instructions_image` - Optional picture printed by the instructions: `![Setup](assets/setup.png){width=40% place=right}`. `place` is `below` (the default), `above`, `left` or `right`
 - `blank_pages` - Optional number of extra answer pages after the questions, 0 to 20
+- `page_numbers` - How the pages are numbered: `number` ("3", the default), `page` ("Page 3"), `page_of` ("Page 3 of 5") or `none`
+- `footer` - Optional line of text at the bottom of every page, up to 120 characters; a long one is made smaller or cut short so it does not run into the page number. It may not contain `page` followed by a number, which would be read as the page's number in a scan
+- `name_position` - Where the Name and Student ID lines go, in lower case: `center` (under the title, the default), `left` (top left corner of page 1) or `right` (top right corner of page 1)
+- `cover_page` - `yes` makes page 1 a cover: the header is centred on the page and the questions start on page 2. `no` (the default) keeps the questions on page 1
 - `formula_sheet` - Optional PDF printed at the very end: `assets/<name>.pdf`
 
 > [!NOTE]
@@ -33,6 +38,27 @@ Supported fields:
 > [!TIP]
 > Use `|` for multi-line text.
 
+A `page_numbers` or `footer` in the answer key is used instead of what the
+assignment style's footer says. The formula sheet is printed as it is, without
+either.
+
+`name_position` and `cover_page` can be combined. For example,
+`name_position: left` with `cover_page: yes` puts the name in the top left
+corner of a cover page, and the title is centred below it. Two kinds of style
+header keep their own layout: a style made from your own PDF header decides
+where the name goes, so `name_position` does not move it; a header built in a
+style stays at the top of page 1, even on a cover page.
+
+```md
+---
+title: Quiz 2
+subtitle: Chapters 5 to 9
+name_position: left
+cover_page: yes
+instructions: Show all your work.
+---
+```
+
 ```md
 ---
 title: Midterm 1
@@ -40,12 +66,15 @@ heading: |
   Lincoln High School
   Computer Science Department
 heading_image: ![School logo](assets/logo.png){width=30%}
+subtitle: Chapters 1 to 4
 instructions: Show your work.
 instructions_image: ![Setup](assets/setup.png){width=40% place=right}
 date: March 3
 time_limit: 50 minutes
 show_time_limit: no
 blank_pages: 2
+page_numbers: page_of
+footer: Good luck!
 formula_sheet: assets/formulas.pdf
 ---
 ```
@@ -108,7 +137,12 @@ Rules:
 - `**Choices**` implies the question is multiple choice.
 - Choices must use contiguous labels starting at `A`.
 - Supported choice formats are `A) text`, `A. text`, or `A: text`.
-- For multiple-choice questions, `**Correct**` lists the label of every correct choice, such as `B`, at least one.
+- For multiple-choice questions, `**Correct**` lists the label of every correct choice, such as `B`.
+- `**Correct**` may be left out while the answer is not chosen yet. Such a question is not scored until it has a correct choice: the program, an AI model and an assistant leave it, and the key check says so.
+- Several correct labels mean a student must pick all of them. To say so on the printed assignment, and to keep it before the answers are chosen, mark the question:
+  - `- **Type**`
+    - `- select all`
+- A question marked `select all` prints "Select all that apply." and is graded that way with one correct label too. It needs `**Choices**`.
 - A question cannot mix `**Choices**` with nested subquestions.
 
 ### Formatting Text

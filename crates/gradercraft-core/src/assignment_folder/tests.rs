@@ -146,6 +146,9 @@ fn the_blank_pdf_is_optional_and_made_when_there_is_no_template() {
     let id = assignments::create(&course, key).unwrap().id;
 
     // Without a template the PDF is made, and the assignment is not changed.
+    course
+        .write(|db| Ok(db.execute("DELETE FROM outlines", [])?))
+        .unwrap();
     let with = collect(&course, &id, true).unwrap();
     assert_eq!(with.problems, Vec::<String>::new());
     assert!(with.files["assignment.pdf"].starts_with(b"%PDF"));
@@ -195,8 +198,14 @@ fn import_answers_takes_the_folder_with_its_pictures() {
     let review = review_folder_key(&second, &empty.id, &folder).unwrap();
     assert_eq!(review.problems, Vec::<String>::new());
     assert_eq!(review.create.unwrap().markdown, key);
-    for src in crate::next_term::asset_names(&first).unwrap() {
-        assert!(asset_path(&second, &src).is_ok(), "{src}");
+    // Every file the key names; the first course also has its printed PDFs.
+    let named: Vec<&str> = crate::next_term::ASSET
+        .find_iter(&key)
+        .map(|found| found.as_str())
+        .collect();
+    assert!(named.len() >= 4, "{named:?}");
+    for src in named {
+        assert!(asset_path(&second, src).is_ok(), "{src}");
     }
 
     // With questions of its own only answers change, so nothing is copied.
@@ -206,9 +215,18 @@ fn import_answers_takes_the_folder_with_its_pictures() {
         "---\ntitle: New\n---\n\n## Version A\n\n- (10 points) Q\n\n## Version B\n\n- (10 points) Q\n",
     )
     .unwrap();
+    let assets = || {
+        let folder = std::fs::read_dir(third.root().join(".gradercraft/assets")).unwrap();
+        let mut names: Vec<_> = folder.map(|file| file.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    // Only the PDFs printed for its two versions.
+    let before = assets();
+    assert_eq!(before.len(), 2);
     let review = review_folder_key(&third, &other.id, &folder).unwrap();
     assert!(review.create.is_none() && review.rows.len() == 2);
-    assert!(!third.root().join(".gradercraft/assets").exists());
+    assert_eq!(assets(), before);
 }
 
 #[test]

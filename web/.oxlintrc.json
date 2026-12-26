@@ -5,6 +5,7 @@
     "correctness": "error"
   },
   "rules": {
+    "eslint/no-alert": "error",
     "typescript/no-explicit-any": "error",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "warn",

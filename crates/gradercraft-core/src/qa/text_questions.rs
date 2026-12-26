@@ -361,7 +361,8 @@ fn render_answers(lines: &mut Vec<String>, question: &TextQuestion, points: f64,
     if !correct.is_empty() {
         lines.push(format!("{indent}- **Correct**"));
         lines.extend(correct.iter().map(|answer| format!("{indent}  - {answer}")));
-    } else if question.free_response || question.choices.is_empty() {
+    } else if question.choices.is_empty() {
+        // Choices with none marked stay a question without a correct choice.
         lines.push(format!("{indent}- **Correct**"));
         lines.push(format!("{indent}  - (free response — manual grading)"));
     }
@@ -457,5 +458,13 @@ mod tests {
         assert_eq!(document.questions[1].points.value(), 3.0);
         assert_eq!(document.questions[1].choices.len(), 2);
         assert_eq!(parts(2), [3.0]);
+    }
+
+    #[test]
+    fn choices_with_none_marked_make_an_open_choice_question() {
+        let questions = parse_text_questions("1. Pick\na) 3\nb) 4\nAnswer:\n");
+        let key = parse_qa_markdown(&render_text_questions(&questions, None)).unwrap();
+        assert_eq!(key.questions[0].choices.len(), 2);
+        assert!(crate::qa::QaItem::Question(&key.questions[0]).awaits_choice());
     }
 }

@@ -2,7 +2,7 @@
 //! mistake. Warnings are never refusals:
 //! a teacher may mean any of them.
 
-use super::model::{QaDocument, QaQuestion, QaRubricItem};
+use super::model::{QaDocument, QaItem, QaQuestion, QaRubricItem};
 use super::parse::parse_qa_markdown;
 use super::points::format_points;
 use super::rubric::flatten_rubric_options;
@@ -114,6 +114,8 @@ struct Graded<'a> {
     points: f64,
     rubric: &'a [QaRubricItem],
     has_answer: bool,
+    /// A choice question without a correct choice.
+    awaits_choice: bool,
 }
 
 fn graded(question: &QaQuestion) -> Vec<Graded<'_>> {
@@ -127,6 +129,7 @@ fn graded(question: &QaQuestion) -> Vec<Graded<'_>> {
             has_answer: !question.answers.is_empty()
                 || question.correct_choice_label.is_some()
                 || !question.correct_choice_labels.is_empty(),
+            awaits_choice: QaItem::Question(question).awaits_choice(),
         }];
     }
     question
@@ -141,6 +144,7 @@ fn graded(question: &QaQuestion) -> Vec<Graded<'_>> {
             has_answer: !part.answers.is_empty()
                 || part.correct_choice_label.is_some()
                 || !part.correct_choice_labels.is_empty(),
+            awaits_choice: QaItem::Subquestion(part).awaits_choice(),
         })
         .collect()
 }
@@ -218,7 +222,15 @@ pub fn check_answer_key(text: &str) -> KeyCheck {
                 if let Some(problem) = partial_credit_problem(item.rubric, item.points) {
                     result.warn(item.id, item.line, version, &problem);
                 }
-                if !item.has_answer && item.rubric.is_empty() {
+                if item.awaits_choice {
+                    result.warn(
+                        item.id,
+                        item.line,
+                        version,
+                        "has no correct choice yet, so its answers are not scored until you \
+                         choose one",
+                    );
+                } else if !item.has_answer && item.rubric.is_empty() {
                     result.warn(
                         item.id,
                         item.line,
@@ -363,5 +375,20 @@ mod tests {
     fn a_key_with_no_questions_is_an_error() {
         let result = check_answer_key("---\ntitle: x\n---\n");
         assert!(!result.ok(), "{result:?}");
+    }
+
+    #[test]
+    fn a_choice_question_without_a_correct_choice_is_said_before_grading() {
+        let result = check_answer_key(super::super::tests::OPEN_CHOICES);
+        assert!(result.ok(), "{:?}", result.errors);
+        let open: Vec<&str> = result
+            .located
+            .iter()
+            .filter(|(_, _, text)| text.starts_with("has no correct choice yet"))
+            .map(|(_, id, _)| id.as_str())
+            .collect();
+        assert_eq!(open, ["q1", "q2", "q3a", "q3b"]);
+        // Said once, not also as a question without an answer.
+        assert_eq!(result.located.len(), 4, "{:?}", result.located);
     }
 }

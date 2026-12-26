@@ -31,6 +31,7 @@ export default function OutlinePage() {
     refetchInterval: (current) =>
       current.state.data?.area_check?.status === 'finding' ? 2000 : false,
   });
+  const ownPdf = query.data.versions_with_own_pdf?.includes(query.data.version);
   return (
     <>
       {/* Hidden, not removed, in full height: the versions control and the
@@ -52,7 +53,9 @@ export default function OutlinePage() {
             query.data.lock && query.data.template
               ? query.data.lock.reason
               : query.data.template
-                ? "Draw a box around each question. Graders see that part of every student's paper."
+                ? ownPdf
+                  ? "Draw a box around each question. Graders see that part of every student's paper."
+                  : "Each question has a box. Graders see that part of every student's paper. When the printed page changes, GraderCraft draws the boxes again."
                 : 'Start from the PDF students write on.'
           }
         />

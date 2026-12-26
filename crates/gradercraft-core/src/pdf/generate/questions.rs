@@ -359,6 +359,20 @@ pub(super) fn prompt_lines(
         .collect()
 }
 
+/// Adds "Select all that apply." as a line of its own under a question's
+/// text, or in its place when there is no text.
+fn add_select_all(lines: &mut Vec<Line>) {
+    let blank = |line: &Line| line.iter().all(|run| run.text.trim().is_empty());
+    if lines.iter().all(blank) {
+        lines.clear();
+    }
+    lines.push(vec![Run {
+        text: "Select all that apply.".to_string(),
+        italic: true,
+        ..Run::default()
+    }]);
+}
+
 pub fn measure_question(
     question: &QuestionInput,
     x0: f64,
@@ -374,12 +388,15 @@ pub fn measure_question(
         boxes.label,
     );
     let prefix_w = fonts.width(&prefix, QUESTION_FONTSIZE, true);
-    let lines = prompt_lines(
+    let mut lines = prompt_lines(
         &question.prompt,
         24.0_f64.max((x1 - x0) - (prefix_w + 22.0)),
         QUESTION_FONTSIZE,
         fonts,
     );
+    if question.select_all {
+        add_select_all(&mut lines);
+    }
     let media = measure_media(
         &question.media.code,
         &question.media.images,
@@ -403,12 +420,15 @@ pub fn measure_question(
         .map(|sub| {
             let prefix = part_label(&sub.label, sub.points, boxes.label);
             let prefix_w = fonts.width(&prefix, SUBQUESTION_FONTSIZE, false);
-            let lines = prompt_lines(
+            let mut lines = prompt_lines(
                 &sub.prompt,
                 20.0_f64.max(sub_x1 - sub_header_x - prefix_w - 6.0),
                 SUBQUESTION_FONTSIZE,
                 fonts,
             );
+            if sub.select_all {
+                add_select_all(&mut lines);
+            }
             let media = measure_media(
                 &sub.media.code,
                 &sub.media.images,

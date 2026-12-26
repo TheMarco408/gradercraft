@@ -20,7 +20,12 @@ const values: PageSetupValues = {
   time_limit: '',
   show_date: true,
   show_time_limit: true,
+  name_position: 'center',
+  cover_page: false,
   heading: '',
+  subtitle: '',
+  page_numbers: 'number',
+  footer: '',
   heading_image: { src: '', alt: '', width: 40, draw: false },
   instructions_image: {
     src: '',

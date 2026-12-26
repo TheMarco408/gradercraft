@@ -77,7 +77,7 @@ fn render_frontmatter(document: &QaDocument) -> String {
 /// The front matter fields for what an assignment prints besides its
 /// questions, in the order they are written, each with its value as text. An
 /// empty value means the field is left out, as in a key that does not use it.
-pub(crate) fn printed_extras(document: &QaDocument) -> [(&'static str, String); 7] {
+pub(crate) fn printed_extras(document: &QaDocument) -> [(&'static str, String); 12] {
     // Only "no" is written: showing them is what happens anyway.
     let shown = |show: bool| if show { "" } else { "no" }.to_string();
     [
@@ -92,6 +92,7 @@ pub(crate) fn printed_extras(document: &QaDocument) -> [(&'static str, String); 
                 .map(render_image)
                 .unwrap_or_default(),
         ),
+        ("subtitle", document.subtitle.clone().unwrap_or_default()),
         (
             "instructions_image",
             document
@@ -106,6 +107,29 @@ pub(crate) fn printed_extras(document: &QaDocument) -> [(&'static str, String); 
                 0 => String::new(),
                 count => count.to_string(),
             },
+        ),
+        (
+            "page_numbers",
+            // The usual numbering is not written.
+            if document.page_numbers.is_default() {
+                String::new()
+            } else {
+                document.page_numbers.name().to_string()
+            },
+        ),
+        ("footer", document.footer.clone().unwrap_or_default()),
+        (
+            "name_position",
+            // The usual place under the title is not written.
+            if document.name_position.is_default() {
+                String::new()
+            } else {
+                document.name_position.name().to_string()
+            },
+        ),
+        (
+            "cover_page",
+            if document.cover_page { "yes" } else { "" }.to_string(),
         ),
         (
             "formula_sheet",
@@ -169,6 +193,15 @@ pub(crate) fn render_choices(lines: &mut Vec<String>, choices: &[QaChoice], inde
             text => text.to_string(),
         };
         append_bullet(lines, indent + 2, &format!("{}) {text}", choice.label));
+    }
+}
+
+/// The mark of a "select all that apply" question. It is written only for
+/// that, so every other key is written as before.
+pub(crate) fn render_select_all(lines: &mut Vec<String>, select_all: bool, indent: usize) {
+    if select_all {
+        append_bullet(lines, indent, "**Type**");
+        append_bullet(lines, indent + 2, "select all");
     }
 }
 
@@ -346,6 +379,7 @@ pub(crate) fn render_subquestion(
     render_code_section(lines, subquestion.code.as_ref(), inner, "**Code**");
     render_images(lines, &subquestion.images, inner, "**Image**");
     render_layout(lines, subquestion.space, inner, false);
+    render_select_all(lines, subquestion.select_all, inner);
     render_choices(lines, &subquestion.choices, inner);
     render_correct_choice(
         lines,
@@ -374,6 +408,7 @@ pub(crate) fn render_question(lines: &mut Vec<String>, question: &QaQuestion, in
     render_code_section(lines, question.code.as_ref(), inner, "**Code**");
     render_images(lines, &question.images, inner, "**Image**");
     render_layout(lines, question.space, inner, question.new_page);
+    render_select_all(lines, question.select_all, inner);
     render_choices(lines, &question.choices, inner);
     render_correct_choice(
         lines,

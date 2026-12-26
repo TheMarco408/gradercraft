@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::bullets::{
-    BulletItem, FRONTMATTER_KEYS, FrontValue, Frontmatter, parse_bullet_items, parse_frontmatter,
-    section_key, section_values, split_version_sections, strip_bold,
+    BulletItem, FRONTMATTER_KEYS, FrontValue, Frontmatter, is_select_all_line, parse_bullet_items,
+    parse_frontmatter, section_key, section_values, split_version_sections, strip_bold,
 };
 use super::error::{Fail, QaErrorLocation, QaParseError};
 use super::media::{
@@ -16,8 +16,9 @@ use super::media::{
     parse_placed_image,
 };
 use super::model::{
-    MAX_BLANK_PAGES, MAX_SPACE_LINES, OrderedMap, QaChoice, QaDocument, QaLineNote, QaLineNoteKind,
-    QaQuestion, QaRubricItem, QaSubquestion, SourceLine, Space,
+    MAX_BLANK_PAGES, MAX_KEY_FOOTER, MAX_SPACE_LINES, NamePosition, OrderedMap, PageNumbers,
+    QaChoice, QaDocument, QaLineNote, QaLineNoteKind, QaQuestion, QaRubricItem, QaSubquestion,
+    SourceLine, Space,
 };
 use super::points::{Points, normalize_points};
 use super::question_types::{
@@ -226,6 +227,9 @@ fn parse_choices_section(item: &BulletItem) -> Result<Vec<QaChoice>, Fail> {
     item.children.iter().map(parse_choice_item).collect()
 }
 
+/// The correct labels of a choice question in the order of its choices, or why
+/// the choices cannot be used. An empty list means that no correct choice was
+/// chosen yet: the key can be saved, and nothing scores the question.
 fn validate_multiple_choice(
     choices: &[QaChoice],
     correct_values: &[String],
@@ -264,12 +268,6 @@ fn validate_multiple_choice(
         )));
     }
 
-    if correct_values.is_empty() {
-        return Err(Fail::value(format!(
-            "{context} multiple-choice questions must contain at least one correct option label"
-        )));
-    }
-
     let mut correct_labels: Vec<String> = Vec::new();
     for value in correct_values {
         let correct_label =
@@ -292,8 +290,14 @@ fn validate_multiple_choice(
         .collect())
 }
 
-fn split_correct_labels(correct_labels: Vec<String>) -> (Option<String>, Vec<String>) {
-    if correct_labels.len() <= 1 {
+/// The correct labels as a question keeps them: one alone in the first field,
+/// several in the second. A "select all" question always uses the second, so
+/// that one correct choice does not turn it into a pick-one question.
+fn split_correct_labels(
+    correct_labels: Vec<String>,
+    select_all: bool,
+) -> (Option<String>, Vec<String>) {
+    if correct_labels.len() <= 1 && !select_all {
         (correct_labels.into_iter().next(), Vec::new())
     } else {
         (None, correct_labels)
@@ -306,6 +310,24 @@ enum TypeHint {
     Numeric,
     FreeResponse,
     MultipleChoice,
+    /// Students mark every correct choice, however many there are.
+    SelectAll,
+}
+
+/// Whether a question is marked "select all"; refused without choices, where
+/// there would be nothing to select.
+fn select_all_marked(
+    type_hint: Option<TypeHint>,
+    choices: &[QaChoice],
+    context: &str,
+) -> Result<bool, Fail> {
+    let marked = type_hint == Some(TypeHint::SelectAll);
+    if marked && choices.is_empty() {
+        return Err(Fail::value(format!(
+            "{context} is marked select all, so it needs **Choices**"
+        )));
+    }
+    Ok(marked)
 }
 
 fn normalize_type_hint(raw: Option<&str>) -> Result<Option<TypeHint>, Fail> {
@@ -326,9 +348,10 @@ fn normalize_type_hint(raw: Option<&str>) -> Result<Option<TypeHint>, Fail> {
         "numeric" | "number" | "num" => TypeHint::Numeric,
         "free response" | "free_response" | "free-response" | "free" => TypeHint::FreeResponse,
         "multiple choice" | "multiple_choice" | "mc" => TypeHint::MultipleChoice,
+        "select all" | "select_all" | "select-all" | "select all that apply" => TypeHint::SelectAll,
         _ => {
             return Err(Fail::value(format!(
-                "unknown question type {}; use True/False, Numeric, Multiple Choice, or Free Response",
+                "unknown question type {}; use True/False, Numeric, Multiple Choice, Select All, or Free Response",
                 quoted(raw)
             )));
         }
@@ -437,8 +460,12 @@ fn read_sections(item: &BulletItem, part: bool) -> Result<Sections<'_>, Fail> {
             }
             "choices" => s.choices.extend(parse_choices_section(child)?),
             "type" => {
-                let values = section_values(child);
-                s.type_hint = normalize_type_hint(values.first().map(String::as_str))?;
+                s.type_hint = if is_select_all_line(child) {
+                    Some(TypeHint::SelectAll)
+                } else {
+                    let values = section_values(child);
+                    normalize_type_hint(values.first().map(String::as_str))?
+                };
             }
             name if IMAGE_SECTIONS.contains(&name) => s.images.extend(image_section(child)?),
             name if ANSWER_IMAGE_SECTIONS.contains(&name) => {
@@ -519,8 +546,10 @@ fn parse_subquestion_item(
         sections.choices,
         &context,
     )?;
+    let select_all = select_all_marked(sections.type_hint, &choices, &context)?;
     let (correct_choice_label, correct_choice_labels) = split_correct_labels(
         validate_multiple_choice(&choices, &correct_values, &context)?,
+        select_all,
     );
     let answers = if choices.is_empty() {
         correct_values
@@ -545,6 +574,7 @@ fn parse_subquestion_item(
         choices,
         correct_choice_label,
         correct_choice_labels,
+        select_all,
         rubric: sections.rubric,
         images: sections.images,
         code: sections.code,
@@ -612,8 +642,10 @@ fn parse_question_item(item: &BulletItem, index: usize) -> Result<QaQuestion, Fa
         sections.choices,
         &context,
     )?;
+    let select_all = select_all_marked(sections.type_hint, &choices, &context)?;
     let (correct_choice_label, correct_choice_labels) = split_correct_labels(
         validate_multiple_choice(&choices, &correct_values, &context)?,
+        select_all,
     );
     let answers = if choices.is_empty() {
         correct_values
@@ -643,6 +675,7 @@ fn parse_question_item(item: &BulletItem, index: usize) -> Result<QaQuestion, Fa
         choices,
         correct_choice_label,
         correct_choice_labels,
+        select_all,
         rubric: sections.rubric,
         images: sections.images,
         code: sections.code,
@@ -714,9 +747,30 @@ struct PrintedExtras {
     show_time_limit: bool,
     heading: Option<String>,
     heading_image: Option<QaImage>,
+    subtitle: Option<String>,
     instructions_image: Option<QaPlacedImage>,
     blank_pages: u32,
+    page_numbers: PageNumbers,
+    footer: Option<String>,
     formula_sheet: Option<String>,
+    name_position: NamePosition,
+    cover_page: bool,
+}
+
+/// Why `text` cannot be the footer line, if it cannot.
+fn footer_error(text: &str) -> Option<String> {
+    static PAGE_NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bpage\s*\d").expect("page number regex"));
+    if text.chars().count() > MAX_KEY_FOOTER {
+        return Some(format!("write at most {MAX_KEY_FOOTER} characters"));
+    }
+    // Scanned pages are put in order by the number after the word "page", so
+    // "see page 2" in the footer would be taken for the page's own number.
+    PAGE_NUMBER.is_match(text).then(|| {
+        "leave out \"page\" followed by a number: it would be read as the page's number when \
+         scanned pages are put in order"
+            .to_string()
+    })
 }
 
 /// Reads the front matter fields of [`PrintedExtras`]. `lines` are the front
@@ -742,14 +796,17 @@ fn parse_printed_extras(frontmatter: &Frontmatter, lines: &[&str]) -> Result<Pri
             },
         })
     };
-    let shown = |name: &str| match text(name).map(|value| value.to_lowercase()).as_deref() {
-        None | Some("yes" | "true" | "on") => Ok(true),
-        Some("no" | "false" | "off") => Ok(false),
-        Some(other) => Err(wrong(
-            name,
-            format!("write yes or no, not {}", quoted(other)),
-        )),
-    };
+    // A yes-or-no field; `missing` is what a key that leaves it out means.
+    let flag =
+        |name: &str, missing: bool| match text(name).map(|value| value.to_lowercase()).as_deref() {
+            None => Ok(missing),
+            Some("yes" | "true" | "on") => Ok(true),
+            Some("no" | "false" | "off") => Ok(false),
+            Some(other) => Err(wrong(
+                name,
+                format!("write yes or no, not {}", quoted(other)),
+            )),
+        };
     // Quotes around a picture are not part of it: many tools write them,
     // since a value may not start with "!" elsewhere.
     let picture = |name: &str| {
@@ -788,22 +845,56 @@ fn parse_printed_extras(frontmatter: &Frontmatter, lines: &[&str]) -> Result<Pri
                 )
             })?,
     };
+    let page_numbers = match text("page_numbers") {
+        None => PageNumbers::default(),
+        Some(value) => PageNumbers::from_name(&value.to_lowercase()).ok_or_else(|| {
+            wrong(
+                "page_numbers",
+                format!(
+                    "write number, page, page_of or none, not {}",
+                    quoted(&value)
+                ),
+            )
+        })?,
+    };
+    let name_position = match text("name_position") {
+        None => NamePosition::default(),
+        Some(value) => NamePosition::from_name(&value.to_lowercase()).ok_or_else(|| {
+            wrong(
+                "name_position",
+                format!("write center, left or right, not {}", quoted(&value)),
+            )
+        })?,
+    };
+    // One printed line: line breaks and runs of spaces become single spaces.
+    let footer = text("footer").map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "));
+    if let Some(problem) = footer.as_deref().and_then(footer_error) {
+        return Err(wrong("footer", problem));
+    }
     let formula_sheet = text("formula_sheet");
     if let Some(problem) = formula_sheet.as_deref().and_then(formula_sheet_error) {
         return Err(wrong("formula_sheet", problem.to_string()));
     }
     Ok(PrintedExtras {
-        show_date: shown("show_date")?,
-        show_time_limit: shown("show_time_limit")?,
+        show_date: flag("show_date", true)?,
+        show_time_limit: flag("show_time_limit", true)?,
         // Its own spaces and blank lines between lines are kept.
         heading: frontmatter
             .get("heading")
             .map(FrontValue::to_text)
             .filter(|value| !strip(value).is_empty()),
         heading_image,
+        subtitle: frontmatter
+            .get("subtitle")
+            .map(FrontValue::to_text)
+            .filter(|value| !strip(value).is_empty()),
         instructions_image,
         blank_pages,
+        page_numbers,
+        footer,
         formula_sheet,
+        name_position,
+        cover_page: flag("cover_page", false)?,
     })
 }
 
@@ -876,9 +967,14 @@ fn parse_document(content: &str) -> Result<QaDocument, Fail> {
         show_time_limit: extras.show_time_limit,
         heading: extras.heading,
         heading_image: extras.heading_image,
+        subtitle: extras.subtitle,
+        page_numbers: extras.page_numbers,
+        footer: extras.footer,
         instructions_image: extras.instructions_image,
         blank_pages: extras.blank_pages,
         formula_sheet: extras.formula_sheet,
+        name_position: extras.name_position,
+        cover_page: extras.cover_page,
     };
 
     let (sections, has_version_headers) = split_version_sections(&lines[i..], i + 1)?;

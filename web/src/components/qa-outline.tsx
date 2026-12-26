@@ -1,5 +1,5 @@
 /**
- * The editor's Questions button: a list of the questions to jump to one.
+ * The editor's Jump to button: a list of the questions to jump to one.
  */
 import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -220,12 +220,12 @@ export function QAOutlinePopover({
         disabled={disabled || outdated}
         aria-label={
           activeEntry
-            ? `Questions, now at ${showVersions && activeEntry.versionLabel ? `version ${activeEntry.versionLabel}, ` : ''}question ${activeEntry.number}`
-            : 'Questions'
+            ? `Jump to a question, now at ${showVersions && activeEntry.versionLabel ? `version ${activeEntry.versionLabel}, ` : ''}question ${activeEntry.number}`
+            : 'Jump to a question'
         }
       >
         <ListTree className="size-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>Questions</span>
+        <span>Jump to</span>
       </Popover.Trigger>
       <Popover.Portal container={usePortalContainer()}>
         <Popover.Positioner

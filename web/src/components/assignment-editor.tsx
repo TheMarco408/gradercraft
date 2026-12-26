@@ -1,7 +1,10 @@
 /**
- * The question editor: the Answers & rubric page of a saved assignment, and
- * the writing view of a new one. It edits the answer key as questions or as
- * Markdown, saves it, and offers a Preview of the result.
+ * The editor of an answer key, as questions or as Markdown, and its saving.
+ * One editor serves three pages, which show different halves of the same key
+ * (`view`): Create assignment and Questions show what students get, with the
+ * PDF beside it; Answers & rubric shows the answers and rubrics, with the
+ * answer key as its preview. A new assignment also says whether its draft is
+ * kept in the browser.
  */
 import type React from 'react';
 import { ErrorAlert } from '@/components/error-alert';
@@ -12,6 +15,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   memo,
   useMemo,
@@ -21,7 +25,15 @@ import {
   type Ref,
 } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CircleHelp, Eye, LoaderCircle, Plus, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CircleHelp,
+  Eye,
+  LoaderCircle,
+  Plus,
+  Upload,
+} from 'lucide-react';
 import { PageHeading } from '@/components/page-heading';
 import { PaneLoading } from '@/components/loading';
 import { AssignmentPanes, sidePanelId } from '@/components/assignment-panes';
@@ -38,6 +50,7 @@ import {
   PrintedPagesDialog,
   printableVersions,
 } from '@/components/printed-pages-dialog';
+import { PdfPreviewPanel } from '@/components/pdf-preview-panel';
 import { KeySaveNotice } from '@/components/key-save-notice';
 import { QAOutlinePopover, type OutlineProps } from '@/components/qa-outline';
 import {
@@ -45,9 +58,20 @@ import {
   validationMessageId,
 } from '@/components/validation-status';
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Field } from '@/components/ui/field';
 import type { MarkdownEditorNavigation } from '@/components/markdown-editor';
 import type { VisualEditorNavigation } from '@/components/visual-assignment-editor';
+import type { EditorView } from '@/components/visual-question-editor';
 import {
   previewOutlineGroups,
   questionOutlineEntries,
@@ -64,6 +88,7 @@ import { setPreference } from '@/stores/preferences';
 import { keyRows } from '@/lib/answer-key-rows';
 import { standardRubricFills } from '@/lib/standard-rubric';
 import { useCoursePoints } from '@/hooks/use-course-points';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { DEFAULT_POINTS, starterKey } from '@/lib/standard-rubric';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
@@ -78,11 +103,15 @@ const loadVisualEditor = () =>
 const MarkdownEditor = lazy(loadMarkdownEditor);
 const VisualAssignmentEditor = lazy(loadVisualEditor);
 
+/** What the side panel shows: the PDF students get, or how Markdown
+ * answer keys are written. */
+type SidePanel = 'pdf' | 'guide';
+
 type ActiveOutlineNavigation = {
   setActiveKey: (key: string | null) => void;
 };
 
-/** The Questions button, told which question is in view without drawing the
+/** The Jump to button, told which question is in view without drawing the
  * whole editor again. */
 const ActiveQuestions = memo(function ActiveQuestions({
   ref,
@@ -119,8 +148,37 @@ function droppingPicture(event: React.DragEvent) {
   );
 }
 
-export function AssignmentEditor(props: AssignmentDraftOptions) {
+/** What the page is called and what it says it is for. */
+const HEADINGS: Record<EditorView, { title: string; description: string }> = {
+  questions: {
+    title: 'Questions',
+    description:
+      'Design what students get: the questions, pictures, answer types and pages.',
+  },
+  answers: {
+    title: 'Answers & rubric',
+    description:
+      'Write each answer and its rubric, then save. Wording, choices and points are on Questions.',
+  },
+  full: {
+    title: 'Answers & rubric',
+    description: 'Write each answer, its points and its rubric, then save.',
+  },
+};
+
+export function AssignmentEditor({
+  view = 'questions',
+  ...props
+}: AssignmentDraftOptions & {
+  /** Which half of the key to show. A new assignment starts with its
+   * questions. */
+  view?: EditorView;
+}) {
   const { assignmentId, overview } = props;
+  const questions = view === 'questions';
+  // Its own for each editor: a page kept hidden has a form too, and a button
+  // submits the first form with the name it asks for.
+  const formId = useId();
   const coursePoints = useCoursePoints().points ?? DEFAULT_POINTS;
   const {
     source,
@@ -153,6 +211,10 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
     saveMessage,
     error,
     save,
+    openAnswers,
+    start,
+    draftStatus,
+    leaveQuestion,
     allowLeave,
   } = useAssignmentDraft(props);
   const editorRef = useRef<MarkdownEditorNavigation>(null);
@@ -170,7 +232,14 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [visualOutline, setVisualOutline] = useState<OutlineEntry[]>([]);
   const [visualVersion, setVisualVersion] = useState('');
-  const [panelOpen, setPanelOpen] = useState(false);
+  // Questions start with their PDF in view where both fit side by side:
+  // the same width at which `AssignmentPanes` puts them next to each other.
+  const wide = useMediaQuery('(min-width: 65rem)');
+  const [panel, setPanel] = useState<SidePanel | null>(
+    questions && wide ? 'pdf' : null
+  );
+  const togglePanel = (next: SidePanel) =>
+    setPanel((current) => (current === next ? null : next));
   const [previewOpen, setPreviewOpen] = useState(false);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [rubricsOpen, setRubricsOpen] = useState(false);
@@ -332,7 +401,10 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
 
   // Adding a question changes the structure the outline or the scans fix.
   const canAddQuestion =
-    mode === 'visual' && !!visualBaseline && !overview?.structureLocked;
+    mode === 'visual' &&
+    view !== 'answers' &&
+    !!visualBaseline &&
+    !overview?.structureLocked;
   const showQuestions = visibleOutlineEntries.length > 0 || canAddQuestion;
   // The saved questions, for "Add standard rubrics".
   const savedRows = overview?.fields
@@ -343,7 +415,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
   // Actions on the saved key wait for unsaved changes, which they would lose.
   const menuItems = overview
     ? [
-        ...(missingRubrics
+        ...(missingRubrics && !questions
           ? [
               {
                 label: 'Add standard rubrics…',
@@ -363,6 +435,9 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
           : []),
       ]
     : [];
+  // On an uploaded PDF the answer boxes are the teacher's: they move with their
+  // questions. GraderCraft makes the outline of its own PDF again on every save.
+  const ownPdf = !!overview?.versionsWithOwnPdf?.length;
   // Not for a PDF the teacher uploaded: its students get that one instead.
   const printable = outline
     ? printableVersions(
@@ -374,8 +449,10 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
 
   return (
     <div
-      // Not too wide, so lines stay short; the format guide needs the width.
-      className={`relative flex min-h-0 w-full flex-1 flex-col ${panelOpen ? '' : 'max-w-6xl'}`}
+      // Not too wide, so lines stay short; the side panel needs the width.
+      // `gc-colored-buttons` colors the buttons of the Questions view by what
+      // they do (see `data-tone`).
+      className={`relative flex min-h-0 w-full flex-1 flex-col ${panel ? '' : 'max-w-6xl'} ${questions ? 'gc-colored-buttons' : ''}`}
       onDragOver={(event) => {
         if (!canImport || !event.dataTransfer.types.includes('Files')) return;
         if (droppingPicture(event)) return setDragging(false);
@@ -396,20 +473,59 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
         if (canImport) void upload(event.dataTransfer.files[0]);
       }}
     >
+      {!overview && (
+        // The draft's own guard keeps the text, or asks, before leaving.
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ms-3 mb-1 self-start"
+          disabled={saving}
+          nativeButton={false}
+          render={<Link to="/assignments/new" />}
+        >
+          <ArrowLeft aria-hidden="true" />
+          Back
+        </Button>
+      )}
+      {overview && view === 'answers' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ms-3 mb-1 self-start"
+          disabled={saving}
+          nativeButton={false}
+          render={
+            <Link
+              to="/assignments/$assignmentId/questions"
+              params={{ assignmentId: overview.assignment.id }}
+            />
+          }
+        >
+          <ArrowLeft aria-hidden="true" />
+          Back to Questions
+        </Button>
+      )}
       <PageHeading
         className="mb-4"
-        title={overview ? 'Answers & rubric' : 'Create assignment'}
+        title={overview ? HEADINGS[view].title : 'Create assignment'}
         description={
           overview
-            ? 'Write each answer, its points and its rubric, then save.'
+            ? HEADINGS[view].description
             : 'Build questions visually or write Markdown. You can also drop in an existing answer key.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {/* Not a live region: it would be read out while typing. */}
+            {draftStatus === 'kept' && (
+              <p className="text-xs text-muted-foreground">
+                Draft kept on this computer
+              </p>
+            )}
             {!overview && (
               <Button
                 type="button"
                 variant="outline"
+                data-tone="blue"
                 disabled={!canImport}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -417,7 +533,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                 {reading ? 'Reading file…' : importLabel}
               </Button>
             )}
-            {overview && (
+            {overview && !questions && (
               // A disabled fieldset disables the button inside it.
               <fieldset
                 className="contents"
@@ -429,7 +545,9 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
             )}
             <Button
               type="submit"
-              form="assignment-form"
+              form={formId}
+              // On Questions the next step is the main button.
+              variant={questions ? 'outline' : 'default'}
               disabled={!valid || busy || (!!overview && !dirty)}
             >
               {saving && (
@@ -440,6 +558,16 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
               )}
               {overview ? 'Save changes' : 'Create assignment'}
             </Button>
+            {questions && (
+              <Button
+                type="button"
+                disabled={!valid || busy}
+                onClick={() => void openAnswers()}
+              >
+                Add answers & rubric
+                <ArrowRight aria-hidden="true" />
+              </Button>
+            )}
             {overview && (
               <AssignmentActions
                 assignment={overview.assignment}
@@ -474,7 +602,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
           )}
         </>
       )}
-      {outline && (
+      {overview && !questions && outline && (
         <KeyPreviewDialog
           open={previewOpen}
           onOpenChange={setPreviewOpen}
@@ -483,7 +611,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
           blocked={busy || visualPending}
         />
       )}
-      {outline && printable && (
+      {view === 'full' && overview && outline && printable && (
         <PrintedPagesDialog
           open={pagesOpen}
           onOpenChange={setPagesOpen}
@@ -493,11 +621,11 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
           current={valid}
           blocked={busy || visualPending}
           savedAssignment={
-            overview && assignmentId
+            assignmentId
               ? { id: assignmentId, source: originalSource }
               : undefined
           }
-          styleId={overview?.styleId}
+          styleId={overview.styleId}
           onEditSource={busy ? undefined : (next) => edit(next)}
         />
       )}
@@ -529,7 +657,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
             the assignment.
           </p>
         )}
-        {!overview?.graded && overview?.hasOutline && (
+        {view !== 'answers' && !overview?.graded && ownPdf && (
           <p className="text-muted-foreground">
             Each question's answer box on the PDF moves with it when you add,
             remove or reorder questions here. A new question has no box until
@@ -554,6 +682,13 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                   `Imported ${uploadedFileName}. Review it, then ${overview ? 'save your changes' : 'create the assignment'}.`}
           </p>
         )}
+        {(draftStatus === 'unavailable' || draftStatus === 'conflict') && (
+          <p role="alert" className="text-destructive">
+            {draftStatus === 'conflict'
+              ? 'Another window has a newer draft of a new assignment, so what you write here is not being kept. Create this assignment before you leave.'
+              : 'This draft cannot be kept on this computer, because the browser’s storage is full or turned off. Create the assignment before you leave.'}
+          </p>
+        )}
         {uploadError && <ErrorAlert error={uploadError} />}
         {error && <ErrorAlert error={error} />}
         {saved && (
@@ -567,7 +702,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
         )}
       </div>
       <form
-        id="assignment-form"
+        id={formId}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -575,8 +710,11 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
         className="mt-4 flex min-h-0 flex-1 flex-col pb-4"
       >
         <AssignmentPanes
-          open={panelOpen}
-          onOpenChange={setPanelOpen}
+          open={panel !== null}
+          onOpenChange={(open) => {
+            // Only closing comes from the divider: it is off while closed.
+            if (!open) setPanel(null);
+          }}
           editor={
             <section
               className="@container flex h-full min-h-0 min-w-0 flex-col"
@@ -590,7 +728,10 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                     openMode(value);
                     setPreference('editorMode', value);
                     // The format guide belongs to the Markdown view.
-                    if (value === 'visual') setPanelOpen(false);
+                    if (value === 'visual')
+                      setPanel((current) =>
+                        current === 'guide' ? null : current
+                      );
                   }
                   updateActiveKey(null);
                 }}
@@ -644,8 +785,13 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                       <Button
                         type="button"
                         variant="outline"
-                        disabled={!outline}
-                        onClick={() => setPreviewOpen(true)}
+                        data-tone="violet"
+                        disabled={!!overview && !outline}
+                        aria-expanded={questions ? panel === 'pdf' : undefined}
+                        aria-controls={questions ? sidePanelId : undefined}
+                        onClick={() =>
+                          questions ? togglePanel('pdf') : setPreviewOpen(true)
+                        }
                       >
                         <Eye aria-hidden="true" />
                         Preview
@@ -677,9 +823,10 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                               onActiveChange={updateActiveKey}
                               source={visualBaseline.source}
                               preview={visualBaseline.preview}
+                              view={view}
                               disabled={busy}
                               structureLocked={!!overview?.structureLocked}
-                              hasOutline={!!overview?.hasOutline}
+                              ownPdf={ownPdf}
                               scrollElementRef={editorScrollRef}
                               onPending={markVisualPending}
                               onResult={acceptVisualEdit}
@@ -692,8 +839,12 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                               onSetupOpenChange={setSetupOpen}
                               sheetName={sheetName}
                               onSheetNameChange={setSheetName}
+                              styleId={overview?.styleId}
                               onSeePages={
-                                printable ? () => setPagesOpen(true) : undefined
+                                // Questions have their PDF in Preview.
+                                view === 'full' && printable
+                                  ? () => setPagesOpen(true)
+                                  : undefined
                               }
                             />
                           ) : source.trim() ? (
@@ -721,7 +872,7 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                                   // One question with no text and the
                                   // standard rubric. A key
                                   // needs at least one question.
-                                  edit(
+                                  start(
                                     starterKey(
                                       coursePoints.default_points,
                                       coursePoints.partial_fraction
@@ -789,9 +940,9 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
                               type="button"
                               variant="ghost"
                               size="xs"
-                              aria-expanded={panelOpen}
+                              aria-expanded={panel === 'guide'}
                               aria-controls={sidePanelId}
-                              onClick={() => setPanelOpen((open) => !open)}
+                              onClick={() => togglePanel('guide')}
                             >
                               <CircleHelp aria-hidden="true" />
                               Format guide
@@ -815,14 +966,55 @@ export function AssignmentEditor(props: AssignmentDraftOptions) {
             </section>
           }
           panel={
-            // Drawn only while open: its examples would otherwise sit hidden
-            // in the page.
-            panelOpen && (
-              <FormatGuidePanel onClose={() => setPanelOpen(false)} />
-            )
+            // Drawn only while open: a hidden PDF would still be made again
+            // after each change.
+            panel === 'guide' ? (
+              <FormatGuidePanel onClose={() => setPanel(null)} />
+            ) : panel === 'pdf' ? (
+              <PdfPreviewPanel
+                source={source}
+                preview={outline}
+                current={valid}
+                blocked={busy || checking || visualPending}
+                savedAssignment={
+                  assignmentId
+                    ? { id: assignmentId, source: originalSource }
+                    : undefined
+                }
+                styleId={overview?.styleId}
+                onEditSource={busy ? undefined : (next) => edit(next)}
+                onClose={() => setPanel(null)}
+              />
+            ) : null
           }
         />
       </form>
+      <AlertDialog
+        open={!!leaveQuestion}
+        onOpenChange={(open) => {
+          if (!open) leaveQuestion?.answer(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {leaveQuestion?.detail ??
+                'What you have not saved is lost if you leave this page.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Stay here</AlertDialogCancel>
+            <AlertDialogAction
+              type="button"
+              variant="warning"
+              onClick={() => leaveQuestion?.answer(true)}
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

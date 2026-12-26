@@ -166,3 +166,7 @@ it('is forgotten on leaving the page', () => {
   act(() => root.render(null));
   expect(isFull()).toBe(false);
 });
+
+it('says that GraderCraft drew the boxes of its own PDF', () => {
+  expect(container.textContent).toContain('GraderCraft draws the boxes again');
+});

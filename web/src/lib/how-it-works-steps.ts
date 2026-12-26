@@ -10,7 +10,7 @@ export const howItWorksSteps = [
   {
     title: 'Outline the template',
     description:
-      'Upload the blank assignment and draw a box around each question.',
+      'GraderCraft makes the printable assignment and its answer boxes from your questions. Or upload your own blank PDF and draw the boxes.',
     Illustration: AnswerKeyIllustration,
   },
   {

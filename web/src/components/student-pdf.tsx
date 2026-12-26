@@ -2,7 +2,7 @@
  * The PDF students get, drawn by the server from the answer key as it is now
  * (saved or not), with its download button. Clicking a question on the page
  * edits it, when the key can be changed. Shown by Page setup's "See printed
- * pages".
+ * pages", and beside the questions of a new assignment.
  */
 import { ErrorAlert } from '@/components/error-alert';
 import { lazy, Suspense, useEffect } from 'react';

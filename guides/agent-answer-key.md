@@ -18,7 +18,9 @@ Below, `og` stands for that whole command.
 1. Read `qa-format.md` (the format, with examples) and the files named above.
 2. Every question needs its points, its correct answer(s), and a rubric with
    Correct, Partially Correct and Incorrect. Change only what your task asks
-   for, and keep everything else as it is.
+   for, and keep everything else as it is. `name_position` and `cover_page`
+   are the teacher's page setup: leave them unchanged unless your task asks
+   for them.
    Partial-credit options must all give points, or all take points off.
 3. Run `og agent check-key qa.md` and fix every **error**. Then read each
    **warning**: fix it, or tell the teacher why it is intended.

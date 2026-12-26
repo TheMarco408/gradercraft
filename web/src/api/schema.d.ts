@@ -3125,6 +3125,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/new-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * New Assignment Folders
+         * @description The folders in which the teacher's AI assistant copies a PDF into a new assignment, newest first. Owner only.
+         */
+        get: operations["new_assignment_folders_api_assistant_new_assignments_get"];
+        put?: never;
+        /**
+         * Make New Assignment Folder
+         * @description A folder beside the course with this blank assignment PDF, for the AI assistant to copy into an answer key. Owner only. 413 over 50 MB; 422 for a file that is not a readable PDF and, on a system where the assistant is not fenced, unless `confirm_unfenced=true`.
+         */
+        post: operations["make_new_assignment_folder_api_assistant_new_assignments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/new-assignments/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete New Assignment Folder
+         * @description Delete the folder. Assignments created from it stay. Owner only.
+         */
+        delete: operations["delete_new_assignment_folder_api_assistant_new_assignments__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/new-assignments/{name}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review New Assignment
+         * @description The answer key the assistant wrote, for the Create assignment editor. Its pictures are copied into the course; no assignment is created. With errors `qa_markdown` is null and nothing is copied. Owner only. 422 while `qa.md` is missing.
+         */
+        post: operations["review_new_assignment_api_assistant_new_assignments__name__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4284,6 +4348,21 @@ export interface components {
              */
             show_time_limit?: boolean | null;
             /**
+             * Subtitle
+             * @description Text printed right below the title; empty removes it. Left out or null: unchanged.
+             */
+            subtitle?: string | null;
+            /**
+             * Page Numbers
+             * @description How pages are numbered: number ("3"), page ("Page 3"), page_of ("Page 3 of 5") or none. Left out or null: unchanged.
+             */
+            page_numbers?: ("number" | "page" | "page_of" | "none") | null;
+            /**
+             * Footer
+             * @description One line of text at the bottom of every page; empty removes it. Left out or null: unchanged.
+             */
+            footer?: string | null;
+            /**
              * Heading
              * @description Text printed above the title; empty removes it. Left out or null: unchanged.
              */
@@ -4308,6 +4387,16 @@ export interface components {
              * @description The path a formula sheet upload returned; empty removes it. Left out or null: unchanged.
              */
             formula_sheet?: string | null;
+            /**
+             * Name Position
+             * @description Where students write their name and ID: center (under the title), left or right (that top corner of page 1). Left out or null: unchanged.
+             */
+            name_position?: ("center" | "left" | "right") | null;
+            /**
+             * Cover Page
+             * @description Whether page 1 is a cover page, with the questions from page 2. Left out or null: unchanged.
+             */
+            cover_page?: boolean | null;
         };
         /** DraftJob */
         DraftJob: {
@@ -4904,6 +4993,22 @@ export interface components {
              */
             show_time_limit?: boolean;
             /**
+             * Subtitle
+             * @description Text printed right below the title, one or more lines.
+             */
+            subtitle?: string | null;
+            /**
+             * Page Numbers
+             * @description How pages are numbered; left out when it is number ("3"), the default.
+             * @enum {string}
+             */
+            page_numbers?: "number" | "page" | "page_of" | "none";
+            /**
+             * Footer
+             * @description One line of text at the bottom of every page.
+             */
+            footer?: string | null;
+            /**
              * Heading
              * @description Text printed above the title, one or more lines.
              */
@@ -4928,6 +5033,17 @@ export interface components {
              * @description The PDF printed at the end, such as assets/<name>.pdf.
              */
             formula_sheet?: string | null;
+            /**
+             * Name Position
+             * @description Where students write their name and ID; left out when it is center, under the title.
+             * @enum {string}
+             */
+            name_position?: "center" | "left" | "right";
+            /**
+             * Cover Page
+             * @description True when page 1 is a cover page; left out when it is not.
+             */
+            cover_page?: boolean;
         };
         /** QAErrorLocation */
         QAErrorLocation: {
@@ -5003,6 +5119,11 @@ export interface components {
              * @default []
              */
             correct_choice_labels: string[];
+            /**
+             * Select All
+             * @description Marked select all that apply, also while no choice is correct yet. Left out when false.
+             */
+            select_all?: boolean;
             /** Rubric */
             rubric?: components["schemas"]["QARubricItem-Output"][];
             /** Images */
@@ -5099,6 +5220,11 @@ export interface components {
              * @default []
              */
             correct_choice_labels: string[];
+            /**
+             * Select All
+             * @description Marked select all that apply, also while no choice is correct yet. Left out when false.
+             */
+            select_all?: boolean;
             /** Rubric */
             rubric?: components["schemas"]["QARubricItem-Output"][];
             /** Images */
@@ -5202,6 +5328,11 @@ export interface components {
             choices?: components["schemas"]["QAChoice"][] | null;
             /** Correct Choice Labels */
             correct_choice_labels?: string[] | null;
+            /**
+             * Select All
+             * @description Whether the question is marked select all that apply. Null leaves it as it is.
+             */
+            select_all?: boolean | null;
             /** Version */
             version?: string | null;
             /**
@@ -7055,6 +7186,43 @@ export interface components {
         FolderImportRequest: {
             /** Path */
             path: string;
+        };
+        /** NewAssignmentFolder */
+        NewAssignmentFolder: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Made */
+            made: string;
+            /** Has Key */
+            has_key: boolean;
+        };
+        /** NewAssignmentFolders */
+        NewAssignmentFolders: {
+            /** Folders */
+            folders: components["schemas"]["NewAssignmentFolder"][];
+            /** Assistant Fenced */
+            assistant_fenced: boolean;
+            /** Prompt */
+            prompt: string;
+        };
+        /** NewAssignmentReview */
+        NewAssignmentReview: {
+            /** Title */
+            title: string;
+            /** Qa Markdown */
+            qa_markdown: string | null;
+            /** Errors */
+            errors: string[];
+            /** Warnings */
+            warnings: string[];
+            /** Questions */
+            questions: number;
+            /** Total Points */
+            total_points: number;
         };
     };
     responses: never;
@@ -13272,6 +13440,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_assignment_folders_api_assistant_new_assignments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentFolders"];
+                };
+            };
+        };
+    };
+    make_new_assignment_folder_api_assistant_new_assignments_post: {
+        parameters: {
+            query: {
+                filename: string;
+                confirm_unfenced?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": Blob;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentFolder"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_new_assignment_folder_api_assistant_new_assignments__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_new_assignment_api_assistant_new_assignments__name__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentReview"];
                 };
             };
             /** @description Validation Error */
