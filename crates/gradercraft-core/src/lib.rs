@@ -53,6 +53,7 @@ pub mod statistics;
 pub mod styles;
 pub mod submissions;
 pub mod template;
+pub mod updates;
 
 /// The version of this build, shown in Help and by `gradercraft --version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

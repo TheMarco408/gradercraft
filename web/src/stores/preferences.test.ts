@@ -58,6 +58,7 @@ it('reads saved preferences and falls back to defaults for invalid values', asyn
     highContrast: false,
     interfaceStyle: 'classic',
     skipStartPage: false,
+    checkForUpdates: false,
   });
 });
 

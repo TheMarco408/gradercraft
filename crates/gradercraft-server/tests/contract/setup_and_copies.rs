@@ -44,11 +44,24 @@ impl Web for FakeWeb {
     }
 }
 
+/// GitHub, with a version newer than any real one.
+struct FakeReleases;
+
+impl Web for FakeReleases {
+    fn ask(&self, _: Asked) -> Result<gradercraft_core::ai_setup::Reply, WebError> {
+        Ok(gradercraft_core::ai_setup::Reply {
+            status: 200,
+            body: json!({"tag_name": "v999.0.0", "assets": []}),
+        })
+    }
+}
+
 pub fn outside() -> Outside {
     Outside {
         keys: Arc::new(MemoryStore::default()),
         web: Box::new(FakeWeb),
         canvas: Box::new(crate::canvas::FakeCanvas),
+        releases: Box::new(FakeReleases),
         // As on macOS and Linux; a test of Windows's warning says otherwise.
         assistant_fenced: true,
     }
@@ -272,6 +285,35 @@ async fn the_folder_for_new_courses_is_read_checked_and_changed() {
         (status, &storage["is_default"]),
         (StatusCode::OK, &json!(true))
     );
+}
+
+/// Nothing is known until someone asks; then every page is told.
+#[tokio::test]
+async fn a_newer_version_is_found_when_asked_and_remembered() {
+    let scratch = Scratch::new(None);
+    let uri = "/api/help/update";
+    assert_eq!(
+        call(&scratch, "GET", uri, None).await,
+        (StatusCode::OK, Value::Null)
+    );
+    let (status, found) = call(&scratch, "POST", uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(keys(&found), schema_keys("UpdateCheck"));
+    assert_eq!(
+        (&found["newer"], &found["latest_version"]),
+        (&json!(true), &json!("999.0.0"))
+    );
+    assert_eq!(call(&scratch, "GET", uri, None).await.1, found);
+}
+
+/// Someone who has just installed GraderCraft has no course yet.
+#[tokio::test]
+async fn this_computer_is_checked_without_a_course() {
+    let scratch = Scratch::new(None);
+    let (status, health) = call(&scratch, "GET", "/api/help/health", None).await;
+    assert_eq!(status, StatusCode::OK, "{health}");
+    assert_eq!(keys(&health), schema_keys("HealthReport"));
+    assert_eq!(health["checks"][0]["name"], "GraderCraft");
 }
 
 #[tokio::test]
@@ -536,6 +578,9 @@ async fn others_cannot_change_setup_take_copies_or_see_this_computer() {
             403,
         ),
         (&admin, "GET", "/api/help/computer".into(), Value::Null, 403),
+        (&admin, "GET", "/api/help/health".into(), Value::Null, 403),
+        (&admin, "GET", "/api/help/update".into(), Value::Null, 403),
+        (&admin, "POST", "/api/help/update".into(), Value::Null, 403),
         (&admin, "POST", help("show-folder"), Value::Null, 403),
     ];
     for (cookie, method, uri, body, expected) in cases {

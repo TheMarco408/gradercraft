@@ -2650,6 +2650,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/help/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Update Check
+         * @description What the last check for updates found in the past day, or null. Asks the internet nothing. For the person at this computer only.
+         */
+        get: operations["last_update_check_api_help_update_get"];
+        put?: never;
+        /**
+         * Check For Update
+         * @description Ask GitHub now whether a newer GraderCraft is published. Sends nothing about the person or their courses. 503 when the check could not be made. For the person at this computer only.
+         */
+        post: operations["check_for_update_api_help_update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Computer Health
+         * @description Whether this computer is ready to grade. Needs no course. For the person at this computer only.
+         */
+        get: operations["computer_health_api_help_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/help/computer": {
         parameters: {
             query?: never;
@@ -4258,6 +4302,19 @@ export interface components {
              * @default true
              */
             student_id: boolean;
+        };
+        /** UpdateCheck */
+        UpdateCheck: {
+            /** Current Version */
+            current_version: string;
+            /** Latest Version */
+            latest_version: string;
+            /** Newer */
+            newer: boolean;
+            /** Download Url */
+            download_url: string | null;
+            /** Release Url */
+            release_url: string;
         };
         /** HealthCheck */
         HealthCheck: {
@@ -11965,6 +12022,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    last_update_check_api_help_update_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCheck"] | null;
+                };
+            };
+        };
+    };
+    check_for_update_api_help_update_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCheck"];
+                };
+            };
+        };
+    };
+    computer_health_api_help_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthReport"];
                 };
             };
         };

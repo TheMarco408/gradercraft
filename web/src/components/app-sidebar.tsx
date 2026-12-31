@@ -20,6 +20,7 @@ import {
 import { authQuery, isInstructor } from '@/api/auth';
 import { useAssignmentNavigation } from '@/hooks/use-assignment-navigation';
 import { QuitButton } from './quit-button';
+import { ComputerLink } from './computer-link';
 import { ModeToggle } from './mode-toggle';
 import { AuthControl } from './auth-control';
 import { ScansIcon } from './scans-icon';
@@ -301,6 +302,10 @@ export function AppSidebar() {
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
             <AuthControl variant="sidebar" compact={!expanded} />
           </div>
+          <ComputerLink
+            onClick={close}
+            className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"
+          />
           <ModeToggle
             side={expanded ? 'top' : 'right'}
             align="end"

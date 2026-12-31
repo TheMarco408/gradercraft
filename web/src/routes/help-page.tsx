@@ -60,6 +60,12 @@ function GoThere({
     </>
   );
   if ('nowhere' in destination) return null;
+  if ('computer' in destination)
+    return (
+      <Button variant="outline" size="sm" render={<Link to="/computer" />}>
+        {label}
+      </Button>
+    );
   if ('courses' in destination)
     return workspaceBase ? (
       <Button variant="outline" size="sm" render={<a href="/courses" />}>
@@ -369,14 +375,10 @@ function ThisComputer() {
           </div>
           <p className="text-sm text-muted-foreground">
             Nothing here leaves this computer unless you paste it somewhere. For
-            the AI service and what else is installed, see{' '}
-            {workspaceBase ? (
-              <Link to="/setup" className="underline">
-                Setup
-              </Link>
-            ) : (
-              'Setup inside a course'
-            )}
+            whether everything GraderCraft uses is working, see{' '}
+            <Link to="/computer" className="underline">
+              This computer
+            </Link>
             .
           </p>
         </>

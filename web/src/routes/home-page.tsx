@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import { authQuery, admitted } from '@/api/auth';
 import { computerQuery } from '@/api/help';
+import { ComputerLink } from '@/components/computer-link';
 import { GithubLink } from '@/components/github-link';
 import { HowItWorks } from '@/components/how-it-works';
 import { ModeToggle } from '@/components/mode-toggle';
@@ -45,6 +46,7 @@ export default function HomePage() {
         </div>
         <div className="flex items-center gap-2">
           <GithubLink />
+          {!signedOut && <ComputerLink />}
           <ModeToggle />
           {signedOut ? (
             <a href="/auth/login" className={startButton}>

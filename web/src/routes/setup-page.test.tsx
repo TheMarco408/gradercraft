@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -83,33 +83,17 @@ const setup: AISetup = {
   local_model_for_handwriting: false,
 };
 
+// The page is drawn without the app's router, which a real link needs.
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ to, children }: { to: string; children: ReactNode }) => (
+    <a href={to}>{children}</a>
+  ),
+}));
+
 vi.mock('@/api/setup', () => ({
   aiSetupQuery: {
     queryKey: ['setup', 'ai'],
     queryFn: async () => ({ ...setup }),
-  },
-  healthQuery: {
-    queryKey: ['setup', 'health'],
-    queryFn: async () => ({
-      status: 'degraded',
-      platform: 'darwin',
-      checks: [
-        {
-          name: 'GraderCraft',
-          status: 'ready',
-          detail: 'Version 0.1.0.',
-          impact: '',
-          fix: '',
-        },
-        {
-          name: 'Local AI (Ollama)',
-          status: 'degraded',
-          detail: 'Running, without its model.',
-          impact: 'The local model can’t be used.',
-          fix: 'ollama pull qwen3.5:9b',
-        },
-      ],
-    }),
   },
   chooseProvider: vi.fn(),
   chooseHandwriting: vi.fn(),
@@ -167,10 +151,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('shows why the AI cannot be used, and how to fix this computer', () => {
+it('shows why the AI cannot be used, and links to the computer checks', () => {
   expect(container.textContent).toContain('Ollama is not running.');
-  expect(container.textContent).toContain('ollama pull qwen3.5:9b');
-  expect(container.querySelectorAll('pre')).toHaveLength(1);
+  expect(container.querySelector('a[href="/computer"]')).not.toBeNull();
 });
 
 it('asks for consent before a cloud provider is used', async () => {

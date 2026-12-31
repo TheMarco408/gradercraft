@@ -17,7 +17,9 @@ it('sends every topic to a page the app has', () => {
           ? destination.assignment
           : 'courses' in destination
             ? '/courses'
-            : null;
+            : 'computer' in destination
+              ? '/computer'
+              : null;
     if (path) expect(paths, `${topic.id} → ${path}`).toContain(path);
   }
 });

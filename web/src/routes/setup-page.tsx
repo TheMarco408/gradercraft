@@ -1,25 +1,22 @@
+/**
+ * The Setup page, inside a course: which AI may read and grade student work.
+ * Whether the computer itself is ready is on the This computer page.
+ */
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  CircleAlert,
-  CircleCheck,
-  CircleX,
-  ExternalLink,
-  RefreshCw,
-} from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { CircleAlert, ExternalLink } from 'lucide-react';
 import {
   addService,
   aiSetupQuery,
   chooseHandwriting,
   chooseProvider,
   forgetKey,
-  healthQuery,
   removeProvider,
   testProvider,
   withdrawConsent,
   type AISetup,
   type ConsentInfo,
-  type HealthCheck,
   type ProviderInfo,
   type TestResult,
 } from '@/api/setup';
@@ -386,87 +383,6 @@ function AddService({
   );
 }
 
-function StatusIcon({ status }: { status: HealthCheck['status'] }) {
-  if (status === 'ready')
-    return (
-      <CircleCheck
-        className="size-4 shrink-0 text-emerald-600"
-        aria-label="Ready"
-      />
-    );
-  if (status === 'broken')
-    return (
-      <CircleX
-        className="size-4 shrink-0 text-destructive"
-        aria-label="Broken"
-      />
-    );
-  return (
-    <CircleAlert
-      className="size-4 shrink-0 text-amber-600"
-      aria-label="Needs attention"
-    />
-  );
-}
-
-function Health() {
-  const health = useQuery(healthQuery);
-  return (
-    <section className="grid gap-3" aria-labelledby="setup-health">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="setup-health" className="text-base font-semibold">
-          This computer
-        </h2>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={health.isFetching}
-          onClick={() => void health.refetch()}
-        >
-          <RefreshCw aria-hidden="true" />
-          {health.isFetching ? 'Checking…' : 'Check again'}
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Everything needed to grade comes with GraderCraft. Only a row that is
-        not ready asks you to do something.
-      </p>
-      {health.error && (
-        <ErrorAlert title="The checks could not run." error={health.error} />
-      )}
-      {!health.data && !health.error && (
-        <p className="text-sm text-muted-foreground">Checking this computer…</p>
-      )}
-      {health.data && (
-        <ul className="grid gap-0 rounded-md border">
-          {health.data.checks.map((check) => (
-            <li
-              key={check.name}
-              className="grid gap-1 border-b p-3 text-sm last:border-b-0"
-            >
-              <div className="flex items-center gap-2">
-                <StatusIcon status={check.status} />
-                <span className="font-medium">{check.name}</span>
-              </div>
-              <p className="wrap-anywhere text-muted-foreground">
-                {check.detail}
-              </p>
-              {check.status !== 'ready' && check.impact && (
-                <p className="wrap-anywhere">{check.impact}</p>
-              )}
-              {check.status !== 'ready' && check.fix && (
-                <pre className="overflow-x-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">
-                  {check.fix}
-                </pre>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 const handwritingChoices = [
   {
     title: 'Your AI assistant',
@@ -581,10 +497,7 @@ export default function SetupPage() {
   const setup = ai.data;
   return (
     <>
-      <PageHeading
-        title="Setup"
-        description="The AI GraderCraft may use, and whether this computer is ready."
-      />
+      <PageHeading title="Setup" description="The AI GraderCraft may use." />
       <div className="grid max-w-3xl gap-10">
         {setup && <HandwritingAi setup={setup} onChanged={changed} />}
         <section className="grid gap-3" aria-labelledby="setup-ai">
@@ -661,7 +574,13 @@ export default function SetupPage() {
             </>
           )}
         </section>
-        <Health />
+        <p className="text-sm text-muted-foreground">
+          To check that everything GraderCraft needs is working, see{' '}
+          <Link to="/computer" className="underline">
+            This computer
+          </Link>
+          .
+        </p>
       </div>
     </>
   );
