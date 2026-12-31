@@ -323,6 +323,38 @@ async fn this_computer_is_checked_without_a_course() {
     assert_eq!(health["checks"][0]["name"], "GraderCraft");
 }
 
+/// Without a chosen folder, new courses stay inside the test's own server
+/// home, and a folder the course list does not have is named.
+#[tokio::test]
+async fn the_courses_folder_is_described_and_stays_in_the_server_home() {
+    let scratch = Scratch::new(None);
+    let uri = "/api/help/courses-folder";
+    let (status, empty) = call(&scratch, "GET", uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(keys(&empty), schema_keys("CoursesFolder"));
+    assert_eq!(empty["exists"], false);
+    // Not made yet, so there is nothing to open.
+    let (status, refused) = call(&scratch, "POST", "/api/help/courses-folder/show", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    let body = json!({"number": "CS 146", "name": "Data"});
+    let (status, made) = call(&scratch, "POST", "/api/workspaces", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let parent = scratch.state.inner.registry.default_parent();
+    assert!(parent.starts_with(scratch.dir.path().canonicalize().unwrap()));
+    gradercraft_core::course::Course::create(&parent.join("left-over"), Some("x")).unwrap();
+
+    let (_, found) = call(&scratch, "GET", uri, None).await;
+    assert_eq!(
+        (&found["exists"], &found["courses"], &found["elsewhere"]),
+        (&json!(true), &json!(1), &json!(0))
+    );
+    assert!(found["courses_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(found["unlisted"].as_array().unwrap().len(), 1);
+    assert_eq!(keys(&found["unlisted"][0]), schema_keys("UnlistedCourse"));
+    assert_eq!(found["unlisted"][0]["name"], "left-over");
+}
+
 #[tokio::test]
 async fn help_describes_this_computer_and_a_course() {
     let scratch = Scratch::new(None);
@@ -586,6 +618,20 @@ async fn others_cannot_change_setup_take_copies_or_see_this_computer() {
         ),
         (&admin, "GET", "/api/help/computer".into(), Value::Null, 403),
         (&admin, "GET", "/api/help/health".into(), Value::Null, 403),
+        (
+            &admin,
+            "GET",
+            "/api/help/courses-folder".into(),
+            Value::Null,
+            403,
+        ),
+        (
+            &admin,
+            "POST",
+            "/api/help/courses-folder/show".into(),
+            Value::Null,
+            403,
+        ),
         (&admin, "GET", "/api/help/update".into(), Value::Null, 403),
         (&admin, "POST", "/api/help/update".into(), Value::Null, 403),
         (

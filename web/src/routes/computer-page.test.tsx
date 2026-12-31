@@ -7,6 +7,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authQuery, type AuthStatus } from '@/api/auth';
 import { serverInfoQuery, type ServerInfo } from '@/api/server';
+import type { CoursesFolder } from '@/api/help';
 import type { HealthReport } from '@/api/setup';
 import type { UpdateCheck, UpdateInstall } from '@/api/updates';
 import { coursesQuery } from '@/api/workspace';
@@ -35,6 +36,13 @@ const report: HealthReport = {
       fix: '',
     },
     {
+      name: 'Courses folder',
+      status: 'ready',
+      detail: 'New courses go in ~/GraderCraft.',
+      impact: '',
+      fix: '',
+    },
+    {
       name: 'Local AI (Ollama)',
       status: 'degraded',
       detail: 'Running, without its model.',
@@ -55,7 +63,20 @@ const ready: UpdateInstall = {
   busy: [],
 };
 
+/** One course in the courses folder, and nothing unexpected. */
+const tidy: CoursesFolder = {
+  folder: '~/GraderCraft',
+  exists: true,
+  courses: 1,
+  courses_bytes: 75_000_000,
+  elsewhere: 0,
+  unlisted: [],
+};
+
 let root: Root;
+/** What is in the courses folder, and the answer to opening it. */
+let folder: CoursesFolder;
+let shown: () => Response;
 /** What reading and starting the update answer; reading may also throw. */
 let installState: () => Response;
 let started: () => Response;
@@ -69,6 +90,8 @@ let checked: () => Response;
 
 beforeEach(() => {
   asked = [];
+  folder = tidy;
+  shown = () => new Response(null, { status: 204 });
   checked = () => Response.json(newer);
   installState = () => Response.json({ ...ready, available: false });
   started = () =>
@@ -82,6 +105,8 @@ beforeEach(() => {
       return request.method === 'POST' ? checked() : Response.json(null);
     if (path === '/api/help/update/install')
       return request.method === 'POST' ? started() : installState();
+    if (path === '/api/help/courses-folder') return Response.json(folder);
+    if (path === '/api/help/courses-folder/show') return shown();
     return path === '/api/help/health'
       ? Response.json(report)
       : Response.json({ detail: 'Not in this test.' }, { status: 404 });
@@ -111,6 +136,7 @@ async function open(path: string, atComputer: boolean) {
   } as AuthStatus);
   client.setQueryData(serverInfoQuery.queryKey, {
     can_quit: atComputer,
+    can_open_folders: atComputer,
   } as ServerInfo);
   client.setQueryData(coursesQuery.queryKey, []);
   cache = client;
@@ -174,6 +200,23 @@ it('has the GitHub link left of the icon, and a title that opens the courses', a
       .querySelector('a[aria-label="GraderCraft: all courses"]')
       ?.getAttribute('href')
   ).toBe('/courses');
+});
+
+it('has a Home icon first among the bottom icons, marked on the courses page', async () => {
+  const home = () =>
+    container.querySelector('a[aria-label="Home: all courses"]');
+  await open('/computer', true);
+  await vi.waitFor(() => expect(icon()).not.toBeNull());
+  expect(home()?.getAttribute('href')).toBe('/courses');
+  expect(home()?.getAttribute('aria-current')).toBeNull();
+  expect(icon()!.parentElement?.firstElementChild).toBe(home());
+
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await open('/courses', true);
+  await vi.waitFor(() =>
+    expect(home()?.getAttribute('aria-current')).toBe('page')
+  );
 });
 
 const button = (text: string) =>
@@ -240,6 +283,68 @@ it('offers no updates to someone away from this computer', async () => {
   );
   expect(button('Check for updates')).toBeUndefined();
   expect(asked).not.toContain('POST /api/help/update');
+});
+
+it('shows the space courses use, and opens their folder', async () => {
+  await open('/computer', true);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain('1 course here uses 75 MB.')
+  );
+  expect(container.textContent).not.toContain('not on your course list');
+  await act(async () => button('Open folder')!.click());
+  expect(asked).toContain('POST /api/help/courses-folder/show');
+
+  shown = () => Response.json({ detail: 'It is not there.' }, { status: 409 });
+  await act(async () => button('Open folder')!.click());
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain('It is not there.')
+  );
+});
+
+it('names course folders that are not on the list, and looks again', async () => {
+  folder = {
+    ...tidy,
+    courses: 2,
+    elsewhere: 1,
+    unlisted: [
+      { name: 'bench-101', bytes: 224_000 },
+      { name: 'bench-101-2', bytes: 129_000_000 },
+    ],
+  };
+  await open('/computer', true);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain(
+      '2 course folders here are not on your course list.'
+    )
+  );
+  expect(container.textContent).toContain(
+    '2 courses here use 75 MB. 1 more course is kept in another place.'
+  );
+  expect(container.textContent).toContain('bench-101-2 (129 MB)');
+
+  folder = tidy;
+  await act(async () => button('Check again')!.click());
+  await vi.waitFor(() =>
+    expect(container.textContent).not.toContain('bench-101')
+  );
+});
+
+it('offers no folder to open before the first course', async () => {
+  folder = { ...tidy, exists: false, courses: 0, courses_bytes: 0 };
+  await open('/computer', true);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain('No courses here yet.')
+  );
+  expect(button('Open folder')).toBeUndefined();
+});
+
+it('does not ask about folders for someone away from this computer', async () => {
+  await open('/computer', false);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain('New courses go in ~/GraderCraft.')
+  );
+  expect(asked).not.toContain('/api/help/courses-folder');
+  expect(button('Open folder')).toBeUndefined();
 });
 
 /** Longer than the two seconds between reads. */

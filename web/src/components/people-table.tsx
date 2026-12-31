@@ -54,11 +54,17 @@ export function FilterField({
   );
 }
 
+/**
+ * A table of people or papers whose rows scroll under a fixed header.
+ * `scrollId` names the scrolling part, so that the router's saved scroll
+ * position for it can be looked up (see `useRowsInTwoSteps`).
+ */
 export function PeopleTable({
   columns,
   header,
   headerClassName,
   bodyRef,
+  scrollId,
   children,
   ...props
 }: ComponentProps<'div'> & {
@@ -66,6 +72,7 @@ export function PeopleTable({
   header: ReactNode;
   headerClassName?: string;
   bodyRef?: React.Ref<HTMLDivElement>;
+  scrollId?: string;
 }) {
   return (
     <div
@@ -84,6 +91,7 @@ export function PeopleTable({
       </div>
       <div
         ref={bodyRef}
+        data-scroll-restoration-id={scrollId}
         role="rowgroup"
         className="col-span-full row-start-2 grid auto-rows-max grid-cols-subgrid content-start overflow-y-auto overscroll-contain"
       >

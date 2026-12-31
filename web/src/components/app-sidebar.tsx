@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   FileText,
   Files,
+  House,
   LifeBuoy,
   ListChecks,
   PenLine,
@@ -31,6 +32,7 @@ import { GithubLink } from './github-link';
 import { ModeToggle } from './mode-toggle';
 import { AuthControl } from './auth-control';
 import { ScansIcon } from './scans-icon';
+import { buttonVariants } from './ui/button';
 import {
   Sidebar,
   SidebarContent,
@@ -49,6 +51,9 @@ import {
 
 const menuButtonClass =
   'min-h-11 px-4 text-sm transition-none group-data-[collapsible=icon]:h-11! group-data-[collapsible=icon]:w-12! group-data-[collapsible=icon]:px-4! focus-visible:ring-2 focus-visible:ring-inset';
+
+/** The icons at the bottom: each fills its column of the row they share. */
+const footerIconClass = 'h-11 w-full border-0 hover:bg-sidebar-accent';
 
 export function AppSidebar() {
   const { assignment: routeAssignment } = useAssignmentNavigation();
@@ -87,6 +92,9 @@ export function AppSidebar() {
   );
   const onSetup = Boolean(matchRoute({ to: '/setup', pending: navigating }));
   const onHelp = Boolean(matchRoute({ to: '/help', pending: navigating }));
+  const onCourses = Boolean(
+    matchRoute({ to: '/courses', pending: navigating })
+  );
   const expanded = isMobile ? openMobile : open;
   const courseLinks = Boolean(workspaceBase);
   const showPeople = courseLinks && managesPeople;
@@ -327,21 +335,40 @@ export function AppSidebar() {
             </SidebarGroup>
           </nav>
         </SidebarContent>
-        <SidebarFooter className="flex-row items-center gap-1 border-t border-sidebar-border px-2 py-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:items-start">
-          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
+        <SidebarFooter className="gap-1 border-t border-sidebar-border px-2 py-2">
+          {/* The account has a row of its own, so its name stays readable. */}
+          <div className="min-w-0 empty:hidden">
             <AuthControl variant="sidebar" compact={!expanded} />
           </div>
-          <GithubLink className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent" />
-          <ComputerLink
-            onClick={close}
-            className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent"
-          />
-          <ModeToggle
-            side={expanded ? 'top' : 'right'}
-            align="end"
-            className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
-          />
-          <QuitButton className="h-11 w-12 shrink-0 border-0 hover:bg-sidebar-accent" />
+          {/* The icons are 3rem wide and shrink together when the sidebar is
+              too narrow for all of them; collapsed, they stand in a column. */}
+          <div className="grid auto-cols-[minmax(0,3rem)] grid-flow-col justify-end gap-1 group-data-[collapsible=icon]:grid-flow-row group-data-[collapsible=icon]:justify-start">
+            {/* A plain link, for the same reason as the title above. */}
+            <a
+              href="/courses"
+              title="Home: all courses"
+              aria-label="Home: all courses"
+              aria-current={onCourses ? 'page' : undefined}
+              className={buttonVariants({
+                variant: 'ghost',
+                size: 'icon',
+                className: `${footerIconClass} aria-[current=page]:bg-sidebar-accent`,
+              })}
+            >
+              <House aria-hidden="true" />
+            </a>
+            <GithubLink className={footerIconClass} />
+            <ComputerLink
+              onClick={close}
+              className={`${footerIconClass} aria-[current=page]:bg-sidebar-accent`}
+            />
+            <ModeToggle
+              side={expanded ? 'top' : 'right'}
+              align="end"
+              className={`${footerIconClass} aria-expanded:bg-sidebar-accent`}
+            />
+            <QuitButton className={footerIconClass} />
+          </div>
         </SidebarFooter>
         <SidebarResizeHandle />
       </Sidebar>

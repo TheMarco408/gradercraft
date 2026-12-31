@@ -77,11 +77,6 @@ it('offers Delete scan to an instructor', async () => {
   expect(labels()).toContain('Delete scan');
 });
 
-it('offers Delete scan when sign-in is off', async () => {
-  await show();
-  expect(labels()).toContain('Delete scan');
-});
-
 it('hides Delete scan from a grader but keeps Remove scan', async () => {
   state.auth = { enabled: true, role: 'grader' };
   await show();

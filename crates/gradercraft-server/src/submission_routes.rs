@@ -90,6 +90,7 @@ pub fn routes() -> Router<crate::AppState> {
         .route(&paper("/late"), put(set_late))
         .route(&paper("/student-suggestions"), post(suggest_student))
         .route(&paper("/boxes"), get(paper_boxes).put(save_paper_boxes))
+        .route(&paper("/places"), get(paper_places))
         .route(&paper("/removal"), get(removal_info))
         .route(&paper("/remove"), post(remove))
         .route(&paper("/feedback"), get(feedback))
@@ -726,6 +727,23 @@ async fn save_paper_boxes(
     })
     .await;
     saved(&opened, done)
+}
+
+/// `GET .../places`: where the answers, name and ID are on this paper's PDF.
+/// Graders may read it: it says where to look, not who the student is.
+async fn paper_places(
+    Extension(opened): Extension<Arc<OpenCourse>>,
+    Path((_, assignment, paper)): PaperPath,
+) -> Response {
+    let paper = match number(&paper) {
+        Ok(paper) => paper,
+        Err(response) => return response,
+    };
+    let found = run(&opened, move |course| {
+        known(course, &assignment)?;
+        submissions::paper_places(course, &assignment, paper)
+    });
+    shown(found.await)
 }
 
 /// Removal work, for instructors only.

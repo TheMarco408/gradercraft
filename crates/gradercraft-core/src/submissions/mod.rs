@@ -14,6 +14,7 @@ mod key_change;
 mod model;
 mod needs_look;
 pub(crate) mod paper_boxes;
+mod places;
 mod regrades;
 mod student_suggestions;
 mod students;
@@ -42,6 +43,7 @@ pub use needs_look::{LookReason, NeedsLook, Severity, needs_look};
 pub use paper_boxes::{
     PaperBoxes, PaperBoxesUpdate, PaperBoxesView, QuestionBoxes, paper_boxes, save_paper_boxes,
 };
+pub use places::{PaperPlaces, paper_places};
 pub use regrades::{
     RegradeDecision, RegradeRequest, close_regrade_request, record_regrade_request,
     regrade_requests,

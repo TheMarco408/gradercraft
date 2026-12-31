@@ -402,8 +402,14 @@ impl Registry {
         self.home.join("course-storage.json")
     }
 
+    /// The folder new courses go in when the teacher chose none:
+    /// `~/GraderCraft`, or one inside a server home of its own.
+    pub fn usual_parent(&self) -> PathBuf {
+        resolved(&crate::home::default_courses_dir(&self.home))
+    }
+
     /// The folder new courses go in: the teacher's choice, else
-    /// `~/GraderCraft`.
+    /// [`Self::usual_parent`].
     pub fn default_parent(&self) -> PathBuf {
         let chosen = std::fs::read_to_string(self.storage_settings())
             .ok()
@@ -412,7 +418,7 @@ impl Registry {
             .filter(|parent| !parent.trim().is_empty());
         match chosen {
             Some(parent) => resolved(&expand_home(Path::new(&parent))),
-            None => resolved(&crate::home::default_courses_dir()),
+            None => self.usual_parent(),
         }
     }
 

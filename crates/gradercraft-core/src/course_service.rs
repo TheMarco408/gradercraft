@@ -288,15 +288,48 @@ pub fn set_aside(root: &Path, id: &str, lock: Option<ServiceLock>) -> Result<Pat
     Ok(trash)
 }
 
+/// The hidden file Finder, the macOS file manager, leaves in a folder someone
+/// looked at. It only remembers how the folder's window looked.
+const FINDER_FILE: &str = ".DS_Store";
+
 /// Remove a folder [`set_aside`] made, then the course folder if that left it
-/// empty. Returns the error if the files could not all be removed: the course
-/// is already gone from the list, so the caller only reports it.
+/// empty, not counting Finder's own file. Returns the error if the files
+/// could not all be removed: the course is already gone from the list, so the
+/// caller only reports it.
 pub fn discard(trash: &Path) -> std::io::Result<()> {
     retry_while_busy(|| std::fs::remove_dir_all(trash))?;
     if let Some(parent) = trash.parent() {
-        let _ = std::fs::remove_dir(parent);
+        remove_if_empty(parent);
     }
     Ok(())
+}
+
+/// Remove `folder` if it holds nothing, or nothing but [`FINDER_FILE`].
+/// Anything else in it, or a folder that cannot be read, leaves it all as it
+/// is.
+fn remove_if_empty(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut finder_file = None;
+    for entry in entries {
+        match entry {
+            // Only a plain file counts: a folder of that name is someone's own.
+            Ok(entry)
+                if entry.file_name() == FINDER_FILE
+                    && entry.file_type().is_ok_and(|kind| kind.is_file()) =>
+            {
+                finder_file = Some(entry.path());
+            }
+            _ => return,
+        }
+    }
+    if let Some(file) = finder_file {
+        let _ = std::fs::remove_file(file);
+    }
+    // This refuses a folder that is not empty, so a file added since the
+    // check above is never lost.
+    let _ = std::fs::remove_dir(folder);
 }
 
 /// Run a rename or removal of course files, trying again for a moment when
@@ -517,5 +550,28 @@ mod tests {
         discard(&trash).unwrap();
         assert!(root.join("notes.txt").is_file());
         assert!(!trash.exists());
+    }
+
+    #[test]
+    fn a_finder_file_does_not_keep_the_course_folder() {
+        let (dir, course) = new_course();
+        let root = course.root().to_path_buf();
+        std::fs::write(root.join(".DS_Store"), b"finder").unwrap();
+        let trash = set_aside(&root, &course.info().unwrap().id, None).unwrap();
+        discard(&trash).unwrap();
+        assert!(!root.exists());
+        assert!(dir.path().exists());
+    }
+
+    #[test]
+    fn a_finder_file_beside_other_files_is_left_alone() {
+        let (_dir, course) = new_course();
+        let root = course.root().to_path_buf();
+        std::fs::write(root.join(".DS_Store"), b"finder").unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+        let trash = set_aside(&root, &course.info().unwrap().id, None).unwrap();
+        discard(&trash).unwrap();
+        assert!(root.join(".DS_Store").is_file());
+        assert!(root.join("notes.txt").is_file());
     }
 }

@@ -250,12 +250,38 @@ fn a_class_scan_becomes_one_submission_per_student() {
     let id = question.id.clone().unwrap();
     let saved = outline_edit::save_outline(&course, "a", &update).unwrap();
     assert_eq!(saved.recut.unwrap().remaining, 5);
+    let size = |paper| {
+        let answer = submissions::answer(&course, "a", paper, &id).unwrap();
+        (answer.response_image_width, answer.response_image_height)
+    };
+    let progress = || {
+        let outline = crate::outline::assignment_outline(&course, "a", None).unwrap();
+        // Nothing is reported once no paper is waiting or failed.
+        outline.recut.map_or((0, vec![]), |recut| {
+            let failed = recut.failures.iter().map(|f| f.submission_id);
+            (recut.remaining, failed.collect::<Vec<i64>>())
+        })
+    };
+    // One paper's PDF is missing. Only that paper fails; the ones cut at the
+    // same time are saved, and it can be tried again once the PDF is back.
+    let pdf = submissions::document(&course, "a", papers[1])
+        .unwrap()
+        .source_pdf;
+    let pdf = submissions::asset_path(&course, &pdf).unwrap();
+    let aside = pdf.with_extension("aside");
+    let before = size(papers[1]);
+    std::fs::rename(&pdf, &aside).unwrap();
     work(&course, &ScanJob::recut("a"));
-    let answer = submissions::answer(&course, "a", papers[2], &id).unwrap();
-    assert_eq!(
-        (answer.response_image_width, answer.response_image_height),
-        (Some(680), Some(220))
-    );
+    assert_eq!(progress(), (0, vec![papers[1]]));
+    for paper in [papers[0], papers[2], papers[3], papers[4]] {
+        assert_eq!(size(paper), (Some(680), Some(220)));
+    }
+    assert_eq!(size(papers[1]), before);
+    std::fs::rename(&aside, &pdf).unwrap();
+    outline_edit::retry_recut(&course, "a", None).unwrap();
+    work(&course, &ScanJob::recut("a"));
+    assert_eq!(progress(), (0, vec![]));
+    assert_eq!(size(papers[1]), (Some(680), Some(220)));
 
     // ----- Where students wrote -----
     let png = outline_edit::writing_overlay(&course, "a", 1, None).unwrap();

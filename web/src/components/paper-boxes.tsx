@@ -4,7 +4,7 @@
  * window opens from the Grade page with the student's pages and the questions;
  * saving returns to grading. Only this paper changes.
  */
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SquareDashedMousePointer, XIcon } from 'lucide-react';
@@ -31,9 +31,15 @@ import { usePortalContainer } from '@/lib/portal-container';
 import { questionNumber } from '@/lib/question-number';
 import { ErrorAlert } from './error-alert';
 import { PaneLoading } from './loading';
-import { OutlineTemplate, type BoxSelection } from './outline-template';
+import type { BoxSelection } from './outline-template';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { Button } from './ui/button';
+
+// The page viewer brings the PDF reader with it, which is large, so it is
+// loaded when this dialog is first opened and not with the Grade page.
+const OutlineTemplate = lazy(async () => ({
+  default: (await import('./outline-template')).OutlineTemplate,
+}));
 
 type Paper = {
   assignmentId: string;
@@ -348,42 +354,44 @@ function LoadedEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="min-h-0 min-w-0 flex-1">
-        <OutlineTemplate
-          url={paperPdfUrl(paper.assignmentId, paper.submissionId)}
-          what="paper"
-          labelOf={questionNumber}
-          draft={draft}
-          selected={selected}
-          activeRow={active}
-          interaction="draw"
-          focus={focus}
-          onSelect={select}
-          onDraw={(box) => {
-            const single = active === NAME || active === STUDENT_ID;
-            place(
-              active,
-              single
-                ? [clampBox(box)]
-                : [...ownerBoxes(draft, active), clampBox(box)]
-            );
-          }}
-          onChange={({ owner, index }, box) =>
-            place(
-              owner,
-              ownerBoxes(draft, owner).map((old, at) =>
-                at === index ? box : old
+        <Suspense fallback={<PaneLoading label="Loading the paper…" />}>
+          <OutlineTemplate
+            url={paperPdfUrl(paper.assignmentId, paper.submissionId)}
+            what="paper"
+            labelOf={questionNumber}
+            draft={draft}
+            selected={selected}
+            activeRow={active}
+            interaction="draw"
+            focus={focus}
+            onSelect={select}
+            onDraw={(box) => {
+              const single = active === NAME || active === STUDENT_ID;
+              place(
+                active,
+                single
+                  ? [clampBox(box)]
+                  : [...ownerBoxes(draft, active), clampBox(box)]
+              );
+            }}
+            onChange={({ owner, index }, box) =>
+              place(
+                owner,
+                ownerBoxes(draft, owner).map((old, at) =>
+                  at === index ? box : old
+                )
               )
-            )
-          }
-          onRemove={({ owner, index }) => {
-            place(
-              owner,
-              ownerBoxes(draft, owner).filter((_, at) => at !== index)
-            );
-            setSelected(null);
-          }}
-          onLeave={() => setSelected(null)}
-        />
+            }
+            onRemove={({ owner, index }) => {
+              place(
+                owner,
+                ownerBoxes(draft, owner).filter((_, at) => at !== index)
+              );
+              setSelected(null);
+            }}
+            onLeave={() => setSelected(null)}
+          />
+        </Suspense>
       </div>
       <div className="flex max-h-[45%] min-h-0 flex-col border-t md:max-h-none md:w-80 md:border-t-0 md:border-l">
         <div className="custom-scrollbar grid min-h-0 flex-1 content-start gap-5 overflow-y-auto p-4">

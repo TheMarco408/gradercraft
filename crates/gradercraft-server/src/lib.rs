@@ -255,6 +255,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     // Help: this computer, and what a course takes.
     ("GET", "/api/help/computer"),
     ("GET", "/api/help/health"),
+    ("GET", "/api/help/courses-folder"),
+    ("POST", "/api/help/courses-folder/show"),
     ("GET", "/api/help/update"),
     ("POST", "/api/help/update"),
     ("GET", "/api/help/update/install"),
@@ -489,6 +491,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     (
         "PUT",
         "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes",
+    ),
+    (
+        "GET",
+        "/api/assignments/{assignment_id}/submissions/{submission_id}/places",
     ),
     ("POST", "/api/assignments/{assignment_id}/submissions/match"),
     (

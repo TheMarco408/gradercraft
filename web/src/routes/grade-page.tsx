@@ -18,6 +18,7 @@ import {
   type Submission,
 } from '@/api/queries';
 import { authQuery } from '@/api/auth';
+import { usePreloadResponses } from '@/hooks/use-preload-responses';
 import { questionAssignmentsQuery } from '@/api/question-assignments';
 import { AssignGraders } from '@/components/assign-graders';
 import { firstUngraded, nextUngraded, scoreCredit } from '@/lib/grading';
@@ -135,7 +136,7 @@ export default function GradePage({
   const modern = usePreferences((state) => state.interfaceStyle === 'modern');
   const split = usePreferences((state) => state.gradingLayout === 'split');
   const identity = submission && submissionIdentity(submission, anonymous);
-  const { data: submissions } = useQuery({
+  const { data: submissions, dataUpdatedAt } = useQuery({
     ...submissionsQuery(assignment.id),
     initialData: data.submissions,
   });
@@ -213,6 +214,17 @@ export default function GradePage({
           include:
             mineOnly && hasMine ? (id) => assigned[id] === me : undefined,
         });
+  // The next paper in order and the next one still to grade, usually the same.
+  usePreloadResponses(
+    assignment.id,
+    question
+      ? [
+          next && { submission: next.id, question: question.id },
+          upNext && upNext.submission !== next?.id ? upNext : undefined,
+        ]
+      : [],
+    dataUpdatedAt
+  );
   const progress = useMemo(
     () =>
       new Map(
@@ -483,7 +495,8 @@ export default function GradePage({
           )}
           {question ? (
             <AnswerView
-              key={`${submission.id}/${question.id}`}
+              // Not the question: the full paper stays open between questions.
+              key={submission.id}
               assignmentId={assignment.id}
               navigating={navigating}
               onNext={upNext ? () => selectResponse(upNext) : undefined}

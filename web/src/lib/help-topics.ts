@@ -309,9 +309,26 @@ export const helpTopics: HelpTopic[] = [
     destination: { assignment: '/assignments/$assignmentId/grade' },
   },
   {
+    id: 'full-paper',
+    title: 'See the full paper while grading',
+    description:
+      'Under the student response, choose Full paper to see all of the student’s pages, with this question’s boxes outlined, to read work outside the box. Choose Answer, or press P, to switch between them. Your choice stays as you move between students. Open in new tab opens what is shown.',
+    where: 'An assignment → Grade → Student response → Full paper',
+    keywords: [
+      'whole page',
+      'entire paper',
+      'pdf',
+      'scan',
+      'context',
+      'switch',
+    ],
+    destination: { assignment: '/assignments/$assignmentId/grade' },
+  },
+  {
     id: 'anonymous',
     title: 'Grade without seeing names',
-    description: 'Hide student names while grading and reviewing.',
+    description:
+      'Hide student names while grading and reviewing. In Full paper, the name and ID areas are covered, but a name written somewhere else on a page can still show.',
     where: 'An assignment → Grade → Anonymous grading',
     keywords: ['blind', 'hide names', 'anonymous', 'bias'],
     destination: { assignment: '/assignments/$assignmentId/grade' },

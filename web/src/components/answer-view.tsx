@@ -10,22 +10,20 @@ import {
   setPreference,
   usePreferences,
 } from '@/stores/preferences';
-import { workspaceUrl } from '@/api/client';
-import type { CSSProperties, ReactNode, RefObject } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { Answer, Question } from '@/api/queries';
 import { GradingText } from './grading-text';
-import { AnswerCrop } from './answer-crop';
 import { GradePanel } from './grade-panel';
 import { PaneDivider } from './pane-divider';
 import { RegradeRequestBar } from './regrade-request';
 import { QuestionCode, QuestionPictures } from './question-pictures';
-import { readingLabel } from '@/lib/reading-label';
-
-/** Says where a reading came from: a rough one, the assistant's, or a circled choice. */
-function ReadingLabel({ answer }: { answer: Answer }) {
-  const label = readingLabel(answer.response_source, answer.response_provider);
-  return label && <span className="font-normal"> ({label})</span>;
-}
+import { StudentResponse } from './student-response';
 
 /** A part of the split layout: a bordered card that scrolls by itself. */
 const pane =
@@ -55,6 +53,9 @@ const sideSize = (width: number) => ({ '--pane-side': `${width}px` });
  * Both use the same elements in the same order, and only the classes differ:
  * switching must not remount the grading panel, which holds typed feedback
  * that is not saved yet, nor the picture with its zoom.
+ *
+ * Another question of the same paper keeps this component, so the full paper
+ * stays open and only scrolls. The parts about one question start afresh.
  */
 export function AnswerView({
   assignmentId,
@@ -81,6 +82,14 @@ export function AnswerView({
   const splitColumn = usePreferences((state) => state.gradingSplitColumn);
   const splitRow = usePreferences((state) => state.gradingSplitRow);
   const sideWidth = usePreferences((state) => state.gradingSideWidth);
+  const beside = useRef<HTMLDivElement>(null);
+  // A new question is read from its start, wherever the last one was left.
+  useLayoutEffect(() => {
+    const column = beside.current;
+    // The column scrolls in the side layout, its two parts in the split one.
+    for (const part of column ? [column, ...column.children] : [])
+      part.scrollTop = 0;
+  }, [question.id]);
   const regrade = answer && (
     <RegradeRequestBar
       key={`${submissionId}-${question.id}`}
@@ -89,14 +98,11 @@ export function AnswerView({
       questionId={question.id}
     />
   );
-  const imageUrl = answer?.response_image_url;
   const responseHeading = (
     <h2 id="response-heading" className={cn(heading, 'shrink-0')}>
       Student response
     </h2>
   );
-  // The bottom half is short: the picture's toolbar holds the heading there.
-  const headingInToolbar = split && Boolean(imageUrl);
   return (
     <div
       style={
@@ -114,6 +120,7 @@ export function AnswerView({
       )}
     >
       <div
+        ref={beside}
         className={cn(
           'flex min-w-0 flex-col gap-4',
           split
@@ -135,7 +142,7 @@ export function AnswerView({
           )}
         >
           {split && header}
-          <section aria-labelledby="question-heading">
+          <section key={question.id} aria-labelledby="question-heading">
             {/* The picker just above already says which question this is. */}
             <h2 id="question-heading" className={split ? 'sr-only' : heading}>
               Question
@@ -159,7 +166,10 @@ export function AnswerView({
           {(question.expected_answers.length > 0 ||
             !!question.answer_images?.length ||
             !!question.answer_code?.text.trim()) && (
-            <section aria-labelledby="expected-heading">
+            <section
+              key={`${question.id}-expected`}
+              aria-labelledby="expected-heading"
+            >
               <h2 id="expected-heading" className={heading}>
                 Expected answer
               </h2>
@@ -181,68 +191,26 @@ export function AnswerView({
           aria-labelledby="response-heading"
           className={cn(
             'min-w-0',
-            split && [
-              pane,
-              'lg:col-span-2 lg:row-start-2 lg:flex lg:flex-col',
-              // The picture's toolbar and area reach the edges of the card.
-              !imageUrl && padded,
-            ]
+            split && [pane, 'lg:col-span-2 lg:row-start-2 lg:flex lg:flex-col']
           )}
         >
-          {!headingInToolbar && responseHeading}
-          {answer ? (
-            <div className={cn(split && 'lg:flex lg:min-h-0 lg:flex-1')}>
-              {answer.response_text && (
-                <div
-                  className={cn(
-                    'mb-4',
-                    // Beside the picture, so the picture keeps the height.
-                    split && 'lg:mb-0 lg:min-w-0 lg:overflow-y-auto',
-                    split &&
-                      (imageUrl ? 'lg:w-1/3 lg:border-e lg:p-4' : 'lg:flex-1')
-                  )}
-                >
-                  <h3 className="mb-1 text-sm leading-snug text-muted-foreground">
-                    Transcription
-                    <ReadingLabel answer={answer} />
-                  </h3>
-                  <GradingText>{answer.response_text}</GradingText>
-                </div>
-              )}
-              {imageUrl ? (
-                <div
-                  className={cn(
-                    split &&
-                      'lg:flex lg:min-h-0 lg:min-w-0 lg:flex-1 lg:flex-col'
-                  )}
-                >
-                  <AnswerCrop
-                    key={imageUrl}
-                    url={workspaceUrl(imageUrl)}
-                    width={answer.response_image_width}
-                    height={answer.response_image_height}
-                    submissionId={submissionId}
-                    questionId={question.id}
-                    fill={split}
-                    heading={headingInToolbar && responseHeading}
-                  />
-                </div>
-              ) : (
-                <p className="max-w-prose pt-4 pb-8 text-muted-foreground">
-                  Nothing to show for this question. The outline had no box for
-                  it when this submission was created. Use Mark answers above to
-                  show where it is on this paper.
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="max-w-prose py-8">
-              No response recorded for this question.
-            </p>
-          )}
+          {/* The bottom half is short: the toolbar holds the heading there. */}
+          {!split && responseHeading}
+          <StudentResponse
+            // The full paper's state, such as an agreement to show pages with
+            // the name on them, is for one paper only.
+            key={submissionId}
+            assignmentId={assignmentId}
+            submissionId={submissionId}
+            questionId={question.id}
+            answer={answer}
+            fill={split}
+            heading={split && responseHeading}
+          />
         </section>
       </div>
       <aside
+        key={question.id}
         aria-label="Grading"
         className={cn(
           'flex min-w-0 flex-col border-t pt-6',

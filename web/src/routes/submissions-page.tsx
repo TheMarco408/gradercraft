@@ -63,6 +63,7 @@ import {
 } from '@/api/scans';
 import { AddSubmissionDialog } from '@/components/add-submission-dialog';
 import { submissionsRoute } from '@/router';
+import { useRowsInTwoSteps } from '@/hooks/use-rows-in-two-steps';
 import { errorMessage } from '@/lib/error-message';
 import { searchable } from '@/lib/search';
 import { unconfirmed } from '@/lib/unconfirmed';
@@ -262,6 +263,7 @@ export default function SubmissionsPage() {
             found(studentName(student), student.sid)
         )
       : [];
+  const drawnRows = useRowsInTwoSteps(shownRows, 'submissions-list');
   const uploadable = filter === 'missing';
   // Instructors add papers from here, so they are told while one is made.
   const scans = useQuery({
@@ -534,6 +536,7 @@ export default function SubmissionsPage() {
           </div>
 
           <PeopleTable
+            scrollId="submissions-list"
             aria-label="Submissions"
             columns={
               hasVersions
@@ -565,7 +568,7 @@ export default function SubmissionsPage() {
               </>
             }
           >
-            {shownRows.map((row) => (
+            {drawnRows.map((row) => (
               <SubmissionRow
                 key={row.submission.id}
                 assignmentId={assignment.id}
@@ -1186,6 +1189,10 @@ function Handwriting({ submission }: { submission: Submission }) {
             key={crop.label}
             src={workspaceUrl(crop.url)}
             alt=""
+            // A class has two pictures per paper, so only the rows near the
+            // screen are fetched; the fixed height keeps the rows still.
+            loading="lazy"
+            decoding="async"
             className="h-9 w-full object-contain object-left"
           />
         ))}

@@ -61,8 +61,9 @@ cargo run -p gradercraft-cli -- serve                # http://127.0.0.1:8100
 ```
 
 The server keeps its course list in `~/.gradercraft` (set
-`GRADERCRAFT_SERVER_HOME` to use another folder). It listens on this computer
-only.
+`GRADERCRAFT_SERVER_HOME` to use another folder). New courses go in
+`~/GraderCraft`, or in `courses` inside that other folder. It listens on this
+computer only.
 
 On a Mac, this builds the desktop app and puts it in Applications. Run it again
 after the code changes; quit GraderCraft first.

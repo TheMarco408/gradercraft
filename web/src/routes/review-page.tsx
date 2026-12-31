@@ -1,4 +1,5 @@
 import { useDeferredValue, useState } from 'react';
+import { useRowsInTwoSteps } from '@/hooks/use-rows-in-two-steps';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -193,6 +194,7 @@ export default function ReviewPage() {
                   : a.submission.id - b.submission.id;
             return sort.descending ? -order : order;
           });
+  const drawnRows = useRowsInTwoSteps(shownRows, 'review-list');
   const shownMissing =
     anonymous || filter !== 'missing'
       ? []
@@ -497,6 +499,7 @@ export default function ReviewPage() {
               />
             ) : (
               <PeopleTable
+                scrollId="review-list"
                 aria-label="Grades"
                 columns="h-full w-max min-w-full"
                 style={{ gridTemplateColumns: template }}
@@ -538,7 +541,7 @@ export default function ReviewPage() {
                   </>
                 }
               >
-                {shownRows.map((row) => (
+                {drawnRows.map((row) => (
                   <ReviewRow
                     key={row.submission.id}
                     assignmentId={assignment.id}

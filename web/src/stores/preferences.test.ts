@@ -43,6 +43,7 @@ it('reads saved preferences and falls back to defaults for invalid values', asyn
     gradingShortcuts: true,
     gradingStart: 'first',
     gradingLayout: 'side',
+    gradingView: 'answer',
     gradingSplitColumn: 50,
     gradingSplitRow: 50,
     gradingSideWidth: 416,

@@ -50,6 +50,8 @@ async fn this_computer_without_the_owner_cookie_is_nobody() {
         ("POST", "/api/server/quit"),
         ("GET", "/api/help/computer"),
         ("GET", "/api/help/health"),
+        ("GET", "/api/help/courses-folder"),
+        ("POST", "/api/help/courses-folder/show"),
         ("POST", "/api/help/update"),
         ("GET", "/api/help/update/install"),
         ("POST", "/api/help/update/install"),

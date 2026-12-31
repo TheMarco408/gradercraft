@@ -2528,6 +2528,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paper Places */
+        get: operations["paper_places_api_assignments__assignment_id__submissions__submission_id__places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes": {
         parameters: {
             query?: never;
@@ -2752,6 +2769,46 @@ export interface paths {
         get: operations["computer_health_api_help_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help/courses-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Courses Folder
+         * @description What is in the folder new courses go in: the listed courses there and the space they use, and course folders that are not on the course list. For the person at this computer only.
+         */
+        get: operations["courses_folder_api_help_courses_folder_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help/courses-folder/show": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show Courses Folder
+         * @description Open the folder new courses go in, in Finder, Explorer or the file manager. 409 when it is not there or could not be opened. For the person at this computer only.
+         */
+        post: operations["show_courses_folder_api_help_courses_folder_show_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7061,6 +7118,15 @@ export interface components {
              */
             confirm_unfenced: boolean;
         };
+        /** PaperPlaces */
+        PaperPlaces: {
+            /** Questions */
+            questions: components["schemas"]["QuestionBoxes"][];
+            /** Identity */
+            identity: components["schemas"]["RegionBox"][];
+            /** Identity Known */
+            identity_known: boolean;
+        };
         /** QuestionBoxes */
         QuestionBoxes: {
             /** Question Id */
@@ -7223,6 +7289,28 @@ export interface components {
             questions: number;
             /** Total Points */
             total_points: number;
+        };
+        /** UnlistedCourse */
+        UnlistedCourse: {
+            /** Name */
+            name: string;
+            /** Bytes */
+            bytes: number;
+        };
+        /** CoursesFolder */
+        CoursesFolder: {
+            /** Folder */
+            folder: string;
+            /** Exists */
+            exists: boolean;
+            /** Courses */
+            courses: number;
+            /** Courses Bytes */
+            courses_bytes: number;
+            /** Elsewhere */
+            elsewhere: number;
+            /** Unlisted */
+            unlisted: components["schemas"]["UnlistedCourse"][];
         };
     };
     responses: never;
@@ -12307,6 +12395,38 @@ export interface operations {
             };
         };
     };
+    paper_places_api_assignments__assignment_id__submissions__submission_id__places_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPlaces"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get: {
         parameters: {
             query?: never;
@@ -12745,6 +12865,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HealthReport"];
                 };
+            };
+        };
+    };
+    courses_folder_api_help_courses_folder_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursesFolder"];
+                };
+            };
+        };
+    };
+    show_courses_folder_api_help_courses_folder_show_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

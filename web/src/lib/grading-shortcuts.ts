@@ -81,6 +81,7 @@ export const gradingActions = {
   fitImage: { label: 'Fit image', key: 'Shift+0' },
   rotateImage: { label: 'Rotate image', key: 'Shift+R' },
   switchLayout: { label: 'Switch layout', key: 'V' },
+  switchView: { label: 'Answer / full paper', key: 'P' },
   // The `?` character, so it works on any layout; `Shift+/` is the Slash
   // key only. A saved `Shift+/` still works on US layouts.
   showShortcuts: { label: 'Show shortcuts', key: normalizeHotkey('?') },
@@ -115,6 +116,7 @@ export const gradingShortcutRows: {
   { label: 'Fit image', actions: ['fitImage'] },
   { label: 'Rotate image', actions: ['rotateImage'] },
   { label: 'Switch layout', actions: ['switchLayout'] },
+  { label: 'Answer / full paper', actions: ['switchView'] },
   { label: 'Show shortcuts', actions: ['showShortcuts'] },
 ];
 

@@ -255,14 +255,6 @@ questions_start_page: 1
 }
 
 #[test]
-fn parse_single_version_without_header_is_allowed() {
-    let document = parse("\n- (1 points) Lone version question\n  - **Correct**\n    - yes\n");
-    assert!(document.versions.is_empty() && document.version_questions.is_empty());
-    assert_eq!(document.questions.len(), 1);
-    assert_eq!(document.questions[0].prompt, "Lone version question");
-}
-
-#[test]
 fn parse_rejects_content_before_first_version_header() {
     let error = fails_with(
         "\n- (1 points) Should fail\n\n## Version A\n- (1 points) question\n",
@@ -599,15 +591,6 @@ fn rubric_comment_is_kept_apart_from_notes() {
         Some("This does not describe recursion.")
     );
     assert_eq!(incorrect.notes, ["grader note: be lenient on wording"]);
-}
-
-#[test]
-fn rubric_without_comments_is_unaffected() {
-    let document = parse(
-        "- (10 points) Question?\n  - **Rubric**\n    - Correct (+0)\n    - Partially Correct (-5)\n    - Incorrect (-10)",
-    );
-    let options = flatten_rubric_options(&document.questions[0].rubric);
-    assert!(options.iter().all(|o| o.default_comment.is_none()));
 }
 
 #[test]

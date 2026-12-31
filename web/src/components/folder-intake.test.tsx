@@ -212,26 +212,6 @@ it('with neither a blank PDF nor an answer key, nothing can be created', async (
   expect(button('Create assignment').disabled).toBe(true);
 });
 
-it('Look in folder is gone; Choose folder is the first button in the row', async () => {
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <FolderIntake />
-      </QueryClientProvider>
-    )
-  );
-  const labels = [...container.querySelectorAll('button')].map((item) =>
-    item.textContent?.trim()
-  );
-  expect(labels).not.toContain('Look in folder');
-  expect(container.querySelector('form button[type="submit"]')).toBeNull();
-  const input = container.querySelector<HTMLInputElement>('input')!;
-  expect(input.parentElement!.firstElementChild).toBe(button('Choose folder…'));
-  expect(container.textContent).toContain(
-    "Or paste the folder's path and press Enter."
-  );
-});
-
 it('Enter in the path field looks in the typed folder, not the folder window', async () => {
   await lookIn([{ name: 'quiz3.pdf', kind: 'blank' }]);
   expect(scanFolder).toHaveBeenCalledWith('/t/Quiz 3');

@@ -851,23 +851,6 @@ fn formatted_text_prints_in_runs() {
     PdfDocument::open(a.pdf).unwrap();
 }
 
-/// Writes page images when `GC_RENDER_DIR` is set, to look at them by eye.
-#[test]
-fn render_sample_pages_for_a_look() {
-    let Some(dir) = std::env::var_os("GC_RENDER_DIR") else {
-        return;
-    };
-    let assignment = sample_assignment();
-    std::fs::write(Path::new(&dir).join("sample.pdf"), &assignment.pdf).unwrap();
-    let document = PdfDocument::open(assignment.pdf).unwrap();
-    for index in 0..assignment.pages {
-        let page = document.render_page(index, 100).unwrap();
-        let mut ppm = format!("P6\n{} {}\n255\n", page.width, page.height).into_bytes();
-        ppm.extend_from_slice(&page.rgb);
-        std::fs::write(Path::new(&dir).join(format!("page-{}.ppm", index + 1)), ppm).unwrap();
-    }
-}
-
 /// Every character of a chemical formula or a power in a prompt is one the
 /// bundled fonts can draw, once subscripts are cut out, so none prints as a box.
 #[test]

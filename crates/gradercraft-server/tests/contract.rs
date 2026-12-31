@@ -8217,6 +8217,23 @@ async fn a_papers_own_boxes_are_shown_and_saved_with_the_contract_fields() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn a_papers_places_are_shown_with_the_contract_fields() {
+    let scratch = Scratch::new(None);
+    let (_, one, papers) = two_papers(&scratch).await;
+    let url = format!("{one}/submissions/{}/places", papers[0]);
+    let (status, shown) = call(&scratch, "GET", &url, None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(keys(&shown), schema_keys("PaperPlaces"));
+    assert_eq!(keys(&shown["questions"][0]), schema_keys("QuestionBoxes"));
+    // Nobody has checked this paper yet, so its name may be anywhere.
+    assert_eq!(shown["identity_known"], false, "{shown}");
+    let missing = format!("{one}/submissions/99999/places");
+    let (status, refused) = call(&scratch, "GET", &missing, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(refused["detail"].is_string());
+}
+
 // Late papers.
 
 #[tokio::test]

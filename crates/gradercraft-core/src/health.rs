@@ -114,14 +114,14 @@ fn courses_folder(registry: &Registry) -> HealthCheck {
     }
     let warning = check_parent_folder(&parent, &[], &home).warning;
     let free = fs4::available_space(&drive).ok();
-    let space = free.map_or_else(String::new, |free| {
-        format!(", {:.0} GB free", free as f64 / 1e9)
-    });
-    let detail = format!("New courses go in {shown}{space}.");
+    let detail = format!("New courses go in {shown}.");
     let (impact, fix) = match (warning, free) {
         (Some(warning), _) => (warning, choose),
         (None, Some(free)) if free < LITTLE_SPACE => (
-            "The drive is almost full: scans may not fit.".into(),
+            format!(
+                "The drive is almost full, with {:.1} GB free: scans may not fit.",
+                free as f64 / 1e9
+            ),
             "Free some space, or save a course copy of an old course and delete the course.",
         ),
         _ => return ready(name, detail),

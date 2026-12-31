@@ -28,6 +28,7 @@ const papers = [paper(1, 'Ann Li'), paper(2, '')];
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+  useElementScrollRestoration: () => undefined,
 }));
 vi.mock('@/router', () => ({
   submissionsRoute: {

@@ -25,6 +25,7 @@ pub mod course_copy;
 pub mod course_folder;
 pub mod course_move;
 pub mod course_service;
+pub mod courses_folder;
 pub mod crop;
 pub mod encryption;
 pub mod feedback_jobs;

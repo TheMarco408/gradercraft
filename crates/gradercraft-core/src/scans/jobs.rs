@@ -731,68 +731,90 @@ struct Recut {
     boxes: Option<PaperBoxes>,
 }
 
-fn next_recut(course: &Course, assignment_id: &str) -> Result<Option<Recut>, CourseError> {
-    let row = course.read(|db| {
-        Ok(db
-            .query_row(
-                "SELECT recuts.submission_id, coalesce(submissions.version, ''), recuts.questions,
-                 recuts.identity, submissions.original
-                 FROM recuts JOIN submissions
-                 ON submissions.assignment_id=recuts.assignment_id AND submissions.id=recuts.submission_id
-                 WHERE recuts.assignment_id=?1 AND recuts.status = 'pending'
-                 ORDER BY recuts.submission_id LIMIT 1",
-                [assignment_id],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, bool>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .optional()?)
+/// The papers waiting to be cut again, the oldest first, `limit` at most.
+fn next_recuts(
+    course: &Course,
+    assignment_id: &str,
+    limit: usize,
+) -> Result<Vec<Recut>, CourseError> {
+    let rows = course.read(|db| {
+        let mut statement = db.prepare(
+            "SELECT recuts.submission_id, coalesce(submissions.version, ''), recuts.questions,
+             recuts.identity, submissions.original
+             FROM recuts JOIN submissions
+             ON submissions.assignment_id=recuts.assignment_id AND submissions.id=recuts.submission_id
+             WHERE recuts.assignment_id=?1 AND recuts.status = 'pending'
+             ORDER BY recuts.submission_id LIMIT ?2",
+        )?;
+        let rows = statement.query_map((assignment_id, limit as i64), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
-    let Some((submission_id, version, questions, identity, original)) = row else {
-        return Ok(None);
-    };
     let corrupt = |e: serde_json::Error| CourseError::Corrupt(e.to_string());
-    let original: SubmissionDocument = serde_json::from_str(&original).map_err(corrupt)?;
-    Ok(Some(Recut {
-        submission_id,
-        version,
-        questions: serde_json::from_str(&questions).map_err(corrupt)?,
-        identity,
-        source_pdf: original.source_pdf,
-        printed_pages: original.printed_pages,
-        boxes: original.paper_boxes,
-    }))
+    rows.into_iter()
+        .map(|(submission_id, version, questions, identity, original)| {
+            let original: SubmissionDocument = serde_json::from_str(&original).map_err(corrupt)?;
+            Ok(Recut {
+                submission_id,
+                version,
+                questions: serde_json::from_str(&questions).map_err(corrupt)?,
+                identity,
+                source_pdf: original.source_pdf,
+                printed_pages: original.printed_pages,
+                boxes: original.paper_boxes,
+            })
+        })
+        .collect()
 }
 
 fn recut(context: &JobContext<'_>, assignment_id: &str) -> Result<(), Stop> {
     // Cut again as the first time: crooked pages straightened the same way.
     let blanks = Blanks::default();
     while !(context.stopped)() {
-        let Some(recut) = next_recut(context.course, assignment_id)? else {
-            return Ok(());
-        };
-        match guarded(|| cut_again(context, assignment_id, &recut, &blanks)) {
-            Ok(()) => {}
-            Err(Stop::Cancelled) => return Err(Stop::Cancelled),
-            Err(Stop::Failed(e)) => {
-                let error = for_teacher(&e, RECUT_FAILED);
-                context.course.write(|db| {
-                    db.execute(
-                        "UPDATE recuts SET status='failed', error=?3
-                         WHERE assignment_id=?1 AND submission_id=?2",
-                        (assignment_id, recut.submission_id, &error),
-                    )?;
-                    submission_event(db, assignment_id, recut.submission_id)
-                })?;
-            }
+        // Several papers at a time, like the first cut: a moved box is on one
+        // page, so one paper alone keeps only one processor core busy. Each
+        // paper is saved on its own, as soon as it is cut.
+        let mut waiting = next_recuts(context.course, assignment_id, threads())?;
+        if waiting.len() < threads() / 2 {
+            // A few papers are quicker one after the other, each using every
+            // thread for its own pages.
+            waiting.truncate(1);
         }
-        (context.changed)();
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let done = in_parallel(&waiting, |recut| {
+            let done = guarded(|| cut_again(context, assignment_id, recut, &blanks));
+            if done.is_ok() {
+                (context.changed)();
+            }
+            done
+        });
+        for (recut, done) in waiting.iter().zip(done) {
+            match done {
+                Ok(()) => continue,
+                Err(Stop::Cancelled) => return Err(Stop::Cancelled),
+                Err(Stop::Failed(e)) => {
+                    let error = for_teacher(&e, RECUT_FAILED);
+                    context.course.write(|db| {
+                        db.execute(
+                            "UPDATE recuts SET status='failed', error=?3
+                             WHERE assignment_id=?1 AND submission_id=?2",
+                            (assignment_id, recut.submission_id, &error),
+                        )?;
+                        submission_event(db, assignment_id, recut.submission_id)
+                    })?;
+                }
+            }
+            (context.changed)();
+        }
     }
     Ok(())
 }

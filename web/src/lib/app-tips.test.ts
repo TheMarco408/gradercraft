@@ -21,8 +21,8 @@ it('leaves out grading keys when grading shortcuts are off', () => {
 it('finds every help topic it features, each tip once', () => {
   const tips = ids(appTips({}, true));
   expect(new Set(tips).size).toBe(tips.length);
-  // 7 grading keys, 2 other keys and 9 features.
-  expect(tips).toHaveLength(18);
+  // 8 grading keys, 2 other keys and 9 features.
+  expect(tips).toHaveLength(19);
 });
 
 it('never repeats the tip just shown', () => {

@@ -17,6 +17,7 @@ use axum::{
 use gradercraft_core::access::may_configure_computer;
 use gradercraft_core::computer::{self, CourseFiles};
 use gradercraft_core::course_folder::home_relative;
+use gradercraft_core::courses_folder;
 use gradercraft_core::registry::{RegistryError, user_home};
 use serde::Serialize;
 
@@ -24,6 +25,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/help/computer", get(this_computer))
         .route("/api/help/health", get(health))
+        .route("/api/help/courses-folder", get(courses_folder))
+        .route("/api/help/courses-folder/show", post(show_courses_folder))
         .route(
             "/api/help/update",
             get(last_update_check).post(check_for_update),
@@ -74,6 +77,45 @@ async fn health(State(state): State<AppState>, Extension(caller): Extension<Call
         return refusal;
     }
     health_report(state).await
+}
+
+/// What is in the folder new courses go in. It names folders of any course on
+/// this computer, so it is not part of the health report, which a course's
+/// instructors can read too.
+async fn courses_folder(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    match blocking(state, |s| courses_folder::look(&s.registry)).await {
+        Ok(found) => Json(found).into_response(),
+        Err(e) => unavailable(e),
+    }
+}
+
+/// Open the folder new courses go in, in Finder, Explorer or the file
+/// manager. The page never sends a path, so nothing else can be opened.
+async fn show_courses_folder(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    if let Err(refusal) = at_computer(&caller) {
+        return refusal;
+    }
+    let shown = blocking(state, |s| {
+        Ok(computer::show_folder(&s.registry.default_parent()))
+    })
+    .await;
+    match shown {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(why)) => detail(
+            StatusCode::CONFLICT,
+            &format!("Could not show the folder: {why}"),
+        ),
+        Err(e) => unavailable(e),
+    }
 }
 
 /// What the last check for updates found, or null. It asks the internet

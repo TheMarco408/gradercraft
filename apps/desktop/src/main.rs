@@ -224,8 +224,8 @@ fn on_download(event: DownloadEvent<'_>) -> bool {
     true
 }
 
-/// What a link that asks for a new tab does (Open image, a scanned PDF): the
-/// app has no tabs, so GraderCraft's own pages get a second window, and any
+/// What a link that asks for a new tab does (Open in new tab, a scanned PDF):
+/// the app has no tabs, so GraderCraft's own pages get a second window, and any
 /// other address opens in the person's browser.
 fn open_new_window(
     app: &tauri::AppHandle,

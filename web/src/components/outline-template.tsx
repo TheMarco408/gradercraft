@@ -1,3 +1,8 @@
+/**
+ * A PDF's pages with the outline's boxes on them, to draw, move and select.
+ * Used by the Outline page for the template, and by the Mark answers window
+ * for one student's paper.
+ */
 import {
   useEffect,
   useRef,
@@ -5,17 +10,13 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
-import {
-  getDocument,
-  type PDFDocumentLoadingTask,
-  type PDFDocumentProxy,
-  type RenderTask,
-} from '@/lib/pdfjs';
 import { X } from 'lucide-react';
 import { cn } from 'cn';
+import { useFitScale, usePdfPages } from '@/hooks/use-pdf-pages';
 import { ErrorAlert } from './error-alert';
 import { ZoomControl } from './zoom-control';
 import { PaneLoading } from './loading';
+import { PdfPageCanvas } from './pdf-pages';
 import {
   MIN_BOX,
   NAME,
@@ -134,51 +135,13 @@ export function OutlineTemplate({
   /** The text on a question's boxes, instead of its number and points. */
   labelOf?: (owner: Owner) => string;
 }) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy>();
-  const [ratios, setRatios] = useState<number[]>([]);
-  // Page 1's width at 100% (PDF points as CSS pixels); zoom 0 fits the width.
-  const [naturalWidth, setNaturalWidth] = useState(0);
+  const { pdf, ratios, naturalWidth, failed } = usePdfPages(url);
+  // Zoom 0 fits the width.
   const [zoom, setZoom] = useState(0);
-  const [fitWidth, setFitWidth] = useState(0);
   const pages = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState('');
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const focused = useRef(0);
-
-  useEffect(() => {
-    let active = true;
-    let loading: PDFDocumentLoadingTask | undefined;
-    void (async () => {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`status ${response.status}`);
-      const task = getDocument({ data: await response.arrayBuffer() });
-      loading = task;
-      const loaded = await task.promise;
-      const sizes = await Promise.all(
-        Array.from({ length: loaded.numPages }, async (_, index) => {
-          const page = await loaded.getPage(index + 1);
-          const viewport = page.getViewport({ scale: 1 });
-          return [viewport.width, viewport.height / viewport.width] as const;
-        })
-      );
-      if (!active) return void task.destroy();
-      setNaturalWidth(sizes[0]?.[0] ?? 0);
-      setRatios(sizes.map(([, ratio]) => ratio));
-      setPdf(loaded);
-    })().catch(() => {
-      if (active)
-        setError(
-          what === 'paper'
-            ? 'Could not open this paper’s PDF. Close this window and try again.'
-            : 'Could not open the template PDF. Reload the page, or replace the template.'
-        );
-    });
-    return () => {
-      active = false;
-      void loading?.destroy();
-    };
-  }, [url, what]);
 
   useEffect(() => {
     if (!focus || focus.nonce === focused.current) return;
@@ -191,19 +154,7 @@ export function OutlineTemplate({
     if (focus.index !== undefined) box.focus({ preventScroll: true });
   }, [focus, pdf]);
 
-  // The fitted width is measured only while fitting, so a zoomed page keeps
-  // "Fit" meaning the width the pane had then.
-  useEffect(() => {
-    const element = pages.current;
-    if (!element || zoom !== 0) return;
-    const resize = new ResizeObserver(([entry]) =>
-      setFitWidth(entry.contentRect.width)
-    );
-    resize.observe(element);
-    setFitWidth(element.getBoundingClientRect().width);
-    return () => resize.disconnect();
-  }, [zoom, pdf]);
-  const fitScale = naturalWidth && fitWidth ? fitWidth / naturalWidth : 1;
+  const fitScale = useFitScale(pages, zoom, pdf, naturalWidth);
 
   const placed = placedBoxes(draft, labelOf);
   const readOnly = interaction === 'view';
@@ -344,7 +295,17 @@ export function OutlineTemplate({
     );
   }
 
-  if (error) return <ErrorAlert className="m-4" error={error} />;
+  if (failed)
+    return (
+      <ErrorAlert
+        className="m-4"
+        error={
+          what === 'paper'
+            ? 'Could not open this paper’s PDF. Close this window and try again.'
+            : 'Could not open the template PDF. Reload the page, or replace the template.'
+        }
+      />
+    );
   if (!pdf) return <PaneLoading label={`Opening ${what}…`} />;
 
   return (
@@ -389,7 +350,11 @@ export function OutlineTemplate({
                 className="relative w-full bg-white shadow-sm outline outline-black/10 select-none"
                 style={{ aspectRatio: `1 / ${ratio}` }}
               >
-                <TemplateCanvas pdf={pdf} page={page} what={what} />
+                <PdfPageCanvas
+                  pdf={pdf}
+                  page={page}
+                  failure={`Page ${page} of the ${what} could not be drawn. ${what === 'paper' ? 'Close this window and try again.' : 'Reload the page, or open the PDF from the template menu.'}`}
+                />
                 {overlay && (
                   <img
                     key={`${overlay.url(page)}#${overlay.attempt}`}
@@ -529,98 +494,5 @@ export function OutlineTemplate({
         })}
       </div>
     </div>
-  );
-}
-
-function TemplateCanvas({
-  pdf,
-  page,
-  what,
-}: {
-  pdf: PDFDocumentProxy;
-  page: number;
-  what: 'template' | 'paper';
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [width, setWidth] = useState(0);
-  const [visible, setVisible] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const element = canvas.current?.parentElement;
-    if (!element) return;
-    let timer: number | undefined;
-    const resize = new ResizeObserver(([entry]) => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setWidth(entry.contentRect.width), 120);
-    });
-    const intersection = new IntersectionObserver(
-      ([entry]) => entry.isIntersecting && setVisible(true),
-      { rootMargin: '600px 0px' }
-    );
-    resize.observe(element);
-    intersection.observe(element);
-    setWidth(element.getBoundingClientRect().width);
-    return () => {
-      window.clearTimeout(timer);
-      resize.disconnect();
-      intersection.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
-    const element = canvas.current;
-    if (!element || !visible || width <= 0) return;
-    let active = true;
-    let task: RenderTask | undefined;
-    void (async () => {
-      const source = await pdf.getPage(page);
-      if (!active) return;
-      const natural = source.getViewport({ scale: 1 });
-      const viewport = source.getViewport({ scale: width / natural.width });
-      // At high zoom keep each page's bitmap under about 4096 px wide.
-      const density = Math.min(
-        window.devicePixelRatio || 1,
-        2,
-        Math.max(1, 4096 / viewport.width)
-      );
-      const next = document.createElement('canvas');
-      next.width = Math.ceil(viewport.width * density);
-      next.height = Math.ceil(viewport.height * density);
-      task = source.render({
-        canvas: next,
-        viewport,
-        transform: [density, 0, 0, density, 0, 0],
-      });
-      await task.promise;
-      if (!active) return;
-      element.width = next.width;
-      element.height = next.height;
-      element.getContext('2d')?.drawImage(next, 0, 0);
-      setFailed(false);
-    })().catch(() => {
-      // A cancelled drawing is not active any more.
-      if (active) setFailed(true);
-    });
-    return () => {
-      active = false;
-      task?.cancel();
-    };
-  }, [pdf, page, width, visible]);
-
-  return (
-    <>
-      <canvas
-        ref={canvas}
-        aria-hidden="true"
-        className="absolute inset-0 size-full"
-      />
-      {failed && (
-        <ErrorAlert
-          error={`Page ${page} of the ${what} could not be drawn. ${what === 'paper' ? 'Close this window and try again.' : 'Reload the page, or open the PDF from the template menu.'}`}
-          className="absolute inset-x-2 top-2"
-        />
-      )}
-    </>
   );
 }

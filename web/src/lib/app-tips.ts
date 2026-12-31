@@ -45,6 +45,11 @@ const gradingTips: { action: GradingAction; title: string; text: string }[] = [
     text: 'On Grade, this puts the student response across the bottom half. Press it again to go back.',
   },
   {
+    action: 'switchView',
+    title: 'See the whole paper',
+    text: 'On Grade, this shows all of the student’s pages instead of the answer alone. Press it again to go back.',
+  },
+  {
     action: 'focusFeedback',
     title: 'Write feedback without the mouse',
     text: 'On Grade, this puts the cursor in the feedback box.',
