@@ -320,12 +320,14 @@ pub fn write_into(parent: &Path, assignment: &AssignmentFiles) -> std::io::Resul
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
-        if let Err(e) = std::fs::rename(&staging.0, &target) {
-            // Only the empty folder claimed above; it fails on any other.
-            #[cfg(unix)]
+        let renamed = std::fs::rename(&staging.0, &target);
+        // After a failed rename, give up the name claimed above. This removes
+        // only an empty folder; it fails on any other.
+        #[cfg(unix)]
+        if renamed.is_err() {
             let _ = std::fs::remove_dir(&target);
-            return Err(e);
         }
+        renamed?;
         return Ok(target);
     }
     Err(std::io::Error::new(
