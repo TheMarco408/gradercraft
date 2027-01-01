@@ -12,6 +12,27 @@ export type ReleaseNotes = {
 
 export const releaseNotes: ReleaseNotes[] = [
   {
+    version: '0.4.0',
+    changes: [
+      {
+        title: 'Update and restart',
+        text: 'Install new versions with one button on This computer.',
+      },
+      {
+        title: 'Questions page',
+        text: 'Design the assignment first, then add answers and rubrics.',
+      },
+      {
+        title: 'Full paper while grading',
+        text: "Switch between the answer and all of the student's pages.",
+      },
+      {
+        title: 'Late papers',
+        text: 'Add one paper at any time; late ones are labelled.',
+      },
+    ],
+  },
+  {
     version: '0.3.0',
     changes: [
       {
