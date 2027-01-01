@@ -229,7 +229,7 @@ pub fn statistics_from_scores(
         maximum: sorted.last().copied(),
         q1: Some(q1),
         q3: Some(q3),
-        average_percent: (possible_points > 0.0).then(|| average / possible_points * 100.0),
+        average_percent: (possible_points > 0.0).then_some(average / possible_points * 100.0),
         full_credit_count: if possible_points > 0.0 {
             scores.iter().filter(|s| **s >= possible_points).count()
         } else {
