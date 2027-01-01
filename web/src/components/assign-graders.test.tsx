@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useCanAssignGraders } from '@/hooks/use-can-assign-graders';
 import { AssignGraders } from './assign-graders';
 import { saveQuestionAssignments } from '@/api/question-assignments';
 
@@ -31,6 +32,19 @@ vi.mock('@/api/question-assignments', () => ({
   saveQuestionAssignments: vi.fn(),
 }));
 
+/** Offers the panel only to those who may use it, as the Tools menu does. */
+function Offer() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {useCanAssignGraders() && (
+        <button onClick={() => setOpen(true)}>Assign graders</button>
+      )}
+      <AssignGraders assignmentId="a" open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -49,7 +63,7 @@ async function render() {
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
-        <AssignGraders assignmentId="a" />
+        <Offer />
       </QueryClientProvider>
     )
   );

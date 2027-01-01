@@ -4,7 +4,7 @@
  * window opens from the Grade page with the student's pages and the questions;
  * saving returns to grading. Only this paper changes.
  */
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useState, type RefObject } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SquareDashedMousePointer, XIcon } from 'lucide-react';
@@ -109,24 +109,6 @@ function useSave({ assignmentId, submissionId }: Paper) {
   });
 }
 
-/** The button on the Grade page, always there. */
-export function MarkAnswers(paper: Paper) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button
-        variant="outline"
-        title="Show where the answers are on this paper, when the printed boxes do not"
-        onClick={() => setOpen(true)}
-      >
-        <SquareDashedMousePointer aria-hidden="true" />
-        Mark answers
-      </Button>
-      <PaperBoxesDialog {...paper} open={open} onOpenChange={setOpen} />
-    </>
-  );
-}
-
 /** Shown over a paper that does not look like the printed assignment, until a
  * person says what it is. */
 export function OwnPaperNotice(paper: Paper) {
@@ -181,11 +163,19 @@ export function OwnPaperNotice(paper: Paper) {
   );
 }
 
-function PaperBoxesDialog({
+/** The Mark answers window. Grade's Tools menu and the notice above open it. */
+export function PaperBoxesDialog({
   open,
   onOpenChange,
+  finalFocus,
   ...paper
-}: Paper & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Paper & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What gets the keyboard focus when the window closes. Needed when the
+   * button that opened it is gone by then, as in a menu. */
+  finalFocus?: RefObject<HTMLElement | null>;
+}) {
   // Set by the editor: closing then asks before drawn boxes are lost.
   const [changed, setChanged] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -205,7 +195,10 @@ function PaperBoxesDialog({
     >
       <Dialog.Portal container={usePortalContainer()}>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/40" />
-        <Dialog.Popup className="fixed inset-2 z-50 flex flex-col bg-background text-sm text-foreground shadow-lg outline-none sm:inset-6">
+        <Dialog.Popup
+          finalFocus={finalFocus}
+          className="fixed inset-2 z-50 flex flex-col bg-background text-sm text-foreground shadow-lg outline-none sm:inset-6"
+        >
           <div className="flex min-h-14 items-center gap-3 border-b px-4">
             <div className="min-w-0 flex-1 py-2">
               <Dialog.Title className="font-medium">Mark answers</Dialog.Title>

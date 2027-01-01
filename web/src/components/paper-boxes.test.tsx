@@ -3,12 +3,12 @@
  * Tests of the Mark answers window: what is sent when boxes are drawn, and
  * that closing does not lose them silently.
  */
-import { act } from 'react';
+import { act, useState, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as api from '@/api/paper-boxes';
-import { MarkAnswers, OwnPaperNotice } from './paper-boxes';
+import { OwnPaperNotice, PaperBoxesDialog } from './paper-boxes';
 
 vi.mock('@/api/paper-boxes', async (original) => ({
   ...(await original<typeof api>()),
@@ -45,6 +45,17 @@ const stored: api.PaperBoxes = {
   ],
 };
 const region = { page: 1, bbox: [0.1, 0.2, 0.5, 0.1] };
+
+/** Opens the window from a button, as the Tools menu on Grade does. */
+function MarkAnswers(paper: ComponentProps<typeof OwnPaperNotice>) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Mark answers</button>
+      <PaperBoxesDialog {...paper} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
 
 let root: Root;
 let container: HTMLDivElement;

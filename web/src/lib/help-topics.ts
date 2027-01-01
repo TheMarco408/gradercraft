@@ -329,7 +329,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'Grade without seeing names',
     description:
       'Hide student names while grading and reviewing. In Full paper, the name and ID areas are covered, but a name written somewhere else on a page can still show.',
-    where: 'An assignment → Grade → Anonymous grading',
+    where: 'An assignment → Grade → Tools → Anonymous grading',
     keywords: ['blind', 'hide names', 'anonymous', 'bias'],
     destination: { assignment: '/assignments/$assignmentId/grade' },
   },
@@ -338,7 +338,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'AI draft grades',
     description:
       'Ask your AI assistant first, or use the built-in AI with an API key, to suggest a score and feedback for you to accept or change. It is offered only when an AI that can read handwriting is set up.',
-    where: 'An assignment → Grade → AI draft',
+    where: 'An assignment → Grade → Tools → Draft grades with built-in AI',
     keywords: ['ai', 'suggest', 'auto grade', 'draft'],
     destination: { assignment: '/assignments/$assignmentId/grade' },
     instructor: true,
@@ -475,7 +475,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'Answers on the student’s own paper',
     description:
       'When a student answered on lined or blank paper, or outside the printed box, draw boxes on that one paper to show where each answer is. Questions without a box show the whole pages. The boxes stay when the class outline changes. AI only gets pictures from such a paper once you mark the name or say there is none.',
-    where: 'Grade → Mark answers',
+    where: 'Grade → Tools → Mark answers',
     keywords: [
       'own paper',
       'lined',

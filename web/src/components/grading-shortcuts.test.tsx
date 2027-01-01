@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { normalizeHotkey } from '@tanstack/react-hotkeys';
@@ -13,7 +13,17 @@ const nextSubmission = vi.fn();
 
 function GradingScreen() {
   useGradingHotkeys([{ action: 'nextSubmission', callback: nextSubmission }]);
-  return <GradingShortcuts />;
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  // Stands in for the Tools menu, which opens the list on the Grade page.
+  return (
+    <>
+      <button ref={anchor} onClick={() => setOpen(!open)}>
+        Shortcuts
+      </button>
+      <GradingShortcuts open={open} onOpenChange={setOpen} anchor={anchor} />
+    </>
+  );
 }
 
 function button(label: string) {

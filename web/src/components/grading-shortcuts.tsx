@@ -1,15 +1,21 @@
+/**
+ * The list of keyboard shortcuts on the Grade page, where they can also be
+ * changed or turned off. The Tools menu opens it, and so does its own key.
+ */
 import { setPreference, usePreferences } from '@/stores/preferences';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   formatForDisplay,
   useHotkeyRecorder,
   type HotkeyChord,
 } from '@tanstack/react-hotkeys';
-import { Keyboard } from 'lucide-react';
-import {
-  useGradingHotkeys,
-  useGradingShortcutHints,
-} from '@/hooks/use-grading-hotkeys';
+import { useGradingHotkeys } from '@/hooks/use-grading-hotkeys';
 import {
   gradingActions,
   gradingKey,
@@ -24,12 +30,7 @@ import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { Kbd } from './ui/kbd';
 import { Switch } from './ui/switch';
-import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-  PopoverTitle,
-} from './ui/popover';
+import { Popover, PopoverContent, PopoverTitle } from './ui/popover';
 
 const rows = gradingShortcutRows;
 
@@ -61,11 +62,20 @@ function Keys({ children }: { children: ReactNode[] }) {
   );
 }
 
-export function GradingShortcuts() {
+/** Keep this on the page while the list is closed: it listens for the key
+ * that opens the list. */
+export function GradingShortcuts({
+  open,
+  onOpenChange,
+  anchor,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What the list hangs from. It also gets the focus when the list closes. */
+  anchor: RefObject<HTMLElement | null>;
+}) {
   const enabled = usePreferences((state) => state.gradingShortcuts);
   const bindings = usePreferences((state) => state.gradingBindings);
-  const { shortcut, shortcutAria } = useGradingShortcutHints();
-  const [open, setOpen] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   const [recording, setRecording] = useState<GradingAction | null>(null);
   const [error, setError] = useState<{
@@ -100,7 +110,7 @@ export function GradingShortcuts() {
     onCancel: stopRecording,
   });
   useGradingHotkeys([
-    { action: 'showShortcuts', callback: () => setOpen(true) },
+    { action: 'showShortcuts', callback: () => onOpenChange(true) },
   ]);
 
   function stopRecording() {
@@ -255,19 +265,14 @@ export function GradingShortcuts() {
     <Popover
       open={open}
       onOpenChange={(value) => {
-        setOpen(value);
+        onOpenChange(value);
         stopRecording();
       }}
     >
-      <PopoverTrigger
-        render={<Button variant="outline" />}
-        aria-keyshortcuts={shortcutAria('showShortcuts')}
-      >
-        <Keyboard aria-hidden="true" /> Shortcuts{' '}
-        {shortcut('showShortcuts') && <Kbd>{shortcut('showShortcuts')}</Kbd>}
-      </PopoverTrigger>
       <PopoverContent
         align="end"
+        anchor={anchor}
+        finalFocus={anchor}
         collisionAvoidance={{ align: 'flip' }}
         className="w-96 overscroll-contain"
         style={{ maxHeight: 'min(var(--available-height), 36rem)' }}

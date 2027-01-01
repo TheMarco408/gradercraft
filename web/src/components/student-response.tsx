@@ -167,7 +167,7 @@ export function StudentResponse({
         ) : (
           <p className="max-w-prose p-4 pb-8 text-muted-foreground">
             {answer
-              ? 'Nothing to show for this question. The outline had no box for it when this submission was created. Use Mark answers above to show where it is on this paper, or look at the full paper.'
+              ? 'Nothing to show for this question. The outline had no box for it when this submission was created. Use Tools → Mark answers to show where it is on this paper, or look at the full paper.'
               : 'No response recorded for this question.'}
           </p>
         )}

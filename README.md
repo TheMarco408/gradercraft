@@ -2,15 +2,14 @@
 
 [![CI](https://github.com/TheMarco408/gradercraft/actions/workflows/ci.yml/badge.svg)](https://github.com/TheMarco408/gradercraft/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/TheMarco408/gradercraft)](https://github.com/TheMarco408/gradercraft/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/TheMarco408/gradercraft/total)](https://github.com/TheMarco408/gradercraft/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Grade paper assignments faster, right on your own computer.
+**Create, print and grade paper assignments, right on your own computer.**
 
-It prints an assignment from its answer key, splits the scanned class into
-papers, finds each answer, and gives you a fast page to grade on. Grades go out
-as feedback PDFs, a spreadsheet or to Canvas. Everything stays on your computer
-unless you choose an AI service or Canvas.
+GraderCraft takes quizzes, homework and exams from the first question to the
+final grade. Write an assignment, print it, scan the finished papers, and grade
+them one question at a time with a rubric. It works offline, and student work
+stays on your computer unless you choose to use an AI service or Canvas.
 
 ## Download
 
@@ -29,7 +28,7 @@ warns you the first time:
   and click **Open Anyway**.
 - **Windows:** click **More info**, then **Run anyway**.
 
-No button working? There may be no release yet: see
+Looking for an older version or the release notes? See
 [all releases](https://github.com/TheMarco408/gradercraft/releases).
 
 To check that a download was built by GitHub from this source and not changed
@@ -40,6 +39,22 @@ gh attestation verify GraderCraft-Mac.dmg --repo TheMarco408/gradercraft
 ```
 
 This works for every release after 0.1.0.
+
+### Create assignments
+
+Write questions in a visual editor or in Markdown, and see the printed page as
+you work. Add pictures, code, multiple choice and different versions, or start
+from a PDF you already have.
+
+![The Create assignment page, with the question editor beside a preview of the printed page](samples/Media/Create%20Assignment.png)
+
+### Grade faster
+
+Upload the scanned stack. GraderCraft splits it by student and cuts out each
+answer, so you see the answer, the rubric and the score on one page. Circled
+multiple-choice answers are read and scored for you.
+
+![The Grade page, with the question, the rubric and a student's scanned answer](samples/Media/Grading.png)
 
 ### Updating
 
@@ -52,7 +67,7 @@ above and install it as you did the first time.
 
 ## Build it yourself
 
-You need Rust (1.94 or newer) and Node.js. Build the web app first: it is not
+You need Rust (1.94 or newer) and Node.js (24.11 or newer). Build the web app first: it is not
 part of the source download, and Rust puts it inside the executable.
 
 ```sh
@@ -74,10 +89,15 @@ sh apps/desktop/make-app.sh --install
 
 ## Tests
 
+Run the tests for the part you changed, for example:
+
 ```sh
-cargo test -p gradercraft-core
-cargo test -p gradercraft-server
+cargo test -p gradercraft-core          # one crate; the others are in crates/
+npm --prefix web run typecheck          # the web app
+(cd web && npx vitest run src/components/grade-tools.test.tsx)
 ```
+
+CI runs the full suite on every pull request.
 
 ## Contributing
 

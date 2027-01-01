@@ -1,6 +1,9 @@
-import { useState } from 'react';
+/**
+ * The panel where an instructor gives each question to one grader. It opens
+ * from the Tools menu on the Grade page.
+ */
+import { useState, type RefObject } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { authQuery } from '@/api/auth';
 import { answerFieldsQuery } from '@/api/queries';
 import {
   questionAssignmentsQuery,
@@ -18,12 +21,6 @@ import {
 } from './ui/sheet';
 
 const UNASSIGNED = '';
-
-/** Whether this person assigns graders: an instructor, with sign-in on. */
-function useCanAssignGraders() {
-  const auth = useQuery(authQuery).data;
-  return Boolean(auth?.enabled && auth.role === 'instructor');
-}
 
 function Panel({
   assignmentId,
@@ -117,30 +114,40 @@ function Panel({
 }
 
 /** Instructors divide grading: each question goes to one grader, or stays
- * unassigned. Anyone may still grade any question, after a confirmation. */
-export function AssignGraders({ assignmentId }: { assignmentId: string }) {
-  const [open, setOpen] = useState(false);
-  const allowed = useCanAssignGraders();
-  if (!allowed) return null;
+ * unassigned. Anyone may still grade any question, after a confirmation.
+ * Offer it only when `useCanAssignGraders` says so. */
+export function AssignGraders({
+  assignmentId,
+  open,
+  onOpenChange,
+  finalFocus,
+}: {
+  assignmentId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What gets the keyboard focus when the panel closes. */
+  finalFocus?: RefObject<HTMLElement | null>;
+}) {
   return (
-    <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
-        Assign graders
-      </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="gap-3 text-sm data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
-          <SheetHeader>
-            <SheetTitle className="text-base">Assign graders</SheetTitle>
-            <SheetDescription className="text-sm">
-              Each question goes to one grader. Someone else can still grade it
-              after confirming.
-            </SheetDescription>
-          </SheetHeader>
-          {open && (
-            <Panel assignmentId={assignmentId} onClose={() => setOpen(false)} />
-          )}
-        </SheetContent>
-      </Sheet>
-    </>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        finalFocus={finalFocus}
+        className="gap-3 text-sm data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+      >
+        <SheetHeader>
+          <SheetTitle className="text-base">Assign graders</SheetTitle>
+          <SheetDescription className="text-sm">
+            Each question goes to one grader. Someone else can still grade it
+            after confirming.
+          </SheetDescription>
+        </SheetHeader>
+        {open && (
+          <Panel
+            assignmentId={assignmentId}
+            onClose={() => onOpenChange(false)}
+          />
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }
