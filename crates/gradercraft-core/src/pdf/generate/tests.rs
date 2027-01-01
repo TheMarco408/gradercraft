@@ -190,8 +190,9 @@ fn the_sample_keys_text_is_printed() {
     let assignment = sample_assignment();
     let texts = all_texts(&assignment);
     let joined = texts.join("\n");
-    // The title carries the version.
-    assert!(joined.contains("Science and Math Sampler (A)"));
+    // The title carries no version, since the key has none.
+    assert!(joined.contains("Science and Math Sampler"));
+    assert!(!joined.contains("(A)"));
     for needle in [
         "Name",
         "Student ID",
@@ -208,7 +209,7 @@ fn the_sample_keys_text_is_printed() {
     }
     // The later pages carry the running title and their number.
     let page2 = assignment.page_ops[1].texts();
-    assert!(page2.contains(&"Science and Math Sampler (A)"));
+    assert!(page2.contains(&"Science and Math Sampler"));
     assert!(page2.contains(&"2"));
     // The answer key's answers are never printed.
     for secret in [
@@ -363,7 +364,7 @@ fn the_letter_page_and_the_standard_header() {
     assert_eq!(a.layout.name_field().page, 1);
     // The first question starts 22 points under the student ID line.
     assert!((a.layout.drawn[0].rect.y0 - (f.student_id.unwrap().y1 + 22.0)).abs() < 1e-9);
-    assert!(a.page_ops[0].texts().contains(&"Space (A)"));
+    assert!(a.page_ops[0].texts().contains(&"Space"));
 }
 
 #[test]
@@ -848,23 +849,6 @@ fn formatted_text_prints_in_runs() {
         .any(|op| matches!(op, Op::Text { text, slant: true, .. } if text == "value"));
     assert!(bold && slanted);
     PdfDocument::open(a.pdf).unwrap();
-}
-
-/// Writes page images when `GC_RENDER_DIR` is set, to look at them by eye.
-#[test]
-fn render_sample_pages_for_a_look() {
-    let Some(dir) = std::env::var_os("GC_RENDER_DIR") else {
-        return;
-    };
-    let assignment = sample_assignment();
-    std::fs::write(Path::new(&dir).join("sample.pdf"), &assignment.pdf).unwrap();
-    let document = PdfDocument::open(assignment.pdf).unwrap();
-    for index in 0..assignment.pages {
-        let page = document.render_page(index, 100).unwrap();
-        let mut ppm = format!("P6\n{} {}\n255\n", page.width, page.height).into_bytes();
-        ppm.extend_from_slice(&page.rgb);
-        std::fs::write(Path::new(&dir).join(format!("page-{}.ppm", index + 1)), ppm).unwrap();
-    }
 }
 
 /// Every character of a chemical formula or a power in a prompt is one the

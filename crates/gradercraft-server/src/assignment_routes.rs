@@ -35,6 +35,7 @@ pub fn routes() -> Router<crate::AppState> {
             post(duplicate),
         )
         .merge(crate::answer_key_routes::routes())
+        .merge(crate::assignment_folder_routes::routes())
 }
 
 /// The contract's `AssignmentSaved`: on a graded assignment, how many

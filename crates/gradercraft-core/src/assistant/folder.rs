@@ -4,10 +4,12 @@
 
 use super::{Done, HIDDEN, KEY_FILE, Kind, Marker, PROVIDER, Purpose, refuse, write_within};
 use crate::ai_work::tag::AiTag;
-use crate::qa::scoring::{RubricOptionKind, RubricSelectionMode};
+use crate::qa::scoring::RubricOptionKind;
 use crate::qa::{QaDocument, format_g, media::image_path_error, parse_qa_markdown};
 use crate::registry::utc_now_iso;
-use crate::submissions::{Question, READ_ROUGHLY, graded_questions, points_for};
+use crate::submissions::{
+    Question, READ_ROUGHLY, RubricClash, graded_questions, points_for, rubric_clash,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -110,6 +112,9 @@ pub enum TaskStatus {
     Suggested,
     /// Graded before the copy was made.
     Graded,
+    /// A choice question without a correct choice: nothing to grade against
+    /// until the teacher chooses one.
+    Waiting,
 }
 
 /// One answer to look at, with its question.
@@ -158,6 +163,12 @@ impl Task {
         if self.read_by.as_deref() == Some(READ_ROUGHLY) {
             notes.push("The text was read roughly and is often wrong: go by the picture.");
         }
+        if self.status == TaskStatus::Waiting {
+            notes.push(
+                "The teacher has not chosen the correct choice yet, so this cannot be graded. \
+                 Suggest the answer for the key if you are sure of it.",
+            );
+        }
         notes
     }
 
@@ -167,12 +178,18 @@ impl Task {
             .rubric
             .iter()
             .map(|option| {
-                json!({
+                let mut listed = json!({
                     "label": option.label,
                     "points": option.points_delta,
                     "kind": option.kind,
                     "selection": option.selection_mode,
-                })
+                });
+                if let Some(group) = &option.group {
+                    listed["group"] = json!(group);
+                    // Whether only one of the group may be chosen.
+                    listed["pick_one"] = json!(option.pick_one);
+                }
+                listed
             })
             .collect();
         json!({
@@ -235,7 +252,8 @@ impl Folder {
                 purpose,
             }),
             Some(_) => refuse(format!(
-                "{} is a folder for writing an answer key; there is nothing to grade in it.",
+                "{} is a folder for writing an assignment or its answer key; there is nothing to \
+                 grade in it.",
                 root.display()
             )),
             None => refuse(format!(
@@ -367,7 +385,14 @@ impl Folder {
                         grade.rubric_labels,
                         grade.comment,
                     ),
-                    (None, None) => (TaskStatus::Open, None, Vec::new(), String::new()),
+                    (None, None) => {
+                        let status = if question.awaits_choice() {
+                            TaskStatus::Waiting
+                        } else {
+                            TaskStatus::Open
+                        };
+                        (status, None, Vec::new(), String::new())
+                    }
                 };
                 let task = Task {
                     id,
@@ -417,6 +442,7 @@ impl Folder {
                 TaskStatus::Open => progress.open += 1,
                 TaskStatus::Suggested => progress.suggested += 1,
                 TaskStatus::Graded => progress.graded_by_teacher += 1,
+                TaskStatus::Waiting => {}
             }
         }
         students.sort_unstable();
@@ -498,6 +524,13 @@ impl Folder {
             return refuse(format!(
                 "{} was already graded by the teacher or by the key. An assistant never changes \
                  that grade.",
+                task.id
+            ));
+        }
+        if task.question.awaits_choice() {
+            return refuse(format!(
+                "{} has no correct choice in the answer key yet, so it cannot be graded. The \
+                 teacher chooses it first.",
                 task.id
             ));
         }
@@ -613,9 +646,15 @@ fn chosen(task: &Task, labels: &[String]) -> Done<Vec<String>> {
             task.id
         ));
     }
-    let base = || chosen.iter().filter(|o| o.kind != RubricOptionKind::Bonus);
-    if base().count() > 1 && base().any(|o| o.selection_mode == RubricSelectionMode::Exclusive) {
-        let labels: Vec<String> = base().map(|o| format!("{:?}", o.label)).collect();
+    if let Some(clash) = rubric_clash(&chosen) {
+        let labels: Vec<String> = chosen
+            .iter()
+            .filter(|option| match clash {
+                RubricClash::Exclusive => option.kind != RubricOptionKind::Bonus,
+                RubricClash::PickOne(group) => option.group.as_deref() == Some(group),
+            })
+            .map(|option| format!("{:?}", option.label))
+            .collect();
         return refuse(format!(
             "{}: {} cannot be chosen together. Pick one.",
             task.id,

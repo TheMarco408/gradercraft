@@ -413,7 +413,7 @@ fn view(paper: &SubmissionDocument, answers: &[Answer]) -> Result<PaperBoxesView
 }
 
 /// A paper as it is stored, its text to notice a change by, and its version.
-fn stored(
+pub(super) fn stored(
     db: &Connection,
     assignment_id: &str,
     submission_id: i64,

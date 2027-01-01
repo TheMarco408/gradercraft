@@ -288,6 +288,11 @@ async fn replace_key(
 #[derive(Deserialize)]
 struct RubricItemIn {
     label: String,
+    /// A named group of criteria, and whether only one of them may be chosen.
+    #[serde(default)]
+    group: bool,
+    #[serde(default)]
+    pick_one: bool,
     #[serde(default)]
     points_delta: Option<f64>,
     #[serde(default)]
@@ -304,6 +309,8 @@ impl From<RubricItemIn> for QaRubricItem {
     fn from(item: RubricItemIn) -> Self {
         QaRubricItem {
             label: item.label,
+            group: item.group,
+            pick_one: item.pick_one,
             points_delta: item.points_delta,
             notes: item.notes,
             subitems: item.subitems.into_iter().map(Into::into).collect(),

@@ -11,6 +11,7 @@
 
 use crate::assignments::{AssignmentError, copy_assignment};
 use crate::course::{Assignment, Course, CourseError};
+use crate::template::refresh_generated;
 use regex::Regex;
 use rusqlite::types::ValueRef;
 use std::collections::{BTreeSet, HashSet};
@@ -133,6 +134,11 @@ pub fn start_next_term(
         &names,
     )
     .map_err(|e| AssignmentError::Course(CourseError::Folder(target.root().to_path_buf(), e)))?;
+    // After the files, because an assignment's PDF needs its pictures. The new
+    // course is complete without this, so a failure does not undo it.
+    for assignment in &copied {
+        let _ = refresh_generated(target, &assignment.id);
+    }
     Ok(NextTerm {
         assignments: copied,
         missing_assets: missing,

@@ -29,7 +29,9 @@ folder.
    points. You do not compute points yourself.
 5. **Never touch a grade you did not make.** `og agent tasks` lists only work
    that is still `open`. A task marked `suggested` has your grade, which you
-   may change; one marked `graded` belongs to the teacher.
+   may change; one marked `graded` belongs to the teacher. One marked
+   `waiting` is a choice question whose correct choice the teacher has not
+   chosen yet: it cannot be graded, so name it in your summary.
 6. **When unsure, say so.** Use a low `--confidence`, or leave the task
    ungraded and list it in your summary. Leaving one for the teacher is
    always better than guessing.
@@ -61,7 +63,8 @@ folder.
 
 4. Choose the rubric option(s) that the answer clearly earns. Use the labels
    exactly as listed. For `exclusive` options pick one. `checklist` and
-   `bonus` options may be combined.
+   `bonus` options may be combined, but of a group whose options say
+   `pick_one`, choose at most one.
 
    ```
    og agent grade og-1a2b3c4d/q2 --rubric "Partially correct" --confidence 0.85 --comment "Right idea, but the loop runs one time too many."

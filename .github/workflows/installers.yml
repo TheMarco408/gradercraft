@@ -3,9 +3,16 @@
 # kept.
 #
 # - Run by hand (Actions > Installers > Run workflow): the installers are
-#   attached to the run for a week, for trying out.
-# - Push a version tag such as v0.1.0: they are also put on a draft release.
-#   Nobody sees a draft until a person presses Publish.
+#   attached to the run for a week, for trying out. No update files are made,
+#   and the signing key is not used.
+# - Push a version tag such as v0.1.0: they are also put on a draft release,
+#   with the files installed copies update themselves from and latest.json,
+#   which describes them. Nobody sees a draft until a person presses Publish,
+#   and installed copies are not offered it before then.
+#
+# A tag needs the update signing key: the repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and its
+# public half in apps/desktop/tauri.conf.json (see CONTRIBUTING.md).
 #
 # An ordinary push runs nothing here; the CI workflow checks it instead. Mac
 # and Windows builds are slow, so build one system at a time while trying
@@ -60,11 +67,27 @@ jobs:
             echo "::error::The tag is $GITHUB_REF_NAME but apps/desktop/Cargo.toml says $version."
             exit 1
           fi
+          # A published release is offered to every installed copy, so only
+          # plain versions such as v1.2.3 are released.
+          if ! printf '%s' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::$version is not a version such as 1.2.3."
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Only whether the secret exists is passed on here, never the key.
+      - name: The update signing key is set up
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::The repository secret TAURI_SIGNING_PRIVATE_KEY is not set (see CONTRIBUTING.md)."
+            exit 1
+          fi
+          node packaging/update-manifest.mjs --check-key
       - name: The licence notices are up to date
         run: |
           rustup toolchain install stable --profile minimal
@@ -106,9 +129,20 @@ jobs:
       # The web app goes first: Rust puts it inside the executable.
       - name: Build the web app
         run: npm --prefix web ci && npm --prefix web run build
+      # The key signs the file installed copies update from. Only this step
+      # gets it, and only for a tag; a run by hand makes no update files.
+      # "app" must stay in --bundles: the update file is made from the app.
       - name: Build the app and the .dmg
         working-directory: apps/desktop
-        run: npx --yes "$TAURI_CLI" build --target universal-apple-darwin --bundles app,dmg -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          unsigned=()
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            unsigned=(--config ../../packaging/unsigned-build.json)
+          fi
+          npx --yes "$TAURI_CLI" build --target universal-apple-darwin --bundles app,dmg "${unsigned[@]}" -- --locked
       - name: Install it and start it
         run: |
           mkdir installers
@@ -117,6 +151,17 @@ jobs:
           sh packaging/check-mac-installer.sh installers/GraderCraft-Mac.dmg
           # Both chips must be inside.
           lipo target/universal-apple-darwin/release/gradercraft-desktop -verify_arch arm64 x86_64
+          # The update file is the app in an archive. It is copied unchanged,
+          # because its signature covers every byte, then unpacked and checked.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            archive=target/universal-apple-darwin/release/bundle/macos/GraderCraft.app.tar.gz
+            cp "$archive" installers/GraderCraft-Mac.app.tar.gz
+            cp "$archive.sig" installers/GraderCraft-Mac.app.tar.gz.sig
+            mkdir "$RUNNER_TEMP/update"
+            tar -xzf installers/GraderCraft-Mac.app.tar.gz -C "$RUNNER_TEMP/update"
+            codesign --verify --deep --strict "$RUNNER_TEMP/update/GraderCraft.app"
+            lipo "$RUNNER_TEMP/update/GraderCraft.app/Contents/MacOS/gradercraft-desktop" -verify_arch arm64 x86_64
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: GraderCraft-Mac
@@ -153,16 +198,31 @@ jobs:
       - name: Build the web app
         shell: bash
         run: npm --prefix web ci && npm --prefix web run build
+      # As for the Mac: only this step gets the signing key, and only for a tag.
+      # Installed copies update by running the same setup program.
       - name: Build the app and its setup program
         shell: bash
         working-directory: apps/desktop
-        run: npx --yes "$TAURI_CLI" build --bundles nsis -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          unsigned=()
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            unsigned=(--config ../../packaging/unsigned-build.json)
+          fi
+          npx --yes "$TAURI_CLI" build --bundles nsis "${unsigned[@]}" -- --locked
       - name: Install it and start it
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory installers | Out-Null
           Copy-Item target/release/bundle/nsis/*-setup.exe installers/GraderCraft-Windows-Setup.exe
+          # The signature belongs to these exact bytes: nothing may change the
+          # setup program after the build signed it.
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            Copy-Item target/release/bundle/nsis/*-setup.exe.sig installers/GraderCraft-Windows-Setup.exe.sig
+          }
           ./packaging/check-windows-installer.ps1 installers/GraderCraft-Windows-Setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -185,10 +245,22 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # For the script and the public key. It goes first, because a checkout
+      # empties the folder. No token is left behind: this job may write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: installers
           merge-multiple: true
+      # Checks each update file against its signature and the public key, then
+      # writes the file installed copies read. A mismatch stops the release.
+      - name: Check the signatures and write latest.json
+        run: node packaging/update-manifest.mjs installers "${GITHUB_REF_NAME#v}"
       # A signed record that these exact files were built by this workflow
       # from this commit. Anyone can check a download with
       # `gh attestation verify <file> --repo <owner>/<repository>`. It does not
@@ -198,7 +270,8 @@ jobs:
         with:
           subject-path: installers/*
       # File names carry no version, so the README's buttons always give the
-      # newest release.
+      # newest release. A draft is never "latest", so installed copies, which
+      # read latest.json from the latest release, see nothing until Publish.
       - name: Put the installers on a draft release
         env:
           GH_TOKEN: ${{ github.token }}

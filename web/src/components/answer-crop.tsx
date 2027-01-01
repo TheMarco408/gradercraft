@@ -1,17 +1,19 @@
 /**
  * The scanned picture of one answer on the Grade page, with zoom and rotate.
+ * `StudentResponse` draws the frame and the toolbar around it.
  */
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from 'cn';
 import { questionNumber } from '@/lib/question-number';
 import {
   useGradingShortcutHints,
   useGradingHotkeys,
 } from '@/hooks/use-grading-hotkeys';
-import { ExternalLink, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
-import type { GradingAction } from '@/lib/grading-shortcuts';
+import { OpenInNewTab, ZoomTools } from './response-toolbar';
 
 /** With `fill` (wide screens only) it takes the height its parent leaves, and
  * Fit shows the whole answer instead of its full width. */
@@ -22,7 +24,7 @@ export function AnswerCrop({
   submissionId,
   questionId,
   fill = false,
-  heading,
+  toolbar,
 }: {
   url: string;
   width: number | null;
@@ -30,8 +32,8 @@ export function AnswerCrop({
   submissionId: number;
   questionId: string;
   fill?: boolean;
-  /** Shown at the start of the toolbar, to save a line of its own. */
-  heading?: ReactNode;
+  /** The toolbar's place for this view's own controls, once it exists. */
+  toolbar: HTMLElement | null;
 }) {
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>(
     'loading'
@@ -39,22 +41,18 @@ export function AnswerCrop({
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const { shortcut, shortcutAria } = useGradingShortcutHints();
-  const hint = (label: string, action: GradingAction) =>
-    shortcut(action) ? `${label} (${shortcut(action)})` : label;
   const rotate = () => setRotation((value) => (value + 90) % 360);
   const zoomIn = () => setZoom((value) => Math.min(3, value + 0.25));
   const zoomOut = () => setZoom((value) => Math.max(0.5, value - 0.25));
+  const fit = () => {
+    setZoom(1);
+    setRotation(0);
+  };
   useGradingHotkeys(
     [
       { action: 'zoomIn', callback: zoomIn },
       { action: 'zoomOut', callback: zoomOut },
-      {
-        action: 'fitImage',
-        callback: () => {
-          setZoom(1);
-          setRotation(0);
-        },
-      },
+      { action: 'fitImage', callback: fit },
       { action: 'rotateImage', callback: rotate },
     ],
     { enabled: state === 'loaded', ignoreInputs: true }
@@ -64,71 +62,34 @@ export function AnswerCrop({
   // Width divided by height as shown: a quarter turn swaps the two.
   const shownRatio = sideways ? 1 / ratio : ratio;
   return (
-    <div
-      className={cn(
-        'overflow-hidden border bg-muted/30',
-        fill && 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:border-0'
-      )}
-    >
-      <div
-        className={cn(
-          'flex flex-wrap items-center gap-2 border-b p-2',
-          fill && 'lg:shrink-0 lg:py-0.5 lg:ps-4'
+    <>
+      {toolbar &&
+        createPortal(
+          <>
+            <ZoomTools
+              percent={Math.round(zoom * 100)}
+              onZoomOut={zoom > 0.5 ? zoomOut : undefined}
+              onFit={fit}
+              onZoomIn={zoom < 3 ? zoomIn : undefined}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Rotate image"
+              title={
+                shortcut('rotateImage')
+                  ? `Rotate image (${shortcut('rotateImage')})`
+                  : 'Rotate image'
+              }
+              aria-keyshortcuts={shortcutAria('rotateImage')}
+              onClick={rotate}
+            >
+              <RotateCw />
+            </Button>
+            <OpenInNewTab href={url} />
+          </>,
+          toolbar
         )}
-      >
-        {heading}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom out"
-          title={hint('Zoom out', 'zoomOut')}
-          aria-keyshortcuts={shortcutAria('zoomOut')}
-          disabled={zoom <= 0.5}
-          onClick={zoomOut}
-        >
-          <ZoomOut />
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setZoom(1);
-            setRotation(0);
-          }}
-          title={hint('Fit image', 'fitImage')}
-          aria-keyshortcuts={shortcutAria('fitImage')}
-        >
-          {Math.round(zoom * 100)}% · Fit
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Zoom in"
-          title={hint('Zoom in', 'zoomIn')}
-          aria-keyshortcuts={shortcutAria('zoomIn')}
-          disabled={zoom >= 3}
-          onClick={zoomIn}
-        >
-          <ZoomIn />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Rotate image"
-          title={hint('Rotate image', 'rotateImage')}
-          aria-keyshortcuts={shortcutAria('rotateImage')}
-          onClick={rotate}
-        >
-          <RotateCw />
-        </Button>
-        <a
-          className="ms-auto flex min-h-10 items-center gap-2 px-2 text-sm hover:underline hover:underline-offset-4"
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Open image <ExternalLink size={14} aria-hidden="true" />
-        </a>
-      </div>
       <div
         className={cn(
           'max-h-[65svh] overflow-auto overscroll-contain p-4 outline-none focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset',
@@ -181,6 +142,6 @@ export function AnswerCrop({
           ? 'Image unavailable'
           : `Zoom ${Math.round(zoom * 100)} percent, rotation ${rotation} degrees`}
       </p>
-    </div>
+    </>
   );
 }

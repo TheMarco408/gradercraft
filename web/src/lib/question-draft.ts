@@ -1,3 +1,5 @@
+/** Turns a question of the parsed answer key into the edit that would leave it
+ * as it is, for the editors to change. */
 import type { QAPreview, QuestionEdit } from '@/api/queries';
 
 type Question = QAPreview['document']['questions'][number];
@@ -20,6 +22,7 @@ export function questionDraft(
       : question.correct_choice_label
         ? [question.correct_choice_label]
         : [],
+    select_all: question.select_all ?? false,
     version: version || null,
     remove: false,
     images: question.images ?? [],

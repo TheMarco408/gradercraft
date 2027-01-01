@@ -9,6 +9,7 @@
 
 use super::{ScanBatch, ScanFinding, ScanGroup, ScanMode};
 use crate::page_match::{MATCH_DPI, TemplateFeatures, check_group, printed_page, score_page};
+use crate::pdf::generate::extra_pages::is_extra_page_label;
 use crate::pdf::{PdfDocument, PdfError};
 use crate::scan_setup::not_whole_number;
 use gradercraft_vision::{Rgb, page_features, page_ink, page_text};
@@ -121,13 +122,17 @@ fn own_lines(scan: &PdfDocument, index: usize) -> Result<Vec<String>, PdfError> 
     Ok(lines.into_values().collect())
 }
 
-/// The page number in a line such as "Quiz 3, Page 2 of 4".
+/// The page number in a line such as "Quiz 3, Page 2 of 4". An extra page's
+/// "EXTRA PAGE 1 of 2" counts the extra pages, not the pages of the paper.
 fn page_number(line: &str) -> Option<u32> {
     static NUMBER: OnceLock<Regex> = OnceLock::new();
     let number = NUMBER.get_or_init(|| {
         // Only with the word "page": a bare number may be a score or an answer.
         Regex::new(r"(?i)\bpage\s*(\d{1,3})\b").expect("page number")
     });
+    if is_extra_page_label(line) {
+        return None;
+    }
     number.captures(line)?[1].parse().ok().filter(|&n| n > 0)
 }
 
@@ -265,7 +270,12 @@ fn coarse_pages(batch: &ScanBatch) -> Vec<ScanFinding> {
 /// teacher is only told.
 fn page_order(batch: &ScanBatch, group: &ScanGroup) -> Option<ScanFinding> {
     let numbers = group.numbers();
-    let matched = check_group(&numbers, &batch.template_scores, false);
+    let matched = check_group(
+        &numbers,
+        &batch.template_scores,
+        batch.pages_per_submission.map(|pages| pages as usize),
+        false,
+    );
     let (printed, certain): (Vec<Option<u32>>, bool) = if matched.out_of_order {
         let version = matched.version?;
         let printed = |&page: &u32| printed_page(page, &version, &batch.template_scores);
@@ -530,5 +540,6 @@ mod tests {
         assert_eq!(page_number("2 / 4"), None);
         assert_eq!(page_number("Page 0"), None);
         assert_eq!(page_number("homepage 3"), None);
+        assert_eq!(page_number("EXTRA PAGE 1 of 2"), None);
     }
 }

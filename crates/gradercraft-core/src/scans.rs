@@ -161,6 +161,13 @@ pub struct ScanGroup {
     /// find it.
     #[serde(default)]
     pub removed_submission: Option<i64>,
+    /// The paper was turned in late: its submission is made with that mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
+    /// The person chose to add this paper although its student already has a
+    /// submission; both are kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub additional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

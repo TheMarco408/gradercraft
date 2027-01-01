@@ -18,8 +18,8 @@ import {
   type Submission,
 } from '@/api/queries';
 import { authQuery } from '@/api/auth';
+import { usePreloadResponses } from '@/hooks/use-preload-responses';
 import { questionAssignmentsQuery } from '@/api/question-assignments';
-import { AssignGraders } from '@/components/assign-graders';
 import { firstUngraded, nextUngraded, scoreCredit } from '@/lib/grading';
 import { questionNumber } from '@/lib/question-number';
 import { shareColor } from '@/lib/credit-colors';
@@ -32,11 +32,10 @@ import {
 import { gradeRoute } from '@/router';
 import { AnswerView } from '@/components/answer-view';
 import { GradeNextButton } from '@/components/grade-next-button';
-import { AiDrafts, QuestionAiStatus } from '@/components/ai-drafts';
-import { MarkAnswers, OwnPaperNotice } from '@/components/paper-boxes';
+import { QuestionAiStatus } from '@/components/ai-drafts';
+import { OwnPaperNotice } from '@/components/paper-boxes';
 import { questionAiLabel } from '@/lib/ai-draft';
-import { GradingShortcuts } from '@/components/grading-shortcuts';
-import { AnonymousGrading } from '@/components/anonymous-grading';
+import { GradeTools } from '@/components/grade-tools';
 import { LoadingIndicator } from '@/components/loading';
 import { PageHeading } from '@/components/page-heading';
 import { Button } from '@/components/ui/button';
@@ -135,7 +134,7 @@ export default function GradePage({
   const modern = usePreferences((state) => state.interfaceStyle === 'modern');
   const split = usePreferences((state) => state.gradingLayout === 'split');
   const identity = submission && submissionIdentity(submission, anonymous);
-  const { data: submissions } = useQuery({
+  const { data: submissions, dataUpdatedAt } = useQuery({
     ...submissionsQuery(assignment.id),
     initialData: data.submissions,
   });
@@ -213,6 +212,17 @@ export default function GradePage({
           include:
             mineOnly && hasMine ? (id) => assigned[id] === me : undefined,
         });
+  // The next paper in order and the next one still to grade, usually the same.
+  usePreloadResponses(
+    assignment.id,
+    question
+      ? [
+          next && { submission: next.id, question: question.id },
+          upNext && upNext.submission !== next?.id ? upNext : undefined,
+        ]
+      : [],
+    dataUpdatedAt
+  );
   const progress = useMemo(
     () =>
       new Map(
@@ -455,20 +465,11 @@ export default function GradePage({
         className={submission && 'mb-4'}
         title="Grade"
         actions={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <AnonymousGrading />
-            <AssignGraders assignmentId={assignment.id} />
-            {submission && (
-              <MarkAnswers
-                key={submission.id}
-                assignmentId={assignment.id}
-                submissionId={submission.id}
-                questionId={question?.id}
-              />
-            )}
-            <AiDrafts assignmentId={assignment.id} />
-            <GradingShortcuts />
-          </div>
+          <GradeTools
+            assignmentId={assignment.id}
+            submissionId={submission?.id}
+            questionId={question?.id}
+          />
         }
       />
       {submission ? (
@@ -483,7 +484,8 @@ export default function GradePage({
           )}
           {question ? (
             <AnswerView
-              key={`${submission.id}/${question.id}`}
+              // Not the question: the full paper stays open between questions.
+              key={submission.id}
               assignmentId={assignment.id}
               navigating={navigating}
               onNext={upNext ? () => selectResponse(upNext) : undefined}
@@ -500,106 +502,113 @@ export default function GradePage({
               No questions available for this submission.
             </p>
           )}
-          <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-background py-3 lg:static lg:pb-0">
-            <Label htmlFor="submission" className="sr-only">
-              Submission
-            </Label>
-            <Select
-              value={submission.id}
-              disabled={navigating}
-              onValueChange={(id) => {
-                if (id !== null) selectSubmission(id);
-              }}
-            >
-              <SelectTrigger
-                id="submission"
-                title={[identity?.name, identity?.detail]
-                  .filter(Boolean)
-                  .join(' · ')}
-                className="min-h-11 min-w-0 flex-1 text-sm sm:w-72 sm:flex-none"
+          {/* The bar follows its own width (`@`), not the window's, because the
+              sidebar takes a part of the window: two rows, or one from 52rem. */}
+          <div className="@container sticky bottom-0 z-10 border-t bg-background py-3 lg:static lg:pb-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Label htmlFor="submission" className="sr-only">
+                Submission
+              </Label>
+              <Select
+                value={submission.id}
+                disabled={navigating}
+                onValueChange={(id) => {
+                  if (id !== null) selectSubmission(id);
+                }}
               >
-                <SelectValue className="min-w-0">
-                  <SubmissionLabel
-                    submission={submission}
-                    anonymous={anonymous}
+                <SelectTrigger
+                  id="submission"
+                  title={[identity?.name, identity?.detail]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  className="min-h-11 min-w-0 flex-1 text-sm @min-[52rem]:max-w-72"
+                >
+                  <SelectValue className="min-w-0">
+                    <SubmissionLabel
+                      submission={submission}
+                      anonymous={anonymous}
+                    />
+                  </SelectValue>
+                  <LoadingIndicator
+                    loading={loadingSubmission}
+                    label="Loading submission"
                   />
-                </SelectValue>
-                <LoadingIndicator
-                  loading={loadingSubmission}
-                  label="Loading submission"
+                </SelectTrigger>
+                <SelectContent
+                  align="start"
+                  side="top"
+                  className="w-auto max-w-[min(var(--available-width),32rem)] min-w-(--anchor-width)"
+                >
+                  {submissions.map((item) => (
+                    <SelectItem
+                      key={item.id}
+                      value={item.id}
+                      className="[&>div]:min-w-0 [&>div]:shrink"
+                    >
+                      <SubmissionLabel
+                        submission={item}
+                        anonymous={anonymous}
+                      />
+                      {question && (
+                        <span className="ms-auto flex shrink-0 items-center gap-2 ps-4 text-muted-foreground tabular-nums">
+                          {modern &&
+                            item.question_scores[question.id] != null && (
+                              <span
+                                className="credit-dot"
+                                data-credit={
+                                  scoreCredit(
+                                    item.question_scores[question.id] ?? null,
+                                    question.possible_points
+                                  ) ?? undefined
+                                }
+                                aria-hidden="true"
+                              />
+                            )}
+                          {!(question.id in item.question_scores)
+                            ? 'No response'
+                            : item.question_scores[question.id] === null
+                              ? 'Ungraded'
+                              : `${item.question_scores[question.id]} / ${question.possible_points}`}
+                        </span>
+                      )}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+                {index + 1} of {submissions.length}
+              </span>
+              {modern && submissions[index] && (
+                <SubmissionTotal
+                  submission={submissions[index]}
+                  questions={questions}
                 />
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                side="top"
-                className="w-auto max-w-[min(var(--available-width),32rem)] min-w-(--anchor-width)"
-              >
-                {submissions.map((item) => (
-                  <SelectItem
-                    key={item.id}
-                    value={item.id}
-                    className="[&>div]:min-w-0 [&>div]:shrink"
-                  >
-                    <SubmissionLabel submission={item} anonymous={anonymous} />
-                    {question && (
-                      <span className="ms-auto flex shrink-0 items-center gap-2 ps-4 text-muted-foreground tabular-nums">
-                        {modern &&
-                          item.question_scores[question.id] != null && (
-                            <span
-                              className="credit-dot"
-                              data-credit={
-                                scoreCredit(
-                                  item.question_scores[question.id] ?? null,
-                                  question.possible_points
-                                ) ?? undefined
-                              }
-                              aria-hidden="true"
-                            />
-                          )}
-                        {!(question.id in item.question_scores)
-                          ? 'No response'
-                          : item.question_scores[question.id] === null
-                            ? 'Ungraded'
-                            : `${item.question_scores[question.id]} / ${question.possible_points}`}
-                      </span>
-                    )}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
-              {index + 1} of {submissions.length}
-            </span>
-            {modern && submissions[index] && (
-              <SubmissionTotal
-                submission={submissions[index]}
-                questions={questions}
-              />
-            )}
-            <div className="flex w-full gap-2 sm:ms-auto sm:w-auto">
-              <Button
-                variant="outline"
-                className="max-sm:w-11 max-sm:px-0"
-                title={hint('Previous submission', 'previousSubmission')}
-                aria-keyshortcuts={shortcutAria('previousSubmission')}
-                disabled={!previous || navigating}
-                onClick={() => previous && selectSubmission(previous.id)}
-              >
-                <ChevronLeft aria-hidden="true" />
-                <span className="max-sm:sr-only">Previous</span>
-              </Button>
-              <Button
-                variant="outline"
-                className="max-sm:w-11 max-sm:px-0"
-                title={hint('Next submission', 'nextSubmission')}
-                aria-keyshortcuts={shortcutAria('nextSubmission')}
-                disabled={!next || navigating}
-                onClick={() => next && selectSubmission(next.id)}
-              >
-                <span className="max-sm:sr-only">Next</span>
-                <ChevronRight aria-hidden="true" />
-              </Button>
-              {primary}
+              )}
+              <div className="flex w-full gap-2 @min-[52rem]:ms-auto @min-[52rem]:w-auto">
+                <Button
+                  variant="outline"
+                  className="@max-md:w-11 @max-md:px-0"
+                  title={hint('Previous submission', 'previousSubmission')}
+                  aria-keyshortcuts={shortcutAria('previousSubmission')}
+                  disabled={!previous || navigating}
+                  onClick={() => previous && selectSubmission(previous.id)}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                  <span className="@max-md:sr-only">Previous</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="@max-md:w-11 @max-md:px-0"
+                  title={hint('Next submission', 'nextSubmission')}
+                  aria-keyshortcuts={shortcutAria('nextSubmission')}
+                  disabled={!next || navigating}
+                  onClick={() => next && selectSubmission(next.id)}
+                >
+                  <span className="@max-md:sr-only">Next</span>
+                  <ChevronRight aria-hidden="true" />
+                </Button>
+                {primary}
+              </div>
             </div>
           </div>
         </>

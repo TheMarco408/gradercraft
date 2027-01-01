@@ -5,8 +5,8 @@
 import { buttonVariants } from '@/components/ui/button';
 import { repositoryUrl } from '@/lib/repository';
 
-/** An icon button, for beside the Appearance button. */
-export function GithubLink() {
+/** An icon button, for beside the Appearance button and in the sidebar. */
+export function GithubLink({ className }: { className?: string }) {
   return (
     <a
       href={repositoryUrl}
@@ -14,7 +14,7 @@ export function GithubLink() {
       rel="noreferrer"
       title="GraderCraft on GitHub"
       aria-label="GraderCraft on GitHub (opens in your browser)"
-      className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+      className={buttonVariants({ variant: 'ghost', size: 'icon', className })}
     >
       {/* GitHub's mark: the icon library has no company logos. */}
       <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

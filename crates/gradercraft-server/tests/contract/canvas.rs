@@ -307,7 +307,8 @@ async fn grades_are_sent_once_to_a_connected_canvas() {
 #[tokio::test]
 async fn a_submissions_download_becomes_named_papers() {
     let scratch = Scratch::new(None);
-    let (base, one, _) = assignment_with(&scratch, PRINT_KEY).await;
+    let (base, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let import = format!("{one}/canvas/import");
     let upload =
         async |bytes: Vec<u8>| call_raw(&scratch, "POST", &import, "application/zip", bytes).await;
@@ -409,6 +410,10 @@ async fn a_submissions_download_becomes_named_papers() {
     let papers = papers.as_array().unwrap();
     let ada = papers.iter().find(|p| p["student_id"] == "1001").unwrap();
     assert_eq!(ada["match_percent"], 100.0);
+    // Canvas put `_late_` in Ada's file name only, so only her paper is marked.
+    assert_eq!(ada["late"], true);
+    let other = papers.iter().find(|p| p["student_id"] != "1001").unwrap();
+    assert_eq!(other["late"], false);
     let (status, _) = call(
         &scratch,
         "PUT",

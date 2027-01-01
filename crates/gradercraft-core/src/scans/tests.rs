@@ -217,6 +217,8 @@ fn group(key: &str, submission: Option<i64>, removed: Option<i64>) -> ScanGroup 
         student: None,
         student_matched: false,
         removed_submission: removed,
+        late: false,
+        additional: false,
     }
 }
 
@@ -314,7 +316,7 @@ fn deleting_a_scan_erases_its_files_and_the_submissions_made_from_it() {
     course
         .write(|db| {
             db.execute(
-                "INSERT INTO submissions VALUES ('a', 7, '', NULL, ?1)",
+                "INSERT INTO submissions VALUES ('a', 7, '', NULL, ?1, 0)",
                 [&key],
             )?;
             db.execute("INSERT INTO answers VALUES ('a', 7, 'q1', 'x')", [])?;
@@ -403,7 +405,7 @@ fn a_scan_that_cannot_be_moved_stays_and_its_papers_come_back() {
     course
         .write(|db| {
             db.execute(
-                "INSERT INTO submissions VALUES ('a', 7, '', NULL, ?1)",
+                "INSERT INTO submissions VALUES ('a', 7, '', NULL, ?1, 0)",
                 [&key],
             )?;
             db.execute_batch(

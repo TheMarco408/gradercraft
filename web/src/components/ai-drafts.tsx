@@ -1,17 +1,16 @@
+/**
+ * AI draft grades on the Grade page: starting them from the Tools menu, what
+ * the AI is doing now, and the state of the open question.
+ */
 import { questionNumber } from '@/lib/question-number';
-import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import {
   aiDraftJobQuery,
-  cancelAiDrafts,
-  dismissAiDrafts,
-  planAiDrafts,
-  startAiDrafts,
   type DraftJob,
   type QuestionRun,
 } from '@/api/queries';
-import { errorMessage } from '@/lib/error-message';
+import type { AiDrafting } from '@/hooks/use-ai-drafts';
 import { needsSetup, SetupLink } from './setup-link';
 import { AssistantLink, HandwritingAiOff } from './handwriting-ai-off';
 import { useHandwritingAi } from '@/lib/handwriting-ai';
@@ -67,41 +66,19 @@ function jobSummary(job: DraftJob) {
   return parts.join(' · ');
 }
 
-export function AiDrafts({ assignmentId }: { assignmentId: string }) {
-  const client = useQueryClient();
-  const query = aiDraftJobQuery(assignmentId);
-  const { data: job } = useQuery(query);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const handwriting = useHandwritingAi();
-
-  async function attempt(action: () => Promise<void>) {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function start() {
-    setConfirm(null);
-    client.setQueryData(query.queryKey, await startAiDrafts(assignmentId));
-  }
-
-  const text = error || (job && jobSummary(job));
+/** What the AI is doing or did, with Cancel or Dismiss. It stays outside the
+ * menu, because nobody should have to look for it; it is empty without a run. */
+export function AiDraftStatus({ drafting }: { drafting: AiDrafting }) {
+  const { job, busy, error, confirm } = drafting;
+  const text =
+    error || (job ? jobSummary(job) : busy ? 'Starting the AI…' : null);
   const failed = Boolean(error) || job?.status === 'failed';
-
   return (
-    <div className="flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm">
+    <>
       {text && (
         <p
           role={failed ? 'alert' : 'status'}
-          className={`min-w-0 wrap-anywhere ${failed ? 'text-destructive' : 'text-muted-foreground'}`}
+          className={`min-w-0 text-sm wrap-anywhere ${failed ? 'text-destructive' : 'text-muted-foreground'}`}
         >
           {text}
           {failed && needsSetup(text) && (
@@ -112,62 +89,31 @@ export function AiDrafts({ assignmentId }: { assignmentId: string }) {
           )}
         </p>
       )}
-      {!handwriting.available && !active(job) ? (
-        <HandwritingAiOff
-          assignmentId={assignmentId}
-          reason={handwriting.reason}
-        />
-      ) : active(job) ? (
+      {active(job) ? (
         <Button
           variant="outline"
           disabled={busy || job?.status === 'cancelling'}
-          onClick={() =>
-            void attempt(async () => {
-              await cancelAiDrafts(assignmentId);
-              await client.invalidateQueries({ queryKey: query.queryKey });
-            })
-          }
+          onClick={() => void drafting.cancel()}
         >
           {job?.status === 'cancelling' ? 'Cancelling AI…' : 'Cancel AI'}
         </Button>
       ) : (
-        <>
-          {job && (
-            <Button
-              variant="ghost"
-              className="size-11"
-              aria-label="Dismiss AI results"
-              title="Dismiss"
-              disabled={busy}
-              onClick={() =>
-                void attempt(async () => {
-                  await dismissAiDrafts(assignmentId);
-                  client.setQueryData(query.queryKey, null);
-                })
-              }
-            >
-              <X aria-hidden="true" />
-            </Button>
-          )}
-          <AssistantLink assignmentId={assignmentId} />
+        job && (
           <Button
-            variant="outline"
+            variant="ghost"
+            className="size-11"
+            aria-label="Dismiss AI results"
+            title="Dismiss"
             disabled={busy}
-            onClick={() =>
-              void attempt(async () => {
-                const plan = await planAiDrafts(assignmentId);
-                if (plan.confirm) setConfirm(plan.confirm);
-                else await start();
-              })
-            }
+            onClick={() => void drafting.dismiss()}
           >
-            Draft grades with built-in AI
+            <X aria-hidden="true" />
           </Button>
-        </>
+        )
       )}
       <AlertDialog
         open={confirm !== null}
-        onOpenChange={(open) => !open && setConfirm(null)}
+        onOpenChange={(open) => !open && drafting.decline()}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -180,14 +126,61 @@ export function AiDrafts({ assignmentId }: { assignmentId: string }) {
             <AlertDialogCancel disabled={busy}>Don’t send</AlertDialogCancel>
             <AlertDialogAction
               disabled={busy}
-              onClick={() => void attempt(start)}
+              onClick={() => void drafting.accept()}
             >
               Send and draft
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
+  );
+}
+
+/** The ways to start AI drafting, one per line, for the Tools menu. */
+export function AiDraftActions({
+  assignmentId,
+  drafting,
+  onStart,
+}: {
+  assignmentId: string;
+  drafting: AiDrafting;
+  /** Called when drafting is asked for, so that the menu can close. */
+  onStart: () => void;
+}) {
+  const handwriting = useHandwritingAi();
+  if (active(drafting.job))
+    return (
+      <p className="px-2 py-1 text-sm text-muted-foreground">
+        The AI is drafting grades.
+      </p>
+    );
+  if (!handwriting.available)
+    return (
+      <div className="px-2 py-1 text-sm">
+        <HandwritingAiOff
+          assignmentId={assignmentId}
+          reason={handwriting.reason}
+        />
+      </div>
+    );
+  return (
+    <>
+      <div className="flex min-h-10 items-center px-2 text-sm">
+        <AssistantLink assignmentId={assignmentId} />
+      </div>
+      <Button
+        variant="ghost"
+        className="w-full justify-start px-2"
+        disabled={drafting.busy}
+        onClick={() => {
+          onStart();
+          void drafting.draft();
+        }}
+      >
+        Draft grades with built-in AI
+      </Button>
+    </>
   );
 }
 

@@ -21,6 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use gradercraft_core::activity::Activities;
 use gradercraft_core::course::{Course, CourseError};
 use gradercraft_core::course_service::{self, LockError, ServiceLock, Viewer};
 use gradercraft_core::feedback_jobs;
@@ -47,6 +48,8 @@ pub struct OpenCourse {
     /// feed can wake at once. Changes made elsewhere (the command line) are
     /// seen at the next heartbeat.
     changes: watch::Sender<u64>,
+    /// Where its background work is listed while it runs.
+    pub(crate) activities: Activities,
     /// Where this course's scan jobs go.
     worker: ScanWorker,
     /// Set when the course closes: its jobs stop at their next step.
@@ -62,6 +65,8 @@ pub struct OpenCourse {
     pub(crate) ai_work: crate::ai_routes::AiWork,
     /// Held while answers are read or grades drafted.
     pub(crate) ai_working: std::sync::Mutex<()>,
+    /// The half of the last printed draft that its other request still wants.
+    pub(crate) draft_pair: crate::draft_routes::DraftPair,
 }
 
 impl OpenCourse {
@@ -88,6 +93,23 @@ impl OpenCourse {
             self.changed();
         }
         Ok(made)
+    }
+
+    /// Whether feedback PDFs of this course wait or are being made. A course
+    /// that cannot be read makes none.
+    fn feedback_unfinished(&self) -> bool {
+        let Ok((waiting, running)) = feedback_jobs::unfinished(&self.course) else {
+            return false;
+        };
+        // A PDF whose end could not be recorded stays marked as running until
+        // the course is opened again; it counts only while one is being made.
+        let making = || {
+            matches!(
+                self.making_feedback.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            )
+        };
+        waiting || (running && making())
     }
 
     /// Do one job, unless the course is closed. Runs on the worker thread.
@@ -121,12 +143,12 @@ impl OpenCourse {
 }
 
 /// The courses this server has open, by id.
-#[derive(Default)]
 pub struct OpenCourses {
     open: tokio::sync::Mutex<HashMap<String, Arc<OpenCourse>>>,
     /// Courses being deleted or moved, and which: requests for them are
     /// refused until that is done.
     busy: std::sync::Mutex<HashMap<String, Busy>>,
+    activities: Activities,
     worker: ScanWorker,
     feedback: FeedbackWorker,
 }
@@ -162,6 +184,38 @@ impl Drop for BusyGuard<'_> {
 }
 
 impl OpenCourses {
+    /// No course open yet; background work is listed in `activities`.
+    pub fn new(activities: Activities) -> Self {
+        Self {
+            open: Default::default(),
+            busy: Default::default(),
+            worker: ScanWorker::new(activities.clone()),
+            feedback: FeedbackWorker::default(),
+            activities,
+        }
+    }
+
+    /// Whether feedback PDFs wait or are being made in any open course.
+    pub(crate) async fn makes_feedback(&self) -> bool {
+        let open: Vec<_> = self.open.lock().await.values().cloned().collect();
+        let feedback = self.feedback.clone();
+        tokio::task::spawn_blocking(move || {
+            open.iter()
+                .any(|course| !feedback.rests(course) && course.feedback_unfinished())
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// Close every open course, as [`OpenCourses::close`] does one.
+    pub(crate) async fn close_all(&self) {
+        let open: Vec<String> = self.open.lock().await.keys().cloned().collect();
+        for id in open {
+            // Dropping the lock lets another program open the course.
+            drop(self.close(&id).await);
+        }
+    }
+
     /// Mark a course busy, or say it already is.
     pub fn begin(&self, id: &str, why: Busy) -> Result<BusyGuard<'_>, &'static str> {
         let mut busy = self.busy.lock().map_err(|_| "This course is busy.")?;
@@ -211,11 +265,18 @@ impl OpenCourses {
             }
             return Ok(found.clone());
         }
+        // Opening can upgrade the course's database and start work left over
+        // from last time, so it waits while an update is being installed.
+        let _opening = self
+            .activities
+            .admit(Some("A course is being opened"))
+            .ok_or(OpenError::Updating)?;
         let path = item.path.clone();
         let id = item.id.clone();
+        let activities = self.activities.clone();
         let worker = self.worker.clone();
         let (opened, unfinished) =
-            tokio::task::spawn_blocking(move || open_course(&path, &id, worker))
+            tokio::task::spawn_blocking(move || open_course(&path, &id, worker, activities))
                 .await
                 .map_err(|_| OpenError::Unavailable)??;
         let opened = Arc::new(opened);
@@ -236,6 +297,11 @@ enum OpenError {
     Unavailable,
     /// The course was opened from a folder it is no longer registered at.
     Moved,
+    /// An update is being installed.
+    Updating,
+    /// Its database is in an older layout and could not be copied before the
+    /// upgrade; why, in words for the person.
+    NotBackedUp(String),
 }
 
 impl From<LockError> for OpenError {
@@ -248,8 +314,11 @@ impl From<LockError> for OpenError {
 }
 
 impl From<CourseError> for OpenError {
-    fn from(_: CourseError) -> Self {
-        Self::Unavailable
+    fn from(e: CourseError) -> Self {
+        match e {
+            CourseError::NotBackedUp(_) => Self::NotBackedUp(e.to_string()),
+            _ => Self::Unavailable,
+        }
     }
 }
 
@@ -258,6 +327,7 @@ fn open_course(
     path: &std::path::Path,
     id: &str,
     worker: ScanWorker,
+    activities: Activities,
 ) -> Result<(OpenCourse, Vec<ScanJob>), OpenError> {
     if !path.join(gradercraft_core::course::DATABASE).is_file() {
         return Err(OpenError::Unavailable);
@@ -277,6 +347,7 @@ fn open_course(
         course,
         lock: std::sync::Mutex::new(Some(lock)),
         changes: watch::Sender::new(0),
+        activities,
         worker,
         closing: AtomicBool::new(false),
         working: std::sync::Mutex::new(()),
@@ -285,6 +356,7 @@ fn open_course(
         canvas_working: std::sync::Mutex::new(()),
         ai_work: Default::default(),
         ai_working: std::sync::Mutex::new(()),
+        draft_pair: Default::default(),
     };
     Ok((opened, unfinished))
 }
@@ -365,6 +437,14 @@ pub async fn with_course(
                 "This course moved while it was open. Restart the server to use its new location.",
             );
         }
+        Err(OpenError::Updating) => {
+            return refuse(
+                page,
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::updating::UPDATING,
+            );
+        }
+        Err(OpenError::NotBackedUp(why)) => return refuse(page, StatusCode::CONFLICT, &why),
         Err(OpenError::Unavailable) => return refuse(page, StatusCode::CONFLICT, CANNOT_OPEN),
     };
     let caller = request.extensions().get::<Caller>().cloned();

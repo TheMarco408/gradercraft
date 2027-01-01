@@ -152,6 +152,49 @@ pub struct RubricOption {
     pub kind: RubricOptionKind,
     pub selection_mode: RubricSelectionMode,
     pub default_comment: Option<String>,
+    /// The group this criterion is in, such as Syntax. Left out when it is in
+    /// none, so saved questions and their revisions stay as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Only one criterion of its group may be chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pick_one: bool,
+}
+
+/// Why chosen rubric options cannot stand in one grade together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RubricClash<'a> {
+    /// Correct, Incorrect or an undivided Partially Correct, next to another.
+    Exclusive,
+    /// Two criteria of the named group, of which only one may be chosen.
+    PickOne(&'a str),
+}
+
+/// The one rule for which options go together, for every way a grade is
+/// made: on the Grade page, by the AI and by an assistant. A bonus goes with
+/// anything. `None` when the options fit.
+pub fn rubric_clash<'a>(chosen: &[&'a RubricOption]) -> Option<RubricClash<'a>> {
+    let base: Vec<&'a RubricOption> = chosen
+        .iter()
+        .copied()
+        .filter(|option| option.kind != RubricOptionKind::Bonus)
+        .collect();
+    let exclusive =
+        |option: &&RubricOption| option.selection_mode == RubricSelectionMode::Exclusive;
+    if base.len() > 1 && base.iter().any(exclusive) {
+        return Some(RubricClash::Exclusive);
+    }
+    let mut picked: Vec<&'a str> = Vec::new();
+    for option in base.into_iter().filter(|option| option.pick_one) {
+        let Some(group) = option.group.as_deref() else {
+            continue;
+        };
+        if picked.contains(&group) {
+            return Some(RubricClash::PickOne(group));
+        }
+        picked.push(group);
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +226,18 @@ pub struct Question {
     pub answer_images: Vec<QuestionImage>,
     #[serde(default)]
     pub answer_code: Option<QuestionCode>,
+}
+
+impl Question {
+    /// Whether this is a choice question whose correct choice is not chosen
+    /// yet. Without one no answer is right or wrong, so only a person may
+    /// grade it.
+    pub fn awaits_choice(&self) -> bool {
+        matches!(
+            self.question_type,
+            QuestionType::MultipleChoice | QuestionType::MultipleAnswer
+        ) && self.expected_answers.is_empty()
+    }
 }
 
 /// One answer, as graders see and grade it (the contract's `Answer`).
@@ -289,6 +344,8 @@ fn graded_question(
             kind: option.kind,
             selection_mode: option.selection_mode,
             default_comment: option.default_comment,
+            group: option.group,
+            pick_one: option.pick_one,
         })
         .collect();
     if rubric.is_empty() {
@@ -298,6 +355,8 @@ fn graded_question(
             kind,
             selection_mode: RubricSelectionMode::Exclusive,
             default_comment: None,
+            group: None,
+            pick_one: false,
         };
         rubric = vec![
             option("Correct", 0.0, RubricOptionKind::Correct),

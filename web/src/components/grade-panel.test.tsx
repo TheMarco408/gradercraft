@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** Checks that only instructors are offered "Edit rubric" on the Grade page: graders grade with the rubric they are given. */
+/** Checks that only instructors are offered "Edit rubric" on the Grade page (graders grade with the rubric they are given), and how groups of criteria are shown. */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -56,13 +56,13 @@ afterEach(() => {
   container.remove();
 });
 
-async function show() {
+async function show(rubric: Partial<Question['rubric'][number]>[] = []) {
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
         <GradePanel
           assignmentId="a1"
-          question={{ id: 'q1', points: 2, rubric: [] } as unknown as Question}
+          question={{ id: 'q1', points: 2, rubric } as unknown as Question}
           answer={{ version: null } as unknown as Answer}
           navigating={false}
           onNext={undefined}
@@ -89,4 +89,32 @@ it('hides Edit rubric from a grader', async () => {
   state.auth = { enabled: true, role: 'grader' };
   await show();
   expect(edit()).toBeNull();
+});
+
+it('puts the criteria of a group under its name', async () => {
+  const criterion = (name: string, group: string, pick_one = false) => ({
+    label: `Partially Correct - ${group} - ${name}`,
+    points_delta: -1,
+    group,
+    pick_one,
+  });
+  await show([
+    { label: 'Correct', points_delta: 0 },
+    criterion('Semicolon', 'Syntax'),
+    criterion('Return', 'Syntax'),
+    criterion('Mostly', 'Logic', true),
+    { label: 'Partially Correct - Style', points_delta: -1 },
+  ]);
+  const texts = [
+    ...container.querySelectorAll('fieldset > p, fieldset button'),
+  ].map((each) => each.textContent);
+  expect(texts).toEqual([
+    'Correct0',
+    'SyntaxChoose all that apply',
+    'Syntax: Semicolon-1',
+    'Syntax: Return-1',
+    'LogicChoose one',
+    'Logic: Mostly-1',
+    'Partially Correct - Style-1',
+  ]);
 });

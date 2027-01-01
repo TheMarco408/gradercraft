@@ -126,13 +126,27 @@ it('deletes a style only after the teacher confirms', async () => {
   const remove = container.querySelector<HTMLButtonElement>(
     'button[aria-label="Delete Department"]'
   )!;
-  vi.stubGlobal('confirm', () => false);
+  const choose = (label: string) =>
+    act(async () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '[role="alertdialog"] button'
+        ),
+      ]
+        .find((button) => button.textContent === label)!
+        .click()
+    );
+  // The desktop app's own question answers later, which must not count as yes.
+  vi.stubGlobal('confirm', async () => false);
   await act(async () => remove.click());
+  expect(document.body.textContent).toContain('Delete the style Department?');
+  expect(deleteAssignmentStyle).not.toHaveBeenCalled();
+  await choose('Keep it');
   expect(deleteAssignmentStyle).not.toHaveBeenCalled();
 
-  vi.stubGlobal('confirm', () => true);
   styles = [];
   await act(async () => remove.click());
+  await choose('Delete style');
   await settle();
   expect(deleteAssignmentStyle).toHaveBeenCalledWith('dept');
   expect(container.textContent).toContain('Deleted Department.');

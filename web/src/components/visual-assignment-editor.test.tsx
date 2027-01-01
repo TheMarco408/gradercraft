@@ -187,3 +187,107 @@ it('offers no parts on a locked assignment', () => {
 
   expect(button('Add parts (1a, 1b)')).toBeUndefined();
 });
+
+it('sends page setup only when it differs from the saved key', async () => {
+  act(() =>
+    root.render(
+      <VisualAssignmentEditor
+        source="- (4 points) Solve"
+        preview={preview([question(1, 'Solve')])}
+        disabled={false}
+        structureLocked={false}
+        setupOpen
+        onOutlineChange={() => {}}
+        onActiveChange={() => {}}
+        onPending={() => {}}
+        onResult={() => {}}
+        onFailure={() => {}}
+      />
+    )
+  );
+  const pages = container.querySelector<HTMLInputElement>(
+    'input[type="number"][id$="-pages"]'
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value'
+    )!.set!.call(pages, '2');
+    pages.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  const metadata = draft.mock.lastCall![2];
+  expect(metadata).toMatchObject({ blank_pages: 2, title: 'Quiz' });
+  for (const field of [
+    'show_date',
+    'show_time_limit',
+    'name_position',
+    'cover_page',
+    'heading',
+    'heading_image',
+    'subtitle',
+    'page_numbers',
+    'footer',
+    'instructions_image',
+    'formula_sheet',
+  ])
+    expect(metadata).not.toHaveProperty(field);
+});
+
+it('adds the picture right below the Instructions box, outside its label', () => {
+  render([question(1, 'Solve')]);
+
+  const add = button('Add picture')!;
+  const instructions = [...container.querySelectorAll('label')].find(
+    (label) => label.textContent?.trim() === 'Instructions'
+  )!;
+  // A label names one control: the box, not the picture button as well.
+  expect(instructions.querySelectorAll('button, input')).toHaveLength(0);
+  expect(instructions.parentElement!.contains(add)).toBe(true);
+  expect(add.closest('section')).toBeNull();
+});
+
+it('sends the subtitle, footer and page numbers once they are set', async () => {
+  render([question(1, 'Solve')]);
+  const type = (field: HTMLInputElement | HTMLTextAreaElement, text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(field),
+        'value'
+      )!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  type(
+    container.querySelector<HTMLTextAreaElement>('[id$="-subtitle"]')!,
+    'Chapters 1 to 3'
+  );
+  type(
+    container.querySelector<HTMLInputElement>('[aria-label="Footer text"]')!,
+    'No calculators'
+  );
+  act(() => button('Page 3 of 5')!.click());
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+
+  expect(draft.mock.lastCall![2]).toMatchObject({
+    subtitle: 'Chapters 1 to 3',
+    footer: 'No calculators',
+    page_numbers: 'page_of',
+  });
+});
+
+it('sends where the name goes and the cover page once they are chosen', async () => {
+  render([question(1, 'Solve')]);
+  const cover = container.querySelector<HTMLElement>(
+    '[aria-label="Cover page"]'
+  )!;
+
+  act(() => button('Top left')!.click());
+  act(() => cover.click());
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+
+  expect(draft.mock.lastCall![2]).toMatchObject({
+    name_position: 'left',
+    cover_page: true,
+  });
+});

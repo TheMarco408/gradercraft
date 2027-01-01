@@ -5,8 +5,8 @@
 use super::copies::Lines;
 use super::{
     AssistantError, Done, FORMAT, KEY_FILE, KEY_FORMAT_GUIDE, KEY_GUIDE, Kind, Marker, Program,
-    Purpose, free_folder, make_folder, names_nobody, refuse, slug, write, write_instructions,
-    write_settings,
+    Purpose, course_name, free_folder, made_beside, make_folder, names_nobody, refuse, slug, write,
+    write_instructions, write_settings,
 };
 use crate::ai_work::Class;
 use crate::answer_key::replace_key;
@@ -61,25 +61,13 @@ pub(super) fn list(course: &Course, assignment_id: &str) -> Vec<KeyFolder> {
 }
 
 fn folders(course: &Course, assignment_id: &str) -> Vec<PathBuf> {
-    let entries = course.root().parent().map(std::fs::read_dir);
-    let Some(Ok(entries)) = entries else {
-        return Vec::new();
+    let ours = |marker: &Marker| {
+        marker.key.as_ref().is_some_and(|origin| {
+            origin.course == course.root() && origin.assignment == assignment_id
+        })
     };
-    let mut found: Vec<_> = entries
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            name.to_string_lossy().contains("-ai-answer-key")
-        })
-        .filter_map(|entry| {
-            let origin = Marker::read(&entry.path())?.key?;
-            let ours = origin.course == course.root() && origin.assignment == assignment_id;
-            let made = entry.metadata().ok()?.modified().ok();
-            ours.then(|| (made, entry.path()))
-        })
-        .collect();
-    found.sort_by(|a, b| b.cmp(a));
-    found.into_iter().map(|(_, path)| path).collect()
+    let found = made_beside(course, "-ai-answer-key", ours);
+    found.into_iter().map(|(path, _)| path).collect()
 }
 
 fn find(course: &Course, assignment_id: &str, name: &str) -> Done<PathBuf> {
@@ -136,9 +124,8 @@ pub fn make(
     };
     let root = course.root();
     let parent = root.parent().unwrap_or(root);
-    let course_name = root.file_name().unwrap_or_default().to_string_lossy();
     let title = slug(&assignments::title_of(&key));
-    let name = format!("{course_name}-{title}-ai-answer-key");
+    let name = format!("{}-{title}-ai-answer-key", course_name(course));
     let target = free_folder(parent, &name, |_| false);
     make_folder(&target, |folder| {
         write(&folder.join(KEY_FILE), &current)?;
@@ -162,6 +149,7 @@ pub fn make(
                 assignment: assignment_id.to_string(),
                 sha256: digest(&current),
             }),
+            new_assignment: None,
         }
         .write(folder)
     })?;

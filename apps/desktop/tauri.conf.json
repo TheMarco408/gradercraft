@@ -13,6 +13,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["app", "dmg", "nsis"],
     "publisher": "The GraderCraft Authors",
     "copyright": "The GraderCraft Authors",
@@ -27,6 +28,18 @@
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI2MjY5RDVEODEzMjg2REYKUldUZmhqS0JYWjBtSnVVaVU0N1VjWno3NXlUZFA1dFdlNi9VcEFKT3hqL3VTMFE4c25YUEQxbzEK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://github.com/TheMarco408/gradercraft/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

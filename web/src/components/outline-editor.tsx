@@ -1,3 +1,8 @@
+/**
+ * The Outline editor: the assignment's template beside its questions, with a
+ * box to draw around each answer. It saves the outline, replaces the template,
+ * and asks before unsaved boxes are lost.
+ */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -52,6 +57,7 @@ import {
 import { ErrorAlert } from './error-alert';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { FileUpload } from './file-upload';
+import { useQuestion } from './question-dialog';
 import { RecutConfirm, RecutProgress } from './outline-recut';
 import { AnswerAreaCheck } from './answer-area-check';
 import { AnswerAreaChoice } from './answer-area-choice';
@@ -91,6 +97,14 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from './ui/resizable';
+import { useGroupRef } from 'react-resizable-panels';
+import { FullHeightButton } from './full-height-button';
+import { useOutlineFullHeight } from '@/stores/outline-full-height';
+import {
+  outlineQuestionsBounds,
+  setPreference,
+  usePreferences,
+} from '@/stores/preferences';
 
 const NEW_QUESTION = 'new-question';
 
@@ -101,8 +115,30 @@ const identityDefaults: Record<string, Box> = {
   [STUDENT_ID]: { page: 1, x: 0.1, y: 0.1, width: 0.5, height: 0.05 },
 };
 
-const REPLACE_WITH_GENERATED =
-  'Replace the template and every box with the PDF generated from the answer key?';
+/** What is asked before boxes or unsaved changes are replaced. */
+type ReplaceQuestion = { title: string; stay: string; go: string };
+
+const REPLACE_WITH_GENERATED: ReplaceQuestion = {
+  title:
+    'Replace the template and every box with the PDF generated from the answer key?',
+  stay: 'Keep my template',
+  go: 'Replace template',
+};
+const REPLACE_BOXES: ReplaceQuestion = {
+  title: 'Replace the boxes you have with the ones GraderCraft finds?',
+  stay: 'Keep my boxes',
+  go: 'Replace boxes',
+};
+const DISCARD_CHANGES: ReplaceQuestion = {
+  title: 'This discards your unsaved outline changes.',
+  stay: 'Keep editing',
+  go: 'Discard and continue',
+};
+const LOAD_LATEST: ReplaceQuestion = {
+  title: 'Discard your changes and load the latest outline?',
+  stay: 'Keep my changes',
+  go: 'Load latest',
+};
 
 export function OutlineEditor({
   assignmentId,
@@ -122,6 +158,7 @@ export function OutlineEditor({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const client = useQueryClient();
+  const { ask, dialog: question } = useQuestion();
   const [saved, setSaved] = useState(outline);
   const styles = useQuery(assignmentStylesQuery).data ?? [];
   const styleItems = [
@@ -175,6 +212,19 @@ export function OutlineEditor({
     attempt: 0,
   });
   const wide = useMediaQuery('(min-width: 65rem)');
+  const fullHeight = useOutlineFullHeight((state) => state.fullHeight);
+  const questionsWidth = usePreferences((state) => state.outlineQuestionsWidth);
+  const panes = useGroupRef();
+  const wasWide = useRef(wide);
+
+  // The panes change between side by side and stacked without being rebuilt, so
+  // each arrangement's size is applied here. Only side by side is remembered.
+  useEffect(() => {
+    if (wasWide.current === wide) return;
+    wasWide.current = wide;
+    const share = wide ? questionsWidth : 45;
+    panes.current?.setLayout({ template: 100 - share, outline: share });
+  }, [wide, questionsWidth, panes]);
 
   const lock = outline.lock;
   const mode: Editing =
@@ -183,6 +233,8 @@ export function OutlineEditor({
   const finding = outline.area_check?.status === 'finding';
   const baselineHasQuestions = baseline.questions.length > 0;
   const dirty = !sameOutline(draft, baseline);
+  // Saving moved boxes cuts the answers of papers already added again.
+  const recutsAnswers = mode === 'boxes' && !!outline.submissions;
 
   const changed = settled && !working && outline.revision !== saved.revision;
   if (changed && !dirty) accept(outline);
@@ -202,10 +254,55 @@ export function OutlineEditor({
   const missing = allRows.filter((row) => row.leaf && !row.leaf.boxes.length);
 
   useBlocker({
-    shouldBlockFn: () =>
-      dirty && !window.confirm('Discard unsaved outline changes?'),
+    shouldBlockFn: async () => dirty && !(await mayLeave()),
     enableBeforeUnload: () => dirty,
   });
+
+  /** Ask before leaving with unsaved changes; true when the page may go. */
+  async function mayLeave() {
+    // The same limits as the Save button's, and a newer outline cannot be
+    // saved over.
+    const canSave =
+      mode !== 'none' && !working && outline.revision === saved.revision;
+    const answer = await ask({
+      title: canSave
+        ? 'Save your outline changes?'
+        : 'Leave without your outline changes?',
+      detail: canSave ? undefined : 'They cannot be saved right now.',
+      stay: 'Stay here',
+      stayVariant: canSave ? 'outline' : 'default',
+      choices: [
+        { answer: 'leave', label: 'Leave without saving', variant: 'warning' },
+        ...(canSave
+          ? [
+              {
+                answer: 'save' as const,
+                // Cutting answers again has a question of its own.
+                label: recutsAnswers ? 'Save…' : 'Save and leave',
+                variant: 'default' as const,
+              },
+            ]
+          : []),
+      ],
+    });
+    if (answer === 'leave') return true;
+    if (answer !== 'save') return false;
+    if (recutsAnswers) {
+      requestSave();
+      return false;
+    }
+    const failure = await save();
+    setError(failure);
+    return failure === '';
+  }
+
+  /** Ask before something is replaced; true to go ahead. */
+  async function mayReplace({ title, stay, go }: ReplaceQuestion) {
+    return (
+      (await ask({ title, stay, choices: [{ answer: 'go', label: go }] })) !==
+      null
+    );
+  }
 
   function accept(next: AssignmentOutline, message = '') {
     const fresh = draftFromOutline(next.outline);
@@ -240,7 +337,7 @@ export function OutlineEditor({
   }
 
   function requestSave() {
-    if (mode === 'boxes' && outline.submissions)
+    if (recutsAnswers)
       setConfirming({
         open: true,
         changes: boxChanges(baseline, draft),
@@ -275,9 +372,9 @@ export function OutlineEditor({
   async function template(
     action: () => Promise<AssignmentOutline>,
     done: string,
-    confirmation = dirty ? 'Discard unsaved outline changes?' : ''
+    confirmation = dirty ? DISCARD_CHANGES : null
   ) {
-    if (confirmation && !window.confirm(confirmation)) return;
+    if (confirmation && !(await mayReplace(confirmation))) return;
     setBusy('template');
     setError('');
     try {
@@ -294,7 +391,7 @@ export function OutlineEditor({
     }
   }
 
-  function generate(style: string | undefined, confirmation?: string) {
+  function generate(style: string | undefined, confirmation?: ReplaceQuestion) {
     const name = styles.find((item) => item.id === style)?.name;
     void template(
       () => generateTemplate(assignmentId, saved.version, style),
@@ -317,8 +414,8 @@ export function OutlineEditor({
     }
   }
 
-  function findAreas(confirmation: string) {
-    if (confirmation && !window.confirm(confirmation)) return;
+  async function findAreas(confirmation: ReplaceQuestion | null) {
+    if (confirmation && !(await mayReplace(confirmation))) return;
     setError('');
     void startFindingAreas(client, assignmentId, saved.version).catch((cause) =>
       setError(errorMessage(cause, 'Could not find the answer areas.'))
@@ -428,6 +525,7 @@ export function OutlineEditor({
   if (!saved.template)
     return (
       <div className="grid max-w-2xl gap-4">
+        {question}
         {lock && <p className="text-muted-foreground">{lock.reason}</p>}
         <FileUpload
           title="Upload the assignment PDF"
@@ -443,8 +541,9 @@ export function OutlineEditor({
           <div className="grid gap-2 border p-4">
             <h2 className="text-sm font-medium">Or use the generated PDF</h2>
             <p className="text-sm text-muted-foreground">
-              Print the PDF GraderCraft makes from the answer key. Every
-              question's box is drawn for you.
+              There is no PDF yet. GraderCraft can make it from the answer key,
+              with every question's box drawn for you. If something stops it,
+              such as a missing picture, you see what.
             </p>
             {styles.length > 0 && (
               <div className="flex items-center gap-2">
@@ -526,12 +625,12 @@ export function OutlineEditor({
             {outline.can_find_areas && !finding && (
               <DropdownMenuItem
                 onClick={() =>
-                  findAreas(
+                  void findAreas(
                     rows(draft).some((row) => row.leaf?.boxes.length)
-                      ? 'Replace the boxes you have with the ones GraderCraft finds?'
+                      ? REPLACE_BOXES
                       : dirty
-                        ? 'Discard unsaved outline changes?'
-                        : ''
+                        ? DISCARD_CHANGES
+                        : null
                   )
                 }
               >
@@ -579,7 +678,12 @@ export function OutlineEditor({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 pb-4">
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-3',
+        fullHeight ? 'pb-2' : 'pb-4'
+      )}
+    >
       <input
         ref={fileInput}
         type="file"
@@ -591,6 +695,7 @@ export function OutlineEditor({
           event.target.value = '';
         }}
       />
+      {question}
       {error && <ErrorAlert error={error} />}
       <AnswerAreaChoice
         open={askingAreas}
@@ -624,14 +729,11 @@ export function OutlineEditor({
               type="button"
               variant="link"
               className="h-auto p-0"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Discard your changes and load the latest outline?'
-                  )
-                )
-                  accept(outline);
-              }}
+              onClick={() =>
+                void mayReplace(LOAD_LATEST).then((go) => {
+                  if (go) accept(outline);
+                })
+              }
             >
               Load the latest outline
             </Button>
@@ -639,7 +741,23 @@ export function OutlineEditor({
         </Alert>
       )}
       <ResizablePanelGroup
+        groupRef={panes}
         orientation={wide ? 'horizontal' : 'vertical'}
+        // The saved size goes here, not in the panel's `defaultSize`, which is
+        // what a double-click on the divider goes back to.
+        defaultLayout={
+          wide
+            ? { template: 100 - questionsWidth, outline: questionsWidth }
+            : undefined
+        }
+        onLayoutChanged={(layout, { isUserInteraction }) => {
+          if (!isUserInteraction || !wide) return;
+          const { min, max } = outlineQuestionsBounds;
+          setPreference(
+            'outlineQuestionsWidth',
+            Math.min(max, Math.max(min, layout.outline))
+          );
+        }}
         className="min-h-0 flex-1 border"
       >
         <ResizablePanel
@@ -663,6 +781,12 @@ export function OutlineEditor({
                 <Label htmlFor="writing-overlay">Student writing</Label>
               </div>
             )}
+            {/* A narrow pane keeps the icon; the switch needs more room. */}
+            <FullHeightButton
+              labelClassName={
+                written > 0 ? '@max-md:sr-only' : '@max-xs:sr-only'
+              }
+            />
             {templateMenu}
           </PaneHeader>
           {written > 0 && overlay.shown && (
@@ -784,10 +908,14 @@ export function OutlineEditor({
             />
           </div>
         </ResizablePanel>
-        <ResizableHandle />
+        <ResizableHandle
+          grip
+          aria-label="Resize template and questions"
+          title="Drag to resize. Double-click to reset."
+        />
         <ResizablePanel
           id="outline"
-          defaultSize={wide ? '38%' : '45%'}
+          defaultSize={wide ? `${outlineQuestionsBounds.default}%` : '45%'}
           minSize={wide ? '24rem' : '30%'}
           className="flex min-w-0 flex-col"
         >
@@ -812,12 +940,18 @@ export function OutlineEditor({
             )}
             <p className="mb-3 text-xs">
               <Link
-                to="/assignments/$assignmentId"
+                // With an uploaded PDF there is no Questions page.
+                to={
+                  outline.versions_with_own_pdf?.length === 0
+                    ? '/assignments/$assignmentId/questions'
+                    : '/assignments/$assignmentId'
+                }
                 params={{ assignmentId }}
-                search={{ view: 'editor' }}
                 className="underline underline-offset-2"
               >
-                Edit questions on Answers &amp; rubric
+                {outline.versions_with_own_pdf?.length === 0
+                  ? 'Edit on the Questions page'
+                  : 'Edit questions on Answers & rubric'}
               </Link>
             </p>
             <div className="mb-3 flex flex-wrap gap-2">
@@ -969,7 +1103,7 @@ function PaneHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+    <div className="@container flex h-14 shrink-0 items-center gap-3 border-b px-4">
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <h2 className="shrink-0 font-medium">{title}</h2>
         <span

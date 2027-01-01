@@ -4,7 +4,7 @@
  * window opens from the Grade page with the student's pages and the questions;
  * saving returns to grading. Only this paper changes.
  */
-import { useState } from 'react';
+import { lazy, Suspense, useState, type RefObject } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SquareDashedMousePointer, XIcon } from 'lucide-react';
@@ -31,9 +31,15 @@ import { usePortalContainer } from '@/lib/portal-container';
 import { questionNumber } from '@/lib/question-number';
 import { ErrorAlert } from './error-alert';
 import { PaneLoading } from './loading';
-import { OutlineTemplate, type BoxSelection } from './outline-template';
+import type { BoxSelection } from './outline-template';
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { Button } from './ui/button';
+
+// The page viewer brings the PDF reader with it, which is large, so it is
+// loaded when this dialog is first opened and not with the Grade page.
+const OutlineTemplate = lazy(async () => ({
+  default: (await import('./outline-template')).OutlineTemplate,
+}));
 
 type Paper = {
   assignmentId: string;
@@ -103,24 +109,6 @@ function useSave({ assignmentId, submissionId }: Paper) {
   });
 }
 
-/** The button on the Grade page, always there. */
-export function MarkAnswers(paper: Paper) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button
-        variant="outline"
-        title="Show where the answers are on this paper, when the printed boxes do not"
-        onClick={() => setOpen(true)}
-      >
-        <SquareDashedMousePointer aria-hidden="true" />
-        Mark answers
-      </Button>
-      <PaperBoxesDialog {...paper} open={open} onOpenChange={setOpen} />
-    </>
-  );
-}
-
 /** Shown over a paper that does not look like the printed assignment, until a
  * person says what it is. */
 export function OwnPaperNotice(paper: Paper) {
@@ -175,11 +163,19 @@ export function OwnPaperNotice(paper: Paper) {
   );
 }
 
-function PaperBoxesDialog({
+/** The Mark answers window. Grade's Tools menu and the notice above open it. */
+export function PaperBoxesDialog({
   open,
   onOpenChange,
+  finalFocus,
   ...paper
-}: Paper & { open: boolean; onOpenChange: (open: boolean) => void }) {
+}: Paper & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What gets the keyboard focus when the window closes. Needed when the
+   * button that opened it is gone by then, as in a menu. */
+  finalFocus?: RefObject<HTMLElement | null>;
+}) {
   // Set by the editor: closing then asks before drawn boxes are lost.
   const [changed, setChanged] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -199,7 +195,10 @@ function PaperBoxesDialog({
     >
       <Dialog.Portal container={usePortalContainer()}>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/40" />
-        <Dialog.Popup className="fixed inset-2 z-50 flex flex-col bg-background text-sm text-foreground shadow-lg outline-none sm:inset-6">
+        <Dialog.Popup
+          finalFocus={finalFocus}
+          className="fixed inset-2 z-50 flex flex-col bg-background text-sm text-foreground shadow-lg outline-none sm:inset-6"
+        >
           <div className="flex min-h-14 items-center gap-3 border-b px-4">
             <div className="min-w-0 flex-1 py-2">
               <Dialog.Title className="font-medium">Mark answers</Dialog.Title>
@@ -348,42 +347,44 @@ function LoadedEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="min-h-0 min-w-0 flex-1">
-        <OutlineTemplate
-          url={paperPdfUrl(paper.assignmentId, paper.submissionId)}
-          what="paper"
-          labelOf={questionNumber}
-          draft={draft}
-          selected={selected}
-          activeRow={active}
-          interaction="draw"
-          focus={focus}
-          onSelect={select}
-          onDraw={(box) => {
-            const single = active === NAME || active === STUDENT_ID;
-            place(
-              active,
-              single
-                ? [clampBox(box)]
-                : [...ownerBoxes(draft, active), clampBox(box)]
-            );
-          }}
-          onChange={({ owner, index }, box) =>
-            place(
-              owner,
-              ownerBoxes(draft, owner).map((old, at) =>
-                at === index ? box : old
+        <Suspense fallback={<PaneLoading label="Loading the paper…" />}>
+          <OutlineTemplate
+            url={paperPdfUrl(paper.assignmentId, paper.submissionId)}
+            what="paper"
+            labelOf={questionNumber}
+            draft={draft}
+            selected={selected}
+            activeRow={active}
+            interaction="draw"
+            focus={focus}
+            onSelect={select}
+            onDraw={(box) => {
+              const single = active === NAME || active === STUDENT_ID;
+              place(
+                active,
+                single
+                  ? [clampBox(box)]
+                  : [...ownerBoxes(draft, active), clampBox(box)]
+              );
+            }}
+            onChange={({ owner, index }, box) =>
+              place(
+                owner,
+                ownerBoxes(draft, owner).map((old, at) =>
+                  at === index ? box : old
+                )
               )
-            )
-          }
-          onRemove={({ owner, index }) => {
-            place(
-              owner,
-              ownerBoxes(draft, owner).filter((_, at) => at !== index)
-            );
-            setSelected(null);
-          }}
-          onLeave={() => setSelected(null)}
-        />
+            }
+            onRemove={({ owner, index }) => {
+              place(
+                owner,
+                ownerBoxes(draft, owner).filter((_, at) => at !== index)
+              );
+              setSelected(null);
+            }}
+            onLeave={() => setSelected(null)}
+          />
+        </Suspense>
       </div>
       <div className="flex max-h-[45%] min-h-0 flex-col border-t md:max-h-none md:w-80 md:border-t-0 md:border-l">
         <div className="custom-scrollbar grid min-h-0 flex-1 content-start gap-5 overflow-y-auto p-4">

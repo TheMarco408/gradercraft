@@ -14,6 +14,7 @@ mod key_change;
 mod model;
 mod needs_look;
 pub(crate) mod paper_boxes;
+mod places;
 mod regrades;
 mod student_suggestions;
 mod students;
@@ -35,13 +36,14 @@ pub use hand_back::{
 pub(crate) use key_change::{UnusableGrade, carry_to_key};
 pub use model::{
     Answer, MARKED_CHOICE, Question, QuestionCode, QuestionImage, READ_BY_AI, READ_ROUGHLY,
-    RubricOption, SourceSegment, SubmissionDocument, SubmissionQuestion, context_revision,
-    graded_questions,
+    RubricClash, RubricOption, SourceSegment, SubmissionDocument, SubmissionQuestion,
+    context_revision, graded_questions, rubric_clash,
 };
 pub use needs_look::{LookReason, NeedsLook, Severity, needs_look};
 pub use paper_boxes::{
     PaperBoxes, PaperBoxesUpdate, PaperBoxesView, QuestionBoxes, paper_boxes, save_paper_boxes,
 };
+pub use places::{PaperPlaces, paper_places};
 pub use regrades::{
     RegradeDecision, RegradeRequest, close_regrade_request, record_regrade_request,
     regrade_requests,
@@ -49,7 +51,7 @@ pub use regrades::{
 pub use student_suggestions::{
     StudentSuggestion, decide_student, student_suggestions, suggest_other_student,
 };
-pub use students::{Named, Suggestion, fill_in_student, set_student, suggest_student};
+pub use students::{Named, Suggestion, fill_in_student, set_late, set_student, suggest_student};
 
 use crate::assignment_pdf::TemplateError;
 use crate::assignments::AssignmentError;
@@ -450,9 +452,22 @@ fn version_of<'a>(
 pub fn publish(
     course: &Course,
     assignment_id: &str,
+    paper: SubmissionDocument,
+    sizes: &PictureSizes,
+    source_key: &str,
+) -> Result<i64, SubmissionError> {
+    publish_marked(course, assignment_id, paper, sizes, source_key, false)
+}
+
+/// Like [`publish`], for a paper that may have been turned in late. The mark is
+/// written together with the paper, so it cannot be lost in between.
+pub(crate) fn publish_marked(
+    course: &Course,
+    assignment_id: &str,
     mut paper: SubmissionDocument,
     sizes: &PictureSizes,
     source_key: &str,
+    late: bool,
 ) -> Result<i64, SubmissionError> {
     let source = crate::assignments::source(course, assignment_id)?;
     let key = parse_qa_markdown(&source).map_err(|e| SubmissionError::Invalid(e.message))?;
@@ -534,9 +549,9 @@ pub fn publish(
             |row| row.get(0),
         )?;
         db.execute(
-            "INSERT INTO submissions (assignment_id, id, original, version, source_key)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            (assignment_id, id, &original, &version, source_key),
+            "INSERT INTO submissions (assignment_id, id, original, version, source_key, late)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (assignment_id, id, &original, &version, source_key, late),
         )?;
         for answer in &mut answers {
             answer.submission_id = id;

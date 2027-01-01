@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AiDrafts } from './ai-drafts';
+import { useAiDrafts } from '@/hooks/use-ai-drafts';
+import { AiDraftActions, AiDraftStatus } from './ai-drafts';
 
 const handwriting = vi.hoisted(() => ({
   available: true,
@@ -24,6 +25,21 @@ vi.mock('@/api/queries', () => ({
   dismissAiDrafts: vi.fn(),
 }));
 
+/** Both parts, which share their state on the Grade page too. */
+function Drafting() {
+  const drafting = useAiDrafts('a1');
+  return (
+    <>
+      <AiDraftStatus drafting={drafting} />
+      <AiDraftActions
+        assignmentId="a1"
+        drafting={drafting}
+        onStart={() => {}}
+      />
+    </>
+  );
+}
+
 let root: Root;
 let container: HTMLDivElement;
 let client: QueryClient;
@@ -32,7 +48,7 @@ async function show() {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <AiDrafts assignmentId="a1" />
+        <Drafting />
       </QueryClientProvider>
     )
   );

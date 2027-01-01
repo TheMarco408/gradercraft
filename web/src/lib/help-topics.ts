@@ -12,6 +12,7 @@ export type CoursePage =
 /** Pages of one assignment; the Help page fills in which assignment. */
 export type AssignmentPage =
   | '/assignments/$assignmentId'
+  | '/assignments/$assignmentId/questions'
   | '/assignments/$assignmentId/outline'
   | '/assignments/$assignmentId/scans'
   | '/assignments/$assignmentId/submissions'
@@ -117,17 +118,45 @@ export const helpTopics: HelpTopic[] = [
     id: 'new-assignment',
     title: 'Create an assignment',
     description:
-      'Write the questions, or upload your own blank assignment PDF and find its answer areas.',
+      'Write the questions, with a preview of the PDF beside them, then press Add answers & rubric; or upload your own blank assignment PDF and find its answer areas.',
     where: 'Assignments → Create assignment',
-    keywords: ['quiz', 'homework', 'exam', 'test', 'template', 'upload pdf'],
+    keywords: [
+      'quiz',
+      'homework',
+      'exam',
+      'test',
+      'template',
+      'upload pdf',
+      'pdf preview',
+    ],
+    destination: { course: '/assignments/new' },
+    instructor: true,
+  },
+  {
+    id: 'copy-pdf-assistant',
+    title: 'Copy a PDF with your AI assistant',
+    description:
+      'Give a blank assignment PDF, typed or scanned, never a student’s paper, to your own AI assistant. It copies the PDF into questions in a folder beside the course. Open the result shows them in the editor to check; nothing is created until you press Create. Folders stay until you press Delete folder.',
+    where: 'Create assignment → Copy a PDF with your AI assistant',
+    keywords: [
+      'ai',
+      'assistant',
+      'import',
+      'copy',
+      'typed',
+      'scanned',
+      'blank',
+      'folder',
+      'upload pdf',
+    ],
     destination: { course: '/assignments/new' },
     instructor: true,
   },
   {
     id: 'answers-rubric',
-    title: 'Set points, correct answers and rubrics',
+    title: 'Set correct answers and rubrics',
     description:
-      'One table of every question: its points, correct answer (several allowed; multiple choice picks its letter) and rubric items with default comments. Edit a cell in place: Enter saves it, Esc cancels. Problems with a question show on its row.',
+      'Write each question’s correct answer (several allowed; for choices, mark the correct ones) and rubric with feedback, then Save changes. A question with choices is not scored until it has a correct one. Points, wording and choices are on Questions. Rubric criteria can be put in named groups, with one choice or any number. Preview shows the answer key to read or print.',
     where: 'An assignment → Answers & rubric',
     keywords: [
       'answer key',
@@ -136,6 +165,9 @@ export const helpTopics: HelpTopic[] = [
       'correct answer',
       'partial credit',
       'multiple choice',
+      'rubric group',
+      'preview',
+      'print answer key',
     ],
     destination: { assignment: '/assignments/$assignmentId' },
   },
@@ -143,26 +175,40 @@ export const helpTopics: HelpTopic[] = [
     id: 'edit-questions',
     title: 'Edit questions and the printed layout',
     description:
-      'Change questions, pictures and code, give answer space, start a new page, and preview the printed assignment.',
-    where: 'An assignment → Answers & rubric → Edit questions & layout',
+      'Change questions, points, pictures and code, choose the answer type (written, multiple choice or select all that apply) and how many choices, give answer space and start a new page. A picture by the instructions is added right below them. Page setup holds the date and time limit, where the name and ID go (under the title, or in the top left or right corner), a cover page (the questions then start on page 2), a heading and its picture, a subtitle, the footer and page numbers, extra pages and a formula sheet; it closes when you move on. The PDF students get is beside the questions; click a question there to edit it. An assignment made from your own PDF has all of this on Answers & rubric.',
+    where: 'An assignment → Questions',
     keywords: [
       'questions',
+      'answer type',
+      'number of choices',
+      'select all that apply',
       'wording',
       'preview',
       'print',
       'picture',
       'code',
       'answer key',
+      'heading',
+      'subtitle',
+      'footer',
+      'page numbers',
+      'extra pages',
+      'formula sheet',
+      'time limit',
+      'name',
+      'student id',
+      'cover page',
+      'corner',
     ],
-    destination: { assignment: '/assignments/$assignmentId' },
+    destination: { assignment: '/assignments/$assignmentId/questions' },
+    instructor: true,
   },
   {
     id: 'question-parts',
     title: 'Split a question into parts (1a, 1b)',
     description:
       'Add parts turns a question into parts a and b: its answer, rubric and points move to part a, and part b starts empty. Add part adds the next letter; each part has its own answer, rubric, points and space. Undo puts the question back.',
-    where:
-      'An assignment → Answers & rubric → Edit questions & layout → a question → Add parts',
+    where: 'An assignment → Questions → a question → Add parts',
     keywords: [
       'parts',
       'subquestion',
@@ -172,7 +218,7 @@ export const helpTopics: HelpTopic[] = [
       'split',
       'question group',
     ],
-    destination: { assignment: '/assignments/$assignmentId' },
+    destination: { assignment: '/assignments/$assignmentId/questions' },
     instructor: true,
   },
   {
@@ -180,17 +226,16 @@ export const helpTopics: HelpTopic[] = [
     title: 'Balance points to a total',
     description:
       'Scale question points so the assignment adds up to the total you want; Undo balance puts them back.',
-    where:
-      'An assignment → Answers & rubric → Edit questions & layout → Balance points',
+    where: 'An assignment → Questions → Balance points',
     keywords: ['total', 'scale', 'rescale', 'out of'],
-    destination: { assignment: '/assignments/$assignmentId' },
+    destination: { assignment: '/assignments/$assignmentId/questions' },
     instructor: true,
   },
   {
     id: 'outline',
     title: 'Draw or check answer areas',
     description:
-      'Mark where each answer is on the page, so every student’s answer is cut out for grading. The Outline lists your questions and points but does not change them: edit questions on Answers & rubric (Edit questions & layout).',
+      'GraderCraft makes the outline for you when you save an assignment written in GraderCraft: its PDF and the answer boxes for each version, so Scans knows the pages of each student. Boxes you moved by hand stay while the printed page is the same; when the printed page changes, the boxes are made again and those moves are lost. A PDF you uploaded is never changed, and nothing is once there are scans or submissions. For your own PDF, draw the boxes here. Use generated PDF is for assignments made earlier, or when the PDF could not be made. The Outline lists your questions and points but does not change them: edit questions on Questions, or on Answers & rubric for your own PDF.',
     where: 'An assignment → Outline',
     keywords: [
       'box',
@@ -201,6 +246,9 @@ export const helpTopics: HelpTopic[] = [
       'versions',
       'edit questions',
       'points',
+      'automatic',
+      'generated',
+      'make again',
     ],
     destination: { assignment: '/assignments/$assignmentId/outline' },
     instructor: true,
@@ -261,10 +309,27 @@ export const helpTopics: HelpTopic[] = [
     destination: { assignment: '/assignments/$assignmentId/grade' },
   },
   {
+    id: 'full-paper',
+    title: 'See the full paper while grading',
+    description:
+      'Under the student response, choose Full paper to see all of the student’s pages, with this question’s boxes outlined, to read work outside the box. Choose Answer, or press P, to switch between them. Your choice stays as you move between students. Open in new tab opens what is shown.',
+    where: 'An assignment → Grade → Student response → Full paper',
+    keywords: [
+      'whole page',
+      'entire paper',
+      'pdf',
+      'scan',
+      'context',
+      'switch',
+    ],
+    destination: { assignment: '/assignments/$assignmentId/grade' },
+  },
+  {
     id: 'anonymous',
     title: 'Grade without seeing names',
-    description: 'Hide student names while grading and reviewing.',
-    where: 'An assignment → Grade → Anonymous grading',
+    description:
+      'Hide student names while grading and reviewing. In Full paper, the name and ID areas are covered, but a name written somewhere else on a page can still show.',
+    where: 'An assignment → Grade → Tools → Anonymous grading',
     keywords: ['blind', 'hide names', 'anonymous', 'bias'],
     destination: { assignment: '/assignments/$assignmentId/grade' },
   },
@@ -273,7 +338,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'AI draft grades',
     description:
       'Ask your AI assistant first, or use the built-in AI with an API key, to suggest a score and feedback for you to accept or change. It is offered only when an AI that can read handwriting is set up.',
-    where: 'An assignment → Grade → AI draft',
+    where: 'An assignment → Grade → Tools → Draft grades with built-in AI',
     keywords: ['ai', 'suggest', 'auto grade', 'draft'],
     destination: { assignment: '/assignments/$assignmentId/grade' },
     instructor: true,
@@ -410,7 +475,7 @@ export const helpTopics: HelpTopic[] = [
     title: 'Answers on the student’s own paper',
     description:
       'When a student answered on lined or blank paper, or outside the printed box, draw boxes on that one paper to show where each answer is. Questions without a box show the whole pages. The boxes stay when the class outline changes. AI only gets pictures from such a paper once you mark the name or say there is none.',
-    where: 'Grade → Mark answers',
+    where: 'Grade → Tools → Mark answers',
     keywords: [
       'own paper',
       'lined',
@@ -438,10 +503,17 @@ export const helpTopics: HelpTopic[] = [
     id: 'updates',
     title: 'Update GraderCraft',
     description:
-      'Check whether there is a newer version and download it, or have GraderCraft check by itself. Your courses and grades are kept.',
+      'Check whether there is a newer version, then use Update and restart in the desktop app, or download it elsewhere. GraderCraft can also check by itself. Your courses and grades are kept.',
     where:
       'Sidebar, bottom: the screen button beside the sun or moon → Updates',
-    keywords: ['upgrade', 'new version', 'latest', 'download', 'release'],
+    keywords: [
+      'upgrade',
+      'new version',
+      'latest',
+      'download',
+      'release',
+      'restart',
+    ],
     destination: { computer: true },
     instructor: true,
   },

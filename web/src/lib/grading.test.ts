@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Question, Submission } from '@/api/queries';
 import {
+  criterionName,
   firstUngraded,
   nextUngraded,
   rubricItemCredit,
@@ -115,6 +116,7 @@ it('wraps the ungraded queue, skipping zero scores, missing responses, and the c
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: { q1: null },
     },
     {
@@ -127,6 +129,7 @@ it('wraps the ungraded queue, skipping zero scores, missing responses, and the c
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: {},
     },
     {
@@ -139,6 +142,7 @@ it('wraps the ungraded queue, skipping zero scores, missing responses, and the c
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: { q1: 0 },
     },
     {
@@ -151,6 +155,7 @@ it('wraps the ungraded queue, skipping zero scores, missing responses, and the c
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: { q1: null },
     },
   ];
@@ -171,6 +176,7 @@ it('selects the first ungraded response across submissions and questions', () =>
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: { q1: 0, q2: 5 },
     },
     {
@@ -183,6 +189,7 @@ it('selects the first ungraded response across submissions and questions', () =>
       match_percent: null,
       read_from_page: false,
       candidates: [],
+      late: false,
       question_scores: { q1: 3, q2: null, q3: null },
     },
   ];
@@ -224,4 +231,43 @@ it('finds ungraded answers in question order, not text order', () => {
   expect(
     firstUngraded(submissions, { include: (id) => id === 'q2' })
   ).toBeUndefined();
+});
+
+it('lets one criterion stand for a group with one choice, and names it without the group', () => {
+  const inGroup = (name: string, group: string, pick_one?: boolean) => ({
+    label: `Partially Correct - ${group} - ${name}`,
+    points_delta: -1,
+    kind: 'partial' as const,
+    selection_mode: 'checklist' as const,
+    default_comment: null,
+    group,
+    ...(pick_one && { pick_one }),
+  });
+  const grouped: Question = {
+    ...question,
+    rubric: [
+      inGroup('Semicolon', 'Syntax'),
+      inGroup('Return', 'Syntax'),
+      inGroup('Mostly', 'Logic', true),
+      inGroup('Barely', 'Logic', true),
+      question.rubric[1],
+    ],
+  };
+  const names = (labels: string[]) =>
+    labels.map((label) =>
+      criterionName(grouped.rubric.find((item) => item.label === label)!)
+    );
+  let labels: string[] = [];
+  for (const index of [0, 1, 2, 4])
+    labels = selectRubric(grouped, labels, index);
+  expect(names(labels)).toEqual(['Semicolon', 'Return', 'Mostly', 'Method']);
+  // The other criterion of the group replaces the chosen one; the rest stay.
+  labels = selectRubric(grouped, labels, 3);
+  expect(names(labels)).toEqual(['Semicolon', 'Return', 'Method', 'Barely']);
+  // Clicking the chosen one again takes it away.
+  expect(names(selectRubric(grouped, labels, 3))).toEqual([
+    'Semicolon',
+    'Return',
+    'Method',
+  ]);
 });

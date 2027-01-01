@@ -48,7 +48,11 @@ impl FolderWindow {
         let _ = self.own.set(Box::new(ask));
     }
 
-    fn ask(&self, start: Option<&Path>, prompt: &str) -> Result<Option<PathBuf>, String> {
+    pub(crate) fn ask(
+        &self,
+        start: Option<&Path>,
+        prompt: &str,
+    ) -> Result<Option<PathBuf>, String> {
         // One window at a time: a second would hide behind the first.
         let _open = match self.open.try_lock() {
             Ok(open) => open,
@@ -72,7 +76,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// The request's JSON, from the person at this computer.
-fn asked(caller: &Caller, body: &[u8]) -> Result<Value, Response> {
+pub(crate) fn asked(caller: &Caller, body: &[u8]) -> Result<Value, Response> {
     if !may_configure_computer(&caller.facts) {
         return Err(detail(
             StatusCode::FORBIDDEN,
@@ -89,7 +93,7 @@ fn asked(caller: &Caller, body: &[u8]) -> Result<Value, Response> {
     })
 }
 
-fn text(body: &Value, field: &str) -> Result<String, Response> {
+pub(crate) fn text(body: &Value, field: &str) -> Result<String, Response> {
     body.get(field)
         .and_then(Value::as_str)
         .map(str::to_string)

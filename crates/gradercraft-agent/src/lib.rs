@@ -11,6 +11,7 @@ pub mod mcp;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gradercraft_core::assistant::folder::{DEFAULT_CONFIDENCE, Folder, Task, TaskStatus};
+use gradercraft_core::assistant::new_assignment::{Cut, Transcription};
 use gradercraft_core::assistant::suggestions::{Fix, PartialCredit, SuggestionKind};
 use gradercraft_core::qa::{KeyCheck, check_answer_key, format_g};
 use serde_json::{Value, json};
@@ -103,6 +104,29 @@ enum AgentCommand {
     Suggestions {
         #[arg(long)]
         json: bool,
+    },
+    /// Draw a page of assignment.pdf as a picture to look at (only in a
+    /// folder for copying a PDF).
+    ShowPage {
+        /// Counted from 1.
+        page: usize,
+    },
+    /// Cut a picture out of a page of assignment.pdf (only in a folder for
+    /// copying a PDF). The numbers are shares of the page, from 0 to 1.
+    // A negative number is taken as a number, not as an unknown option, so
+    // that the message says what is wrong with it.
+    #[command(allow_negative_numbers = true)]
+    CutPicture {
+        /// Counted from 1.
+        page: usize,
+        /// The left edge.
+        x: f64,
+        /// The top edge.
+        y: f64,
+        width: f64,
+        height: f64,
+        /// Letters, digits, - and _, for example q3-graph.
+        name: String,
     },
     /// Offer the same as tools to an app that speaks MCP.
     Mcp {
@@ -264,7 +288,11 @@ fn run_in(here: &Path, command: AgentCommand, out: &mut impl Write) -> anyhow::R
                 .with_context(|| format!("{} could not be read", file.display()))?;
             let KeyCheck {
                 errors, warnings, ..
-            } = check_answer_key(&text);
+            } = match Transcription::find(here) {
+                // There the pictures the key shows are checked too.
+                Some(folder) => folder.check_key(&text),
+                None => check_answer_key(&text),
+            };
             if json {
                 print_json(out, &json!({ "errors": errors, "warnings": warnings }))?;
             } else {
@@ -323,6 +351,28 @@ fn run_in(here: &Path, command: AgentCommand, out: &mut impl Write) -> anyhow::R
                 writeln!(out, "Nothing was suggested yet.")?;
             }
         }
+        AgentCommand::ShowPage { page } => {
+            let path = Transcription::around(here)?.show_page(page)?;
+            writeln!(out, "{}", path.display())?;
+        }
+        AgentCommand::CutPicture {
+            page,
+            x,
+            y,
+            width,
+            height,
+            name,
+        } => {
+            let cut = Cut {
+                x,
+                y,
+                width,
+                height,
+            };
+            let picture = Transcription::around(here)?.cut_picture(page, cut, &name)?;
+            // As it stands under a question, whose lines start with "- ".
+            writeln!(out, "  - **Image**\n    - {picture}")?;
+        }
         AgentCommand::Mcp { .. } => unreachable!("answered by `run`"),
     }
     Ok(())
@@ -361,7 +411,12 @@ fn show(out: &mut impl Write, task: &Task) -> std::io::Result<()> {
     for option in &question.rubric {
         let points = option.points_delta;
         let sign = if points < 0.0 { "" } else { "+" };
-        writeln!(out, "- {} ({sign}{})", option.label, format_g(points))?;
+        // Said on each criterion, since the group is only part of its label.
+        let rule = match &option.group {
+            Some(group) if option.pick_one => format!(", only one of {group}"),
+            _ => String::new(),
+        };
+        writeln!(out, "- {} ({sign}{}{rule})", option.label, format_g(points))?;
     }
     match &task.picture {
         Some(picture) => writeln!(out, "\nThe answer's picture: {picture}")?,

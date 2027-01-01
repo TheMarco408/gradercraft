@@ -540,3 +540,30 @@ fn a_change_request_is_approved_or_dismissed_once() {
         Err(SubmissionError::NotFound(_))
     ));
 }
+
+/// The rule holds where a grade is saved, whoever asks: a browser that did
+/// not follow it, an old page or a program.
+#[test]
+fn of_a_group_to_pick_one_from_only_one_is_saved() {
+    let key = "---\ntitle: Quiz\n---\n\n- (10 points) Sort\n  - **Rubric**\n    - Correct (+0)\n    - Partially Correct\n      - **Group** Syntax\n        - Semicolon (-1)\n        - Return (-1)\n      - **Group** Logic (pick one)\n        - Mostly (-1)\n        - Barely (-3)\n    - Incorrect (-10)\n";
+    let (_dir, course) = course_with_key(key);
+    let ids = ids(&course, key);
+    let id = publish(&course, "a", paper("Ann", &[]), &HashMap::new(), "k").unwrap();
+    let before = answer(&course, "a", id, &ids[0]).unwrap();
+    let label = |name: &str| format!("Partially Correct - {name}");
+    let save = |names: &[&str]| {
+        let labels: Vec<String> = names.iter().map(|name| label(name)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        save_grade(&course, "a", id, &ids[0], &edit(&before, &labels), None)
+    };
+    assert_eq!(
+        save(&["Logic - Mostly", "Logic - Barely"])
+            .unwrap_err()
+            .to_string(),
+        "Choose only one rubric item under “Logic”."
+    );
+    let saved = save(&["Syntax - Semicolon", "Syntax - Return", "Logic - Barely"])
+        .unwrap()
+        .answer;
+    assert_eq!(saved.points_awarded, Some(5.0));
+}

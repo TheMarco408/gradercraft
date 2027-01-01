@@ -511,6 +511,7 @@ pub fn make(
             purpose: asked.purpose,
             name: name.clone(),
             key: None,
+            new_assignment: None,
         }
         .write(folder)
     })?;

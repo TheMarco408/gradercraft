@@ -12,12 +12,10 @@ const row = (number: string, points: number, rubric: KeyRow['rubric'] = []) =>
     questionId: number,
     version: null,
     number,
-    title: '',
     points,
     choices: [],
     answers: [],
     rubric,
-    problems: [],
   }) satisfies KeyRow;
 
 let root: Root;

@@ -80,7 +80,8 @@ export function questionOutlineEntries(groups: OutlineGroup[]): OutlineEntry[] {
             kind: question.subquestions?.length
               ? 'Question group'
               : question.choices?.length
-                ? (question.correct_choice_labels?.length ?? 0) > 1
+                ? question.select_all ||
+                  (question.correct_choice_labels?.length ?? 0) > 1
                   ? 'Multiple answer'
                   : 'Multiple choice'
                 : 'Written answer',

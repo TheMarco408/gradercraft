@@ -3,8 +3,10 @@
 
 use super::jobs::{JobContext, ScanJob, run, unfinished};
 use super::moves::{ArrangeGroup, ArrangeScan, arrange, undo};
+use super::removal;
 use super::split::{
-    AnalyzeScan, ProcessScan, ReviewScan, SplitMode, Whose, accept_paper, analyze, process, review,
+    AnalyzeScan, PaperMarks, ProcessScan, ReviewScan, SplitMode, Whose, accept_paper, analyze,
+    process, review,
 };
 use super::*;
 use crate::assignments;
@@ -17,6 +19,7 @@ use crate::submissions::{
 };
 use crate::template::{add_asset, upsert_outline};
 use serde_json::json;
+use std::io::Cursor;
 
 fn sample(path: &str) -> Vec<u8> {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
@@ -247,12 +250,38 @@ fn a_class_scan_becomes_one_submission_per_student() {
     let id = question.id.clone().unwrap();
     let saved = outline_edit::save_outline(&course, "a", &update).unwrap();
     assert_eq!(saved.recut.unwrap().remaining, 5);
+    let size = |paper| {
+        let answer = submissions::answer(&course, "a", paper, &id).unwrap();
+        (answer.response_image_width, answer.response_image_height)
+    };
+    let progress = || {
+        let outline = crate::outline::assignment_outline(&course, "a", None).unwrap();
+        // Nothing is reported once no paper is waiting or failed.
+        outline.recut.map_or((0, vec![]), |recut| {
+            let failed = recut.failures.iter().map(|f| f.submission_id);
+            (recut.remaining, failed.collect::<Vec<i64>>())
+        })
+    };
+    // One paper's PDF is missing. Only that paper fails; the ones cut at the
+    // same time are saved, and it can be tried again once the PDF is back.
+    let pdf = submissions::document(&course, "a", papers[1])
+        .unwrap()
+        .source_pdf;
+    let pdf = submissions::asset_path(&course, &pdf).unwrap();
+    let aside = pdf.with_extension("aside");
+    let before = size(papers[1]);
+    std::fs::rename(&pdf, &aside).unwrap();
     work(&course, &ScanJob::recut("a"));
-    let answer = submissions::answer(&course, "a", papers[2], &id).unwrap();
-    assert_eq!(
-        (answer.response_image_width, answer.response_image_height),
-        (Some(680), Some(220))
-    );
+    assert_eq!(progress(), (0, vec![papers[1]]));
+    for paper in [papers[0], papers[2], papers[3], papers[4]] {
+        assert_eq!(size(paper), (Some(680), Some(220)));
+    }
+    assert_eq!(size(papers[1]), before);
+    std::fs::rename(&aside, &pdf).unwrap();
+    outline_edit::retry_recut(&course, "a", None).unwrap();
+    work(&course, &ScanJob::recut("a"));
+    assert_eq!(progress(), (0, vec![]));
+    assert_eq!(size(papers[1]), (Some(680), Some(220)));
 
     // ----- Where students wrote -----
     let png = outline_edit::writing_overlay(&course, "a", 1, None).unwrap();
@@ -398,6 +427,7 @@ fn one_students_paper_is_uploaded_for_them() {
             "ann.pdf",
             Whose::Chosen(sid),
             None,
+            PaperMarks::default(),
         )
     };
     assert_eq!(
@@ -425,6 +455,133 @@ fn one_students_paper_is_uploaded_for_them() {
         add(&paper, "77").unwrap_err().to_string(),
         "Ann Li already has a submission."
     );
+}
+
+#[test]
+fn a_late_paper_is_added_beside_the_first_and_keeps_its_mark() {
+    let (_dir, course, _) = sample_course();
+    course
+        .write(|db| {
+            db.execute(
+                "INSERT INTO students VALUES ('s', '77', 'Ann', 'Li', NULL, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let scan = sample(SCAN);
+    let add = |pages, marks| {
+        let paper = split_range(&scan, pages).unwrap();
+        let upload = received(&course, &paper);
+        accept_paper(
+            &course,
+            "a",
+            upload,
+            "ann.pdf",
+            Whose::Chosen("77"),
+            None,
+            marks,
+        )
+    };
+    let (_, job) = add(7..15, PaperMarks::default()).unwrap();
+    work(&course, &job);
+
+    let late = PaperMarks {
+        late: true,
+        additional: false,
+    };
+    assert_eq!(
+        add(15..23, late).unwrap_err().to_string(),
+        "Ann Li already has a submission."
+    );
+    let another = PaperMarks {
+        late: true,
+        additional: true,
+    };
+    let (batch, job) = add(15..23, another).unwrap();
+    work(&course, &job);
+    let batch = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(batch.status, ScanStatus::Ready, "{}", batch.message);
+    let id = batch.groups[0].submission_id.unwrap();
+    let marks = || -> Vec<(i64, bool)> {
+        course
+            .submissions("a")
+            .unwrap()
+            .into_iter()
+            .map(|paper| (paper.id, paper.late))
+            .collect()
+    };
+    // Both papers are there; only the one added as late says so.
+    let first = marks()[0].0;
+    assert_eq!(marks(), [(first, false), (id, true)]);
+
+    // Marking changes no score.
+    let scores = || course.submissions("a").unwrap()[0].question_scores.clone();
+    let before = scores();
+    assert!(
+        submissions::set_late(&course, "a", first, true)
+            .unwrap()
+            .late
+    );
+    assert_eq!(scores(), before);
+    assert!(
+        !submissions::set_late(&course, "a", first, false)
+            .unwrap()
+            .late
+    );
+    assert_eq!(
+        submissions::set_late(&course, "a", 999, true)
+            .unwrap_err()
+            .to_string(),
+        "Submission not found."
+    );
+
+    // Removing and restoring keeps the mark.
+    removal::remove(&course, "a", id, None).unwrap();
+    removal::restore(&course, "a", id, None).unwrap();
+    assert_eq!(marks(), [(first, false), (id, true)]);
+
+    // A removal saved before there was a mark still comes back, as not late.
+    removal::remove(&course, "a", id, None).unwrap();
+    course
+        .write(|db| {
+            db.execute(
+                "UPDATE removed_submissions
+                 SET snapshot=json_remove(snapshot, '$.submission.late')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    removal::restore(&course, "a", id, None).unwrap();
+    assert_eq!(marks(), [(first, false), (id, false)]);
+
+    // Made again from its returned pages, the paper has the mark it had when
+    // it was removed.
+    submissions::set_late(&course, "a", id, true).unwrap();
+    removal::remove(&course, "a", id, None).unwrap();
+    let returned = get(&course, "a", &batch.id).unwrap();
+    let request = ProcessScan {
+        expected_revision: returned.revision,
+        acknowledge_findings: true,
+        assignment_version: None,
+        group_versions: BTreeMap::new(),
+    };
+    let (_, job) = process(&course, "a", &batch.id, &request).unwrap();
+    work(&course, &job);
+    let again = get(&course, "a", &batch.id).unwrap();
+    assert_eq!(again.status, ScanStatus::Ready, "{}", again.message);
+    let new = again.groups[0].submission_id.unwrap();
+    assert_eq!(marks(), [(first, false), (new, true)]);
+}
+
+/// A scan record written before papers could be late has neither field.
+#[test]
+fn an_older_scan_record_opens_with_no_mark() {
+    let group: ScanGroup = serde_json::from_value(json!({ "key": "k", "pages": [] })).unwrap();
+    assert!(!group.late && !group.additional);
+    let written = serde_json::to_value(&group).unwrap();
+    assert!(written.get("late").is_none() && written.get("additional").is_none());
 }
 
 #[test]
@@ -579,7 +736,16 @@ fn own_sheets() -> Vec<u8> {
 fn a_paper_on_own_sheets_gets_boxes_of_its_own() {
     let (_dir, course, places) = sample_course();
     let upload = received(&course, &own_sheets());
-    let (batch, job) = accept_paper(&course, "a", upload, "own.pdf", Whose::Unknown, None).unwrap();
+    let (batch, job) = accept_paper(
+        &course,
+        "a",
+        upload,
+        "own.pdf",
+        Whose::Unknown,
+        None,
+        PaperMarks::default(),
+    )
+    .unwrap();
     work(&course, &job);
     let batch = get(&course, "a", &batch.id).unwrap();
     let paper = batch.groups[0].submission_id.expect(&batch.message);
@@ -795,4 +961,239 @@ fn a_scan_without_a_template_is_checked_by_its_text_and_only_once() {
     let again = get(&course, "a", &batch.id).unwrap();
     assert_eq!(again.groups.len(), 2);
     assert_eq!(found(&again), [("turned", vec![2]), ("blank", vec![1])]);
+}
+
+/// Numbers that look random and are the same every time (the SplitMix64
+/// generator), for writing that differs from page to page.
+struct Shaky(u64);
+
+impl Shaky {
+    /// A number from `from` up to `to`.
+    fn between(&mut self, from: f32, to: f32) -> f32 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        from + (to - from) * ((mixed >> 40) as f32 / (1u64 << 24) as f32)
+    }
+}
+
+/// A page of the printed assignment as a scanner gives it back: a picture,
+/// moved a little and slightly gray, with `lines` lines of handwriting-like
+/// strokes over the whole page, some across what is printed.
+fn written_on(page: &crate::pdf::RenderedPage, lines: usize, seed: u64) -> Vec<u8> {
+    let (width, height) = (page.width, page.height);
+    let mut hand = Shaky(seed);
+    let (dx, dy) = (
+        hand.between(-9.0, 9.0) as i64,
+        hand.between(-9.0, 9.0) as i64,
+    );
+    let printed = image::RgbImage::from_raw(width, height, page.rgb.clone()).unwrap();
+    let mut scan = image::RgbImage::from_fn(width, height, |x, y| {
+        let from = |at: u32, by: i64, size: u32| {
+            u32::try_from(i64::from(at) - by)
+                .ok()
+                .filter(|&at| at < size)
+        };
+        match (from(x, dx, width), from(y, dy, height)) {
+            (Some(x), Some(y)) => image::Rgb(
+                printed
+                    .get_pixel(x, y)
+                    .0
+                    .map(|v| 20 + (f32::from(v) * 0.9) as u8),
+            ),
+            _ => image::Rgb([250; 3]),
+        }
+    });
+    let mut dot = |x: f32, y: f32| {
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let (x, y) = (x as u32 + dx, y as u32 + dy);
+            if x < width && y < height {
+                scan.put_pixel(x, y, image::Rgb([45, 45, 70]));
+            }
+        }
+    };
+    for line in 0..lines {
+        let mut y = height as f32 * (0.04 + 0.92 * (line as f32 + 0.5) / lines as f32);
+        let mut x = width as f32 * hand.between(0.1, 0.2);
+        let end = width as f32 * hand.between(0.6, 0.9);
+        // Short straight strokes up and down, joined like letters of a word.
+        while x < end {
+            let (to_x, to_y) = (x + hand.between(2.0, 9.0), y + hand.between(-11.0, 11.0));
+            for step in 0..12 {
+                let part = step as f32 / 12.0;
+                dot(x + (to_x - x) * part, y + (to_y - y) * part);
+            }
+            (x, y) = (
+                to_x,
+                height as f32 * (0.04 + 0.92 * (line as f32 + 0.5) / lines as f32),
+            );
+            if hand.between(0.0, 1.0) < 0.12 {
+                x += 14.0; // The space between two words.
+            }
+        }
+    }
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(scan)
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .unwrap();
+    out.into_inner()
+}
+
+/// A course with an assignment of `extra` extra pages, and a class scan of
+/// its papers: for each paper, how many lines are written on every page.
+/// Returns also how many pages the assignment has.
+fn with_extra_pages(
+    extra: u32,
+    papers: &[usize],
+) -> (tempfile::TempDir, Course, String, Vec<u8>, usize) {
+    use crate::pdf::generate::{Op, PageOps, Rect, canvas, fonts::Fonts};
+    let dir = tempfile::tempdir().unwrap();
+    let course = Course::create(&dir.path().join("CS 1"), Some("teacher")).unwrap();
+    let key = format!(
+        "---\ntitle: Loops\nblank_pages: {extra}\n---\n\n\
+         - (5 points) What does a loop do?\n  - **Space**\n    - rest of page\n\
+         - (5 points) Name two kinds of loops and say when you use each.\n"
+    );
+    let id = assignments::create(&course, &key).unwrap().id;
+    crate::template::generate_template(&course, &id, None, None).unwrap();
+    let printed = crate::template::assignment_pdf(&course, &id, None).unwrap();
+    let printed = PdfDocument::open(printed).unwrap();
+    let count = printed.page_count();
+    let mut pages = Vec::new();
+    for (paper, &lines) in papers.iter().enumerate() {
+        for index in 0..count {
+            let page = printed.render_page(index, 200).unwrap();
+            let seed = (paper * 100 + index) as u64;
+            // The questions' own pages are written on as usual; it is the
+            // extra pages that must stand being filled from edge to edge.
+            let lines = if index < 2 { lines.min(12) } else { lines };
+            let photo = written_on(&page, lines, seed);
+            let (picture, _) = canvas::Picture::load("page.jpg", photo).unwrap();
+            pages.push(PageOps {
+                ops: vec![Op::Image {
+                    rect: Rect::new(0.0, 0.0, 612.0, 792.0),
+                    picture,
+                }],
+            });
+        }
+    }
+    let scan = canvas::render_pdf(&pages, 612.0, 792.0, &Fonts::new()).unwrap();
+    (dir, course, id, scan, count)
+}
+
+/// Extra pages look alike to a person, so each must be told from the others
+/// and from the questions' pages by its pattern, written on or not.
+#[test]
+fn extra_pages_are_recognised_by_number_and_are_not_blank() {
+    for extra in [1, 2, 5] {
+        // Nothing written, half a page and a full page of writing.
+        let papers = [0, 12, 30];
+        let (_dir, course, id, scan, count) = with_extra_pages(extra, &papers);
+        assert_eq!(count, 2 + extra as usize);
+        let (batch, job) = accept(&course, &id, received(&course, &scan), "class.pdf").unwrap();
+        work(&course, &job.unwrap());
+        let batch = get(&course, &id, &batch.id).unwrap();
+        assert_eq!(batch.pages_per_submission, Some(count as u32));
+
+        let matches = page_matches(&batch.template_scores);
+        for (number, found) in &matches {
+            let printed = (number - 1) % count as u32 + 1;
+            assert_eq!(
+                found.printed_page,
+                Some(printed),
+                "{extra} extra, scan page {number}: {:?}",
+                batch.template_scores[number]
+            );
+        }
+        assert_eq!(matches.len(), count * papers.len());
+        // Not blank, in order, none missing and none twice.
+        assert!(batch.page_checks.values().all(|check| !check.blank));
+        assert_eq!(found(&batch), [], "{extra} extra");
+        let sizes = |batch: &ScanBatch| -> Vec<usize> {
+            batch.groups.iter().map(|group| group.pages.len()).collect()
+        };
+        assert_eq!(sizes(&batch), [count; 3]);
+        assert!(
+            batch
+                .groups
+                .iter()
+                .all(|group| group.scan_warnings.is_empty())
+        );
+    }
+}
+
+/// Splitting by what is printed also works when a student kept an extra page.
+#[test]
+fn papers_are_split_by_print_with_an_extra_page_missing() {
+    // Each paper has two pages of questions and two extra ones. The second
+    // paper's first extra page is left out of the scan.
+    let (_dir, course, id, whole, count) = with_extra_pages(2, &[0, 12, 30]);
+    assert_eq!(count, 4);
+    let scan = crate::pdf::split_pages(&whole, &[0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11]).unwrap();
+    let (batch, job) = accept(&course, &id, received(&course, &scan), "class.pdf").unwrap();
+    work(&course, &job.unwrap());
+    let batch = get(&course, &id, &batch.id).unwrap();
+    let (_, job) = analyze(
+        &course,
+        &id,
+        &batch.id,
+        &AnalyzeScan {
+            expected_revision: batch.revision,
+            mode: SplitMode::Printed,
+            pages_per_submission: Some(4),
+        },
+    )
+    .unwrap();
+    work(&course, &job);
+    let batch = get(&course, &id, &batch.id).unwrap();
+    let papers: Vec<Vec<u32>> = batch.groups.iter().map(ScanGroup::numbers).collect();
+    assert_eq!(
+        papers,
+        [vec![1, 2, 3, 4], vec![5, 6, 7], vec![8, 9, 10, 11]],
+        "{}",
+        batch.message
+    );
+    // Which one is missing is known, though extra pages look alike.
+    assert!(
+        batch.groups[1]
+            .scan_warnings
+            .contains(&"No scan page looks like page 3 of the assignment.".to_string()),
+        "{:?}",
+        batch.groups[1].scan_warnings
+    );
+}
+
+#[test]
+fn extra_pages_have_no_boxes_and_last_pages_may_be_kept() {
+    let (_dir, course, id, scan, count) = with_extra_pages(1, &[10]);
+    let outline = crate::outline::assignment_outline(&course, &id, None).unwrap();
+    let boxes = outline.outline.questions.iter().flat_map(|q| &q.boxes);
+    assert!(boxes.map(|b| b.page).all(|page| page < count as i64));
+
+    // Two of the three pages are handed in: the last is not missed.
+    let short = split_range(&scan, 0..count - 1).unwrap();
+    let (batch, job) = accept(&course, &id, received(&course, &short), "short.pdf").unwrap();
+    if let Some(job) = job {
+        work(&course, &job);
+    }
+    let batch = get(&course, &id, &batch.id).unwrap();
+    let (_, job) = analyze(
+        &course,
+        &id,
+        &batch.id,
+        &AnalyzeScan {
+            expected_revision: batch.revision,
+            mode: SplitMode::Fixed,
+            pages_per_submission: Some(count as u32 - 1),
+        },
+    )
+    .unwrap();
+    work(&course, &job);
+    let batch = get(&course, &id, &batch.id).unwrap();
+    assert!(
+        batch.groups[0].scan_warnings.is_empty(),
+        "{:?}",
+        batch.groups
+    );
 }

@@ -431,10 +431,6 @@ html[data-style='modern'] [data-credit='bonus'] {
   --credit: var(--credit-bonus);
   --credit-on: var(--credit-bonus-foreground);
 }
-/* The same colors on the rubric items of the Answers & rubric table. */
-html[data-style='modern'] .answers-rubric-item {
-  border-inline-start: 3px solid var(--credit);
-}
 html[data-style='modern'] .credit-item {
   overflow: hidden;
   border-radius: var(--radius-lg);
@@ -636,9 +632,16 @@ html[data-style='modern'] [data-tone='violet'] {
 html[data-style='modern'] [data-tone='amber'] {
   --tone: var(--chart-4);
 }
+html[data-style='modern'] [data-tone='red'] {
+  --tone: var(--danger);
+}
 html[data-style='modern'] .gc-button[data-tone] {
   /* Text is mixed toward the foreground so even amber stays readable. */
-  color: color-mix(in oklab, var(--tone) 70%, var(--foreground));
+  color: color-mix(
+    in oklab,
+    var(--tone) var(--tone-ink, 70%),
+    var(--foreground)
+  );
   border-color: color-mix(in oklab, var(--tone) 40%, var(--border));
   background: color-mix(in oklab, var(--tone) 9%, var(--card));
 }
@@ -651,6 +654,57 @@ html[data-style='modern'] .gc-button[data-tone]:disabled {
   color: var(--muted-foreground);
   border-color: var(--border);
   background: transparent;
+}
+
+/* Create assignment in the Modern style: buttons without a tone are easy to
+   tell from the page too. Classic keeps its plain buttons. */
+html[data-style='modern'] .gc-colored-buttons {
+  /* Less of the tone in the words than elsewhere, for contrast on the tint. */
+  --tone-ink: 55%;
+}
+/* `.border-border` is the outline button, the one with no fill of its own. */
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]) {
+  border-color: var(--input);
+  background: color-mix(in oklab, var(--foreground) 6%, var(--card));
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]):not(:disabled):hover,
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone])[aria-expanded='true'] {
+  background: color-mix(in oklab, var(--foreground) 13%, var(--card));
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button.border-border:not([data-tone]):disabled {
+  border-color: var(--border);
+  background: transparent;
+}
+/* The chosen one of a group, such as the answer type or a picture's size. */
+html[data-style='modern'] .gc-colored-buttons .gc-button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+html[data-style='modern']
+  .gc-colored-buttons
+  .gc-button[aria-pressed='true']
+  .text-muted-foreground {
+  color: inherit;
+}
+html[data-style='modern'] .gc-colored-buttons .gc-setup-toggle {
+  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
+}
+html[data-style='modern'] .gc-colored-buttons .gc-setup-toggle:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, var(--card));
+}
+/* The rules above replace the border that otherwise shows the focus. */
+html[data-style='modern'] .gc-colored-buttons .gc-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 html[data-style='modern'] .gc-organizer-toolbar {
@@ -742,7 +796,7 @@ html[data-style='modern'] .gc-scan[data-open] > .gc-scan-head::before {
   }
 }
 
-/* Edit questions & layout: rubric items colored by credit like
+/* The question editor: rubric items colored by credit like
    the Grade page, each question a card, each section title with a color cue
    (one color per kind). Buttons there use data-tone (Scans page, above). */
 html[data-style='modern'] .rubric-level {
@@ -801,5 +855,68 @@ html[data-style='modern'] .gc-pictures {
     transition-property: background-color, border-color, box-shadow;
     transition-duration: 160ms;
     transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Pictures on the answer key are for reference, so they stay small. */
+.gc-key img {
+  max-height: 18rem;
+}
+
+/* The printable answer key. A second copy of it sits outside the app's layout
+   (see `AnswerKeySheet`); on screen it is hidden, and on paper it is the only
+   thing printed, so scrolling areas and side bars cannot cut it off. */
+.gc-print-root {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+  /* Paper is white whatever the screen theme is. */
+  html:has(.gc-print-root),
+  body:has(> .gc-print-root) {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color-scheme: light;
+  }
+  body:has(> .gc-print-root) > *:not(.gc-print-root) {
+    display: none !important;
+  }
+  .gc-print-root {
+    display: block;
+    --background: #fff;
+    --foreground: #111;
+    --muted: #f2f2f2;
+    --muted-foreground: #555;
+    --border: #d4d4d4;
+    --primary: #333;
+    color: #111;
+    font-size: 11pt;
+  }
+  .gc-print-root article {
+    max-width: none;
+  }
+  .gc-print-root img {
+    max-height: 6.5cm;
+  }
+  .gc-print-root figure {
+    break-inside: avoid;
+  }
+  /* A question's heading, answer and rubric stay on one page. One with
+     pictures may be split between its parts, as it could leave half a page
+     empty; its heading and its answer still stay whole. */
+  .gc-print-root .gc-key-block:not(:has(img)),
+  .gc-print-root .gc-key-answer {
+    break-inside: avoid;
+  }
+  .gc-print-root h3 {
+    break-after: avoid;
+  }
+  /* Shaded answers keep their shade. */
+  .gc-print-root .gc-key-answer {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

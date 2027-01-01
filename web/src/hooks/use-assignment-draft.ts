@@ -1,9 +1,15 @@
+/**
+ * The state of the question editor: the answer key's text, its parsed
+ * preview, saving, file import and the guard against losing changes. A new
+ * assignment's text is also kept in the browser while it is written.
+ */
 import {
   startTransition,
   useCallback,
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useBlocker, useRouter } from '@tanstack/react-router';
 import {
@@ -12,6 +18,8 @@ import {
   previewAssignment,
   updateAssignment,
   type Assignment,
+  type AnswerField,
+  type KeyCheck,
   type QAPreview,
   type QuestionEdits,
   type VisualChange,
@@ -24,6 +32,7 @@ import {
   validationSourceLine,
   type ValidationLocation,
 } from '@/lib/validation-source-line';
+import type { NewAssignmentDraftKeeper } from '@/lib/new-assignment-draft';
 
 type PreviewResult = { source: string } & (
   | { data: QAPreview; error?: never; location?: never }
@@ -32,9 +41,28 @@ type PreviewResult = { source: string } & (
 
 export type EditorMode = 'markdown' | 'visual';
 
+/** The longest leaving waits, in milliseconds, for a change still being
+ * checked by the server. */
+const CHECK_WAIT = 5000;
+
+const noSubscription = () => () => {};
+
+/** The question the editor shows before changes are thrown away. */
+export type LeaveQuestion = {
+  detail?: string;
+  answer: (leave: boolean) => void;
+};
+
 export type AssignmentDraftOptions =
-  | { assignmentId?: never; initialSource?: never; overview?: never }
   | {
+      assignmentId?: never;
+      initialSource?: never;
+      overview?: never;
+      /** Stores a new assignment's text so that leaving loses nothing. */
+      keeper?: NewAssignmentDraftKeeper;
+    }
+  | {
+      keeper?: never;
       assignmentId: string;
       initialSource: string;
       overview: {
@@ -42,13 +70,16 @@ export type AssignmentDraftOptions =
         qa: QAPreview;
         /** The assignment style it is printed with. */
         styleId?: string | null;
-        editUnavailableReason?: string;
+        /** The saved key's answer fields and what its check says. */
+        fields?: AnswerField[];
+        check?: KeyCheck;
         /** Questions cannot be added, removed or reordered (scans or
          * submissions). */
         structureLocked?: boolean;
-        /** Answer boxes are drawn on a PDF: they move with their questions,
-         * and versions are made on the Outline page. */
-        hasOutline?: boolean;
+        /** The versions printed from a PDF the teacher uploaded; '' for an
+         * assignment without versions. Their answer boxes move with their
+         * questions, and versions are then made on the Outline page. */
+        versionsWithOwnPdf?: string[];
         /** Has scans or submissions: saves carry the grades along. */
         graded?: boolean;
       };
@@ -58,10 +89,13 @@ export function useAssignmentDraft({
   assignmentId,
   initialSource = '',
   overview,
+  keeper,
 }: AssignmentDraftOptions) {
   const router = useRouter();
   const [originalSource, setOriginalSource] = useState(initialSource);
-  const [source, setSource] = useState(initialSource);
+  // A continued draft differs from the empty original, so it is checked and
+  // counts as unsaved work at once.
+  const [source, setSource] = useState(keeper?.initialSource || initialSource);
   const [result, setResult] = useState<PreviewResult | undefined>(() =>
     overview ? { source: initialSource, data: overview.qa } : undefined
   );
@@ -93,7 +127,6 @@ export function useAssignmentDraft({
   const savingRef = useRef(false);
   const leaveAllowed = useRef(false);
 
-  const readOnly = !!overview?.editUnavailableReason;
   const current = result?.source === source;
   const valid = current && !!result.data && !!source.trim() && !visualPending;
   const latestResult = source.trim() ? result : undefined;
@@ -118,7 +151,7 @@ export function useAssignmentDraft({
     !reading &&
     !saving &&
     !visualPending &&
-    (readOnly || source === originalSource)
+    source === originalSource
   ) {
     setReceivedSource(initialSource);
     setOriginalSource(initialSource);
@@ -193,12 +226,85 @@ export function useAssignmentDraft({
     setRetry((value) => value + 1);
   }
 
+  const draftStatus = useSyncExternalStore(
+    keeper?.subscribe ?? noSubscription,
+    () => keeper?.status
+  );
+  // Declared before the effect that ends a wait below, so the keeper already
+  // has the checked text when that wait ends.
+  useEffect(() => keeper?.note(source), [keeper, source]);
+  useEffect(() => {
+    if (!keeper) return;
+    // The page can go away without warning; store the last words at once.
+    const keep = () => void keeper.flush();
+    const keepWhenHidden = () => {
+      if (document.visibilityState === 'hidden') keep();
+    };
+    window.addEventListener('pagehide', keep);
+    document.addEventListener('visibilitychange', keepWhenHidden);
+    return () => {
+      window.removeEventListener('pagehide', keep);
+      document.removeEventListener('visibilitychange', keepWhenHidden);
+      keep();
+    };
+  }, [keeper]);
+
+  // The question editor's changes reach `source` only after the server has
+  // checked them. Leaving waits for that, so the draft has them.
+  const checkingEdit = useRef(false);
+  const uncheckedEdit = useRef(false);
+  const checkDone = useRef<() => void>(undefined);
+  useEffect(() => {
+    checkingEdit.current = visualChecking;
+    uncheckedEdit.current = visualPending;
+    if (!visualChecking) checkDone.current?.();
+  }, [visualChecking, visualPending, source]);
+
+  function waitForCheck() {
+    return new Promise<void>((resolve) => {
+      if (!checkingEdit.current) return resolve();
+      const timer = setTimeout(done, CHECK_WAIT);
+      function done() {
+        clearTimeout(timer);
+        checkDone.current = undefined;
+        resolve();
+      }
+      checkDone.current = done;
+    });
+  }
+
+  // Asked on the page itself: in the desktop app `window.confirm` does not
+  // wait for an answer, so leaving would go ahead without one.
+  const [leaveQuestion, setLeaveQuestion] = useState<LeaveQuestion>();
+  const openQuestion = useRef<LeaveQuestion['answer']>(undefined);
+  function askToLeave(detail?: string) {
+    // A second attempt to leave replaces the first, which stays put.
+    openQuestion.current?.(false);
+    return new Promise<boolean>((resolve) => {
+      const answer = (leave: boolean) => {
+        openQuestion.current = undefined;
+        setLeaveQuestion(undefined);
+        resolve(leave);
+      };
+      openQuestion.current = answer;
+      setLeaveQuestion({ detail, answer });
+    });
+  }
+
   useBlocker({
-    shouldBlockFn: () => {
+    shouldBlockFn: async () => {
       if (leaveAllowed.current) return false;
       if (savingRef.current) return true;
+      if (keeper) {
+        await waitForCheck();
+        if (uncheckedEdit.current)
+          return !(await askToLeave(
+            'Your last change could not be checked, so it is not in the draft.'
+          ));
+        return keeper.flush() ? false : !(await askToLeave());
+      }
       if (!dirty) return false;
-      if (!window.confirm('Discard unsaved changes?')) return true;
+      if (!(await askToLeave())) return true;
       if (overview) {
         setSource(originalSource);
         setResult(undefined);
@@ -213,8 +319,14 @@ export function useAssignmentDraft({
       }
       return false;
     },
-    enableBeforeUnload: () =>
-      !leaveAllowed.current && (dirty || savingRef.current),
+    // Closing or reloading the window: the browser asks only if something
+    // would be lost.
+    enableBeforeUnload: () => {
+      if (leaveAllowed.current) return false;
+      if (savingRef.current) return true;
+      if (!keeper) return dirty;
+      return !keeper.flush() || visualPending;
+    },
   });
 
   useEffect(() => {
@@ -284,10 +396,24 @@ export function useAssignmentDraft({
     }
   }
 
-  async function save() {
+  /** Open Answers & rubric, saving first if there is anything to save. When
+   * saving fails the page stays, and `error` says why. */
+  async function openAnswers() {
+    if (assignmentId && !dirty) {
+      await router.navigate({
+        to: '/assignments/$assignmentId',
+        params: { assignmentId },
+      });
+      return;
+    }
+    await save('answers');
+  }
+
+  /** Save the key. `next` is the page to open once it is saved; without it a
+   * new assignment opens its Outline and a saved one stays where it is. */
+  async function save(next?: 'answers') {
     if (
       !valid ||
-      readOnly ||
       (overview && !dirty) ||
       reading ||
       savingRef.current ||
@@ -311,6 +437,8 @@ export function useAssignmentDraft({
         return;
       }
       leaveAllowed.current = true;
+      // Created: there is no unfinished assignment to offer any more.
+      keeper?.finish();
       if (overview) setOriginalSource(source);
       else setSaved(assignment);
       try {
@@ -326,12 +454,22 @@ export function useAssignmentDraft({
         await queryClient.cancelQueries({
           queryKey: ['assignments', assignment.id],
         });
+        // Everything read of the assignment is out of date: saving the key also
+        // makes its outline and the pages per student of its scans again.
         queryClient.removeQueries({ queryKey: ['assignments', assignment.id] });
+        void queryClient.invalidateQueries({
+          queryKey: ['assignment-summaries'],
+        });
         await queryClient.invalidateQueries({
           queryKey: assignmentsQuery.queryKey,
           exact: true,
         });
-        if (overview) {
+        if (next === 'answers') {
+          await router.navigate({
+            to: '/assignments/$assignmentId',
+            params: { assignmentId: assignment.id },
+          });
+        } else if (overview) {
           await router.invalidate();
           setSaveMessage('Changes saved.');
         } else {
@@ -365,7 +503,6 @@ export function useAssignmentDraft({
     visualBaseline,
     valid,
     dirty,
-    readOnly,
     markdownErrorLine,
     visualFailure,
     mode,
@@ -387,6 +524,14 @@ export function useAssignmentDraft({
     saveMessage,
     error,
     save,
+    openAnswers,
+    /** Begin with the blank assignment `text`, which is not yet a draft. */
+    start: (text: string) => {
+      keeper?.start(text);
+      edit(text);
+    },
+    draftStatus,
+    leaveQuestion,
     allowLeave: () => {
       leaveAllowed.current = true;
     },

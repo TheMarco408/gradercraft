@@ -10,7 +10,7 @@ use super::{
     add_batch, check_upload, coordinate, get, list_batches, save_changed,
 };
 use crate::course::Course;
-use crate::crop::crop_inputs;
+use crate::crop::{check_has_no_paper, crop_inputs};
 use crate::page_match::{check_group, submission_warnings};
 use crate::scan_setup;
 use crate::submissions::SubmissionError;
@@ -78,7 +78,20 @@ pub enum Whose<'a> {
     Unknown,
 }
 
+/// What a person says about one paper they add.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PaperMarks {
+    /// It was turned in late.
+    pub late: bool,
+    /// Add it even if the chosen student already has a submission.
+    pub additional: bool,
+}
+
 /// Add a PDF that is one student's whole paper, and make the submission.
+///
+/// Refused when the chosen or matched student already has a submission (unless
+/// `marks.additional` is set) or has a paper still waiting, and when this same
+/// PDF was uploaded before.
 pub fn accept_paper(
     course: &Course,
     assignment_id: &str,
@@ -86,6 +99,7 @@ pub fn accept_paper(
     filename: &str,
     whose: Whose<'_>,
     version: Option<&str>,
+    marks: PaperMarks,
 ) -> Result<(ScanBatch, ScanJob), ScanError> {
     let student_id = match whose {
         Whose::Chosen(id) | Whose::Matched(id) => Some(id),
@@ -96,6 +110,10 @@ pub fn accept_paper(
     super::require_assignment(course, assignment_id)?;
     let student: Option<ScanStudent> =
         crop_inputs(course, assignment_id, version, student_id)?.student;
+    // Nothing is ever replaced: a second paper needs the person's say-so.
+    if let Some(student) = student.as_ref().filter(|_| !marks.additional) {
+        check_has_no_paper(course, assignment_id, student)?;
+    }
     let waiting = student.is_some()
         && list_batches(course, assignment_id)?.iter().any(|batch| {
             batch.status != ScanStatus::Removed
@@ -128,6 +146,8 @@ pub fn accept_paper(
         assignment_version: version.map(str::to_string),
         student,
         student_matched: matches!(whose, Whose::Matched(_)),
+        late: marks.late,
+        additional: marks.additional,
         ..ScanGroup::of((1..=batch.page_count as u32).map(PageSelection::plain))
     }];
     batch.assignment_version = version.map(str::to_string);
@@ -263,6 +283,8 @@ impl ScanGroup {
             student: None,
             student_matched: false,
             removed_submission: None,
+            late: false,
+            additional: false,
         }
     }
 
@@ -290,11 +312,9 @@ impl PageSelection {
 /// Check a group's length and its pages against the printed assignment;
 /// with `reorder`, put pages that are only out of order right.
 pub(super) fn check_new_group(group: &mut ScanGroup, batch: &ScanBatch, reorder: bool) {
-    group.scan_warnings = submission_warnings(
-        group.pages.len(),
-        batch.pages_per_submission.map(|pages| pages as usize),
-    );
-    let check = check_group(&group.numbers(), &batch.template_scores, reorder);
+    let expected = batch.pages_per_submission.map(|pages| pages as usize);
+    group.scan_warnings = submission_warnings(group.pages.len(), expected);
+    let check = check_group(&group.numbers(), &batch.template_scores, expected, reorder);
     let place: HashMap<u32, usize> = check.pages.iter().copied().zip(0..).collect();
     group
         .pages

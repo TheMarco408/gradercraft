@@ -41,20 +41,25 @@ impl Rect {
     pub fn height(&self) -> f64 {
         self.y1 - self.y0
     }
+
+    /// The same rectangle `dy` points lower.
+    pub fn moved_down(&self, dy: f64) -> Rect {
+        Rect::new(self.x0, self.y0 + dy, self.x1, self.y1 + dy)
+    }
 }
 
-/// A picture to draw: a PNG or JPEG file, or the first page of a PDF.
+/// A picture to draw: a PNG or JPEG file, or one page of a PDF (from 0).
 #[derive(Clone)]
 pub enum Picture {
     Raster(Image),
-    PdfPage(PdfDocument),
+    PdfPage(PdfDocument, usize),
 }
 
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Picture::Raster(_) => f.write_str("Picture::Raster"),
-            Picture::PdfPage(_) => f.write_str("Picture::PdfPage"),
+            Picture::PdfPage(..) => f.write_str("Picture::PdfPage"),
         }
     }
 }
@@ -75,7 +80,7 @@ impl Picture {
                 return Err(format!("The image {name} is empty."));
             }
             let aspect = f64::from(h) / f64::from(w);
-            return Ok((Picture::PdfPage(PdfDocument::new(Arc::new(pdf))), aspect));
+            return Ok((Picture::PdfPage(PdfDocument::new(Arc::new(pdf)), 0), aspect));
         }
         let data: krilla::Data = Arc::new(bytes.clone()).into();
         let image = if lower.ends_with(".png") {
@@ -170,6 +175,39 @@ impl PageOps {
 
     pub fn rect(&mut self, rect: Rect, fill: Option<Color>, stroke: Option<(Color, f64)>) {
         self.ops.push(Op::Rect { rect, fill, stroke });
+    }
+
+    /// The highest and lowest point anything on the page reaches; `None` for
+    /// an empty page. Text is taken from the top of its letters to a little
+    /// below its baseline.
+    pub fn vertical_bounds(&self) -> Option<(f64, f64)> {
+        self.ops
+            .iter()
+            .map(|op| match op {
+                Op::Text { y, size, .. } => (y - size, y + size * 0.25),
+                Op::Line { y0, y1, .. } => (y0.min(*y1), y0.max(*y1)),
+                Op::Rect { rect, .. } | Op::Image { rect, .. } => (rect.y0, rect.y1),
+                Op::ClippedImage { clip, .. } => (clip.y0, clip.y1),
+            })
+            .reduce(|(top, bottom), (y0, y1)| (top.min(y0), bottom.max(y1)))
+    }
+
+    /// Move everything on the page `dy` points down.
+    pub fn move_down(&mut self, dy: f64) {
+        for op in &mut self.ops {
+            match op {
+                Op::Text { y, .. } => *y += dy,
+                Op::Line { y0, y1, .. } => {
+                    *y0 += dy;
+                    *y1 += dy;
+                }
+                Op::Rect { rect, .. } | Op::Image { rect, .. } => *rect = rect.moved_down(dy),
+                Op::ClippedImage { rect, clip, .. } => {
+                    *rect = rect.moved_down(dy);
+                    *clip = clip.moved_down(dy);
+                }
+            }
+        }
     }
 
     /// Every text op's string, in order: what a reader of the page would read.
@@ -330,7 +368,7 @@ pub fn render_pdf(
                         .push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
                     match picture {
                         Picture::Raster(image) => surface.draw_image(image.clone(), size),
-                        Picture::PdfPage(pdf) => surface.draw_pdf_page(pdf, size, 0),
+                        Picture::PdfPage(pdf, index) => surface.draw_pdf_page(pdf, size, *index),
                     }
                     surface.pop();
                     surface.pop();
@@ -344,7 +382,7 @@ pub fn render_pdf(
                         .push_transform(&Transform::from_translate(rect.x0 as f32, rect.y0 as f32));
                     match picture {
                         Picture::Raster(image) => surface.draw_image(image.clone(), size),
-                        Picture::PdfPage(pdf) => surface.draw_pdf_page(pdf, size, 0),
+                        Picture::PdfPage(pdf, index) => surface.draw_pdf_page(pdf, size, *index),
                     }
                     surface.pop();
                 }

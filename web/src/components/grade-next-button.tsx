@@ -11,6 +11,10 @@ import { parseAiDraft } from '@/lib/ai-draft';
 import { Button } from './ui/button';
 import { Kbd } from './ui/kbd';
 
+/** At the end of the bar's second row, or as wide as a very narrow bar allows.
+ * `@` sizes are those of the bar, which the Grade page makes a container. */
+const place = 'ms-auto @max-md:flex-1';
+
 /** The button for the open `answer`. `onNextUngraded` opens the next
  * student's ungraded answer to this question, and `onNextQuestion` the next
  * question once this one is all graded; each is undefined when there is
@@ -33,7 +37,7 @@ export function GradeNextButton({
   if (aiDraft !== null && !aiDraft.reviewed)
     return (
       <Button
-        className="max-sm:flex-1"
+        className={place}
         disabled={navigating}
         onClick={onConfirmAndNext}
         aria-keyshortcuts={shortcutAria('saveAndNext')}
@@ -45,7 +49,7 @@ export function GradeNextButton({
   if (onNextUngraded)
     return (
       <Button
-        className="max-sm:flex-1"
+        className={place}
         disabled={navigating}
         onClick={onNextUngraded}
         aria-keyshortcuts={shortcutAria('nextUngraded')}
@@ -56,18 +60,14 @@ export function GradeNextButton({
     );
   if (onNextQuestion)
     return (
-      <Button
-        className="max-sm:flex-1"
-        disabled={navigating}
-        onClick={onNextQuestion}
-      >
+      <Button className={place} disabled={navigating} onClick={onNextQuestion}>
         Next question{' '}
         {shortcut('nextQuestion') && <Kbd>{shortcut('nextQuestion')}</Kbd>}
       </Button>
     );
   return (
     <Button
-      className="max-sm:flex-1"
+      className={place}
       disabled
       title="No other ungraded responses to this question"
     >

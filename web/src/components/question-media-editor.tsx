@@ -289,6 +289,7 @@ function ImageRow({
             type="button"
             variant="ghost"
             size="icon"
+            data-tone="red"
             disabled={disabled}
             aria-label={`Remove ${label.toLowerCase()}`}
             title="Remove picture"
@@ -438,6 +439,7 @@ function CodeField({
           type="button"
           variant="ghost"
           size="sm"
+          data-tone="red"
           disabled={disabled}
           onClick={onRemove}
         >

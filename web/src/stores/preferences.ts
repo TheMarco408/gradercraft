@@ -10,6 +10,7 @@ export type Preferences = {
   gradingShortcuts: boolean;
   gradingStart: GradingStart;
   gradingLayout: GradingLayout;
+  gradingView: GradingView;
   /** Split layout: the question's share of the width, in percent. */
   gradingSplitColumn: number;
   /** Split layout: the top half's share of the height, in percent. */
@@ -18,6 +19,8 @@ export type Preferences = {
   gradingSideWidth: number;
   gradingBindings: GradingBindings;
   editorWidth: number;
+  /** Outline, side by side: the questions' share of the width, in percent. */
+  outlineQuestionsWidth: number;
   editorMode: 'visual' | 'markdown';
   sidebarWidth: number;
   sidebarExpanded: boolean;
@@ -42,6 +45,11 @@ export type GradingStart = (typeof gradingStarts)[number];
 export const gradingLayouts = ['side', 'split'] as const;
 export type GradingLayout = (typeof gradingLayouts)[number];
 
+/** What Grade shows of the student's work: the picture cut for the question,
+ * or every page of the paper. */
+export const gradingViews = ['answer', 'paper'] as const;
+export type GradingView = (typeof gradingViews)[number];
+
 /** The main-action color; red and amber never change with it. */
 export const accents = ['green', 'blue', 'purple', 'gray'] as const;
 export type Accent = (typeof accents)[number];
@@ -59,6 +67,13 @@ export const gradingPaneBounds = {
   gradingSideWidth: { min: 320, max: 800, default: 416 },
 } as const;
 
+/** How far the Outline page's divider can be moved: both sides stay usable. */
+export const outlineQuestionsBounds = {
+  min: 20,
+  max: 65,
+  default: 38,
+} as const;
+
 type Definition<T> = {
   storageKey: string;
   defaultValue: T;
@@ -66,7 +81,7 @@ type Definition<T> = {
   serialize: (value: T) => string;
 };
 
-/** A Grade page size, kept in this browser; one outside its bounds is ignored. */
+/** A pane size, kept in this browser; one outside its bounds is ignored. */
 function paneSize(
   storageKey: string,
   bounds: { min: number; max: number; default: number }
@@ -125,6 +140,13 @@ const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
       value === 'side' || value === 'split' ? value : undefined,
     serialize: (value) => value,
   },
+  gradingView: {
+    storageKey: 'gradercraft.grading-view',
+    defaultValue: 'answer',
+    parse: (value) =>
+      value === 'answer' || value === 'paper' ? value : undefined,
+    serialize: (value) => value,
+  },
   gradingSplitColumn: paneSize(
     'gradercraft.grading-split-column',
     gradingPaneBounds.gradingSplitColumn
@@ -168,6 +190,10 @@ const definitions: { [K in keyof Preferences]: Definition<Preferences[K]> } = {
     },
     serialize: String,
   },
+  outlineQuestionsWidth: paneSize(
+    'gradercraft.outline-questions-width',
+    outlineQuestionsBounds
+  ),
   editorMode: {
     storageKey: 'gradercraft.assignment-editor-mode',
     defaultValue: 'visual',
@@ -280,6 +306,12 @@ export function setPreference<K extends keyof Preferences>(
 export function switchGradingLayout() {
   const { gradingLayout } = usePreferences.getState();
   setPreference('gradingLayout', gradingLayout === 'split' ? 'side' : 'split');
+}
+
+/** Change between the answer and the full paper: what its shortcut does. */
+export function switchGradingView() {
+  const { gradingView } = usePreferences.getState();
+  setPreference('gradingView', gradingView === 'paper' ? 'answer' : 'paper');
 }
 
 // Absent when a component is rendered on the server (tests); defaults apply there.

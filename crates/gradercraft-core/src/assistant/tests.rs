@@ -789,3 +789,55 @@ fn accepting_with_a_link_in_place_of_the_hidden_folder_leaves_the_key_alone() {
     assert_eq!(assignments::source(&place.course, &place.id).unwrap(), key);
     assert!(!elsewhere.join("decisions.json").exists());
 }
+
+#[test]
+fn a_choice_question_without_a_correct_choice_waits_for_the_teacher() {
+    let mut place = place();
+    let key = KEY.replace(
+        "- (4 points) Why?\n  - **Correct**\n    - because\n",
+        "- (4 points) Why?\n  - **Choices**\n    - A) x\n    - B) y\n",
+    );
+    place.id = assignments::create(&place.course, &key).unwrap().id;
+    let paper = place.paper("Ann Leeson", "20451133", ["A", ""]);
+    assert_eq!(
+        copies::overview(&place.course, &place.id, &program())
+            .unwrap()
+            .unanswered,
+        1
+    );
+    let (_, folder) = place.copy(&MakeCopy::default());
+    let task = folder.task(&task_of(&folder, "q1", "A")).unwrap();
+    assert_eq!(task.status, TaskStatus::Waiting);
+    let shown = task.to_json();
+    assert_eq!(shown["correct_answers"], serde_json::json!([]));
+    assert!(
+        shown["notes"]
+            .to_string()
+            .contains("has not chosen the correct choice")
+    );
+    // Not counted as work left, and refused when graded all the same.
+    assert_eq!(folder.progress().unwrap().open, 1);
+    let refused = folder
+        .grade(&task.id, &["Incorrect".into()], 0.9, "", "")
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("no correct choice"),
+        "{refused}"
+    );
+    // A grade that reaches the course another way is refused there too.
+    let work = submissions::AgentGrades {
+        actor: "agent:copy".into(),
+        grades: vec![submissions::AgentGrade {
+            submission_id: paper,
+            question_id: "q1".into(),
+            rubric_labels: vec!["Incorrect".into()],
+            score_mode: ScoreMode::Rubric,
+            points_awarded: None,
+            analysis: String::new(),
+        }],
+        readings: vec![],
+    };
+    let done = submissions::merge_agent_work(&place.course, &place.id, &work).unwrap();
+    assert_eq!(done.outcomes[0].outcome, submissions::GradeOutcome::Refused);
+    assert_eq!(place.answer(paper, "q1").points_awarded, None);
+}

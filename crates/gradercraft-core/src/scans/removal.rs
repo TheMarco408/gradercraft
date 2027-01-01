@@ -123,6 +123,7 @@ struct Paper {
     original: String,
     version: Option<String>,
     source_key: String,
+    late: bool,
 }
 
 fn paper(
@@ -132,13 +133,14 @@ fn paper(
 ) -> Result<Option<Paper>, CourseError> {
     Ok(db
         .query_row(
-            "SELECT original, version, source_key FROM submissions WHERE assignment_id=?1 AND id=?2",
+            "SELECT original, version, source_key, late FROM submissions WHERE assignment_id=?1 AND id=?2",
             (assignment_id, submission_id),
             |row| {
                 Ok(Paper {
                     original: row.get(0)?,
                     version: row.get(1)?,
                     source_key: row.get(2)?,
+                    late: row.get(3)?,
                 })
             },
         )
@@ -222,23 +224,25 @@ fn note_history(
     Ok(actor)
 }
 
+/// Move a submission into `removed_submissions`. Returns whether it was marked
+/// late, or `None` when there is no such submission.
 fn set_aside(
     db: &Connection,
     assignment_id: &str,
     submission_id: i64,
     actor: Option<&str>,
     scan: Option<&ScanPlace>,
-) -> Result<bool, CourseError> {
+) -> Result<Option<bool>, CourseError> {
     let key = (assignment_id, submission_id);
     let Some(paper) = paper(db, assignment_id, submission_id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut snapshot = Map::new();
     snapshot.insert(
         "submission".into(),
         json!({
             "id": submission_id, "original": paper.original, "version": paper.version,
-            "source_key": paper.source_key,
+            "source_key": paper.source_key, "late": i64::from(paper.late),
         }),
     );
     let mut rows = |name: &str, columns: &[&str]| -> Result<(), CourseError> {
@@ -300,7 +304,7 @@ fn set_aside(
         key,
     )?;
     submission_event(db, assignment_id, submission_id)?;
-    Ok(true)
+    Ok(Some(paper.late))
 }
 
 /// `None` when it was put back; else why it cannot be.
@@ -363,10 +367,15 @@ fn put_back(
         )?;
         Ok(())
     };
+    let mut submission = snapshot["submission"].clone();
+    // A paper removed before submissions could be late has no mark saved.
+    if submission["late"].is_null() {
+        submission["late"] = json!(0);
+    }
     insert(
         "submissions",
-        &["original", "version", "source_key"],
-        &snapshot["submission"],
+        &["original", "version", "source_key", "late"],
+        &submission,
     )?;
     for (table, columns) in std::iter::once(("answers", &["question_id", "value"][..])).chain(KEPT)
     {
@@ -536,13 +545,16 @@ pub fn remove(
             .map(|page| (page.number, page.rotation))
             .collect(),
     });
-    if !course.write(|db| set_aside(db, assignment_id, submission_id, actor, scan.as_ref()))? {
-        return Err(no_submission());
-    }
+    let late = course
+        .write(|db| set_aside(db, assignment_id, submission_id, actor, scan.as_ref()))?
+        .ok_or_else(no_submission)?;
     if let Some((mut batch, index)) = found {
         let group = &mut batch.groups[index];
         group.submission_id = None;
         group.removed_submission = Some(submission_id);
+        // Making the submission again from these pages keeps the mark as it
+        // was last set.
+        group.late = late;
         group.error.clear();
         if batch.status != ScanStatus::Removed {
             batch.status = ScanStatus::Review;

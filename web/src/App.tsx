@@ -1,3 +1,7 @@
+/**
+ * The frame around every page: the sidebar, the breadcrumb row and the padding,
+ * with the scrolling each kind of page needs.
+ */
 import { workspaceBase } from '@/api/client';
 import type { CSSProperties, PropsWithChildren } from 'react';
 import { useMatchRoute, useRouterState } from '@tanstack/react-router';
@@ -15,6 +19,7 @@ import {
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { setPreference, usePreferences } from '@/stores/preferences';
 import { useSidebarWidth } from '@/stores/sidebar';
+import { useOutlineFullHeight } from '@/stores/outline-full-height';
 
 function MobileSidebarTrigger() {
   const { openMobile } = useSidebar();
@@ -31,6 +36,8 @@ function MobileSidebarTrigger() {
 export function App({ children }: PropsWithChildren) {
   const sidebarExpanded = usePreferences((state) => state.sidebarExpanded);
   const sidebarWidth = useSidebarWidth();
+  // Only ever on while the Outline page is showing.
+  const fullHeight = useOutlineFullHeight((state) => state.fullHeight);
   const { assignment, pathname } = useAssignmentNavigation();
   useHelpHotkey();
   const matchRoute = useMatchRoute();
@@ -38,6 +45,7 @@ export function App({ children }: PropsWithChildren) {
     Boolean(matchRoute({ to: '/assignments/new' })) ||
     (assignment &&
       (Boolean(matchRoute({ to: '/assignments/$assignmentId' })) ||
+        Boolean(matchRoute({ to: '/assignments/$assignmentId/questions' })) ||
         Boolean(matchRoute({ to: '/assignments/$assignmentId/outline' }))));
   const nothingToGrade = useRouterState({
     select: ({ matches }) =>
@@ -107,17 +115,21 @@ export function App({ children }: PropsWithChildren) {
           }
         >
           <div
-            className={
+            className={cn(
               !standalone
                 ? `mx-auto w-full max-w-[90rem] px-4 pt-4 ${overview ? 'flex h-full min-h-0 flex-col overflow-hidden' : scrollingTable ? 'flex h-full min-h-0 flex-col overflow-hidden pb-4 md:pb-8' : grading ? 'pb-16 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:overflow-hidden lg:pb-4' : scans || courses || nothingToGrade ? 'flex flex-1 flex-col pb-4 md:pb-8' : 'pb-16'} focus:outline-none sm:px-8 md:pt-8`
-                : 'mx-auto w-full max-w-[90rem] px-4 pt-8 pb-16 focus:outline-none sm:px-8 lg:px-14'
-            }
+                : 'mx-auto w-full max-w-[90rem] px-4 pt-8 pb-16 focus:outline-none sm:px-8 lg:px-14',
+              // Less space on top; the sides stay, so the template keeps its
+              // width and therefore its zoom and scroll position.
+              fullHeight && 'pt-2 md:pt-2'
+            )}
             id="content"
             tabIndex={-1}
           >
             {!standalone && (
               <div
-                className={cn('mb-4 flex min-w-0 shrink-0 items-center gap-2')}
+                hidden={fullHeight}
+                className="mb-4 flex min-w-0 shrink-0 items-center gap-2"
               >
                 <MobileSidebarTrigger />
                 <CourseBreadcrumb />

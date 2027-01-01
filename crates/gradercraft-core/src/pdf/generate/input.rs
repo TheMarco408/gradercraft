@@ -35,6 +35,8 @@ pub struct PartInput {
     pub points: Points,
     pub prompt: String,
     pub choices: Vec<ChoiceInput>,
+    /// Print "Select all that apply." under the question's text.
+    pub select_all: bool,
     pub media: Media,
     /// Writing space in ruled lines.
     pub space: Option<u32>,
@@ -46,6 +48,8 @@ pub struct QuestionInput {
     pub points: Points,
     pub prompt: String,
     pub choices: Vec<ChoiceInput>,
+    /// Print "Select all that apply." under the question's text.
+    pub select_all: bool,
     pub answer_hint: String,
     pub subquestions: Vec<PartInput>,
     pub media: Media,
@@ -61,6 +65,7 @@ impl QuestionInput {
             points,
             prompt: prompt.trim().to_string(),
             choices: Vec::new(),
+            select_all: false,
             answer_hint: String::new(),
             subquestions: Vec::new(),
             media: Media::default(),
@@ -80,33 +85,39 @@ fn check_lines(context: &str, lines: u32) -> Result<(), GenerateError> {
     }
 }
 
+/// Finds and opens one picture of the answer key.
+pub(super) fn load_image(
+    image: &crate::qa::QaImage,
+    resolve: Option<ImageResolver<'_>>,
+) -> Result<LoadedImage, GenerateError> {
+    let resolve = resolve.ok_or_else(|| {
+        GenerateError::Invalid(
+            "This answer key has images, but no folder to find them in.".to_string(),
+        )
+    })?;
+    let bytes = resolve(&image.src).map_err(GenerateError::Invalid)?;
+    let name = image.src.rsplit(['/', '\\']).next().unwrap_or(&image.src);
+    let (picture, aspect) = Picture::load(name, bytes).map_err(GenerateError::Invalid)?;
+    Ok(LoadedImage {
+        picture,
+        aspect,
+        width_percent: f64::from(image.width),
+        draw: image.draw,
+    })
+}
+
+/// A question's or part's code and pictures.
 fn load_media(
     item_code: Option<&str>,
     images: &[crate::qa::QaImage],
     resolve: Option<ImageResolver<'_>>,
 ) -> Result<Media, GenerateError> {
-    let mut loaded = Vec::new();
-    if !images.is_empty() {
-        let resolve = resolve.ok_or_else(|| {
-            GenerateError::Invalid(
-                "This answer key has images, but no folder to find them in.".to_string(),
-            )
-        })?;
-        for image in images {
-            let bytes = resolve(&image.src).map_err(GenerateError::Invalid)?;
-            let name = image.src.rsplit(['/', '\\']).next().unwrap_or(&image.src);
-            let (picture, aspect) = Picture::load(name, bytes).map_err(GenerateError::Invalid)?;
-            loaded.push(LoadedImage {
-                picture,
-                aspect,
-                width_percent: f64::from(image.width),
-                draw: image.draw,
-            });
-        }
-    }
     Ok(Media {
         code: item_code.unwrap_or_default().to_string(),
-        images: loaded,
+        images: images
+            .iter()
+            .map(|image| load_image(image, resolve))
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -126,6 +137,12 @@ fn choices(source: &[crate::qa::QaChoice]) -> Result<Vec<ChoiceInput>, GenerateE
             })
         })
         .collect()
+}
+
+/// Whether to print "Select all that apply.": for a question marked so whose
+/// text does not already say it.
+fn asks_for_all(select_all: bool, prompt: &str) -> bool {
+    select_all && !prompt.to_lowercase().contains("select all that apply")
 }
 
 /// The hint printed in a free-response question whose answer is a number.
@@ -174,6 +191,7 @@ fn part(
         points: sub.points,
         prompt: sub.prompt.trim().to_string(),
         choices: choices(&sub.choices)?,
+        select_all: asks_for_all(sub.select_all, &sub.prompt),
         media: load_media(
             sub.code.as_ref().map(|c| c.text.as_str()),
             &sub.images,
@@ -234,6 +252,7 @@ pub fn template_questions(
             points: question.points,
             prompt: question.prompt.trim().to_string(),
             choices: choices(&question.choices)?,
+            select_all: asks_for_all(question.select_all, &question.prompt),
             answer_hint,
             subquestions,
             media: load_media(

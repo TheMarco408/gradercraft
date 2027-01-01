@@ -2,7 +2,7 @@
 //! and showing a course's folder. A fact that cannot be read is `None`, so
 //! the page always loads.
 
-use crate::course::DATABASE;
+use crate::course::{BACKUPS, DATABASE};
 use crate::course_folder::{home_relative, resolved};
 use crate::course_service::OWN_FOLDER;
 use crate::registry::user_home;
@@ -203,7 +203,10 @@ fn part<'a>(found: &'a mut CourseFiles, relative: &Path) -> &'a mut u64 {
         .map(|c| c.as_os_str().to_string_lossy())
         .collect();
     match parts.first().map(AsRef::as_ref) {
-        Some(name) if name.starts_with("workspace.sqlite3") => &mut found.database_bytes,
+        // The database, and its copies from before each layout upgrade.
+        Some(name) if name.starts_with("workspace.sqlite3") || name == BACKUPS => {
+            &mut found.database_bytes
+        }
         Some("assets") => &mut found.files_bytes,
         Some("feedback") => &mut found.feedback_bytes,
         Some("assignments") if parts.iter().any(|p| p == "scans") => &mut found.scans_bytes,
@@ -288,6 +291,18 @@ mod tests {
         assert!(found.database_bytes > 0);
         assert_eq!(found.total_bytes, found.database_bytes + 65);
         assert_eq!((found.assignments, found.submissions), (1, 0));
+    }
+
+    #[test]
+    fn copies_from_before_an_upgrade_count_as_the_database() {
+        let mut found = CourseFiles::default();
+        let copy = Path::new(BACKUPS).join("workspace-layout-22-2026-12-25.sqlite3");
+        *part(&mut found, &copy) += 40;
+        *part(
+            &mut found,
+            Path::new(DATABASE).file_name().unwrap().as_ref(),
+        ) += 2;
+        assert_eq!(found.database_bytes, 42);
     }
 
     #[test]

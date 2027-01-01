@@ -1,14 +1,15 @@
+/**
+ * Reading an answer key question by question: finding one, listing them for
+ * "Add standard rubrics", applying imported answers and valuing rubric items.
+ */
 import type {
   AnswerField,
-  KeyProblem,
   QAPreview,
   QuestionEdit,
   RubricItem,
 } from '@/api/queries';
 import type { Credit } from '@/lib/grading';
-import { plainText } from '@/lib/rich-text';
 import { questionDraft } from '@/lib/question-draft';
-import { rescaleRubric } from '@/lib/rubric-points';
 
 type Question = QAPreview['document']['questions'][number];
 type Part = NonNullable<Question['subquestions']>[number];
@@ -46,7 +47,7 @@ export function findKeyItem(
   return null;
 }
 
-/** One line of the table: a gradable question or part. */
+/** A gradable question or part. */
 export type KeyRow = {
   /** Unique across versions. */
   key: string;
@@ -54,58 +55,29 @@ export type KeyRow = {
   version: string | null;
   /** "1", "3a", "B · 2": what the question is called on the page. */
   number: string;
-  title: string;
   points: number;
   choices: AnswerField['choices'];
   answers: string[];
   rubric: RubricItem[];
-  /** What `check_key` says about it. */
-  problems: string[];
 };
-
-const TITLE_LENGTH = 80;
-
-/** The first line of a prompt as printed, shortened. */
-export function shortTitle(prompt: string): string {
-  const text =
-    plainText(prompt)
-      .split('\n')
-      .find((line) => line.trim()) ?? '';
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > TITLE_LENGTH
-    ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…`
-    : line;
-}
 
 export function rowKey(questionId: string, version: string | null) {
   return `${version ?? ''}/${questionId}`;
 }
 
-/** The table's rows, in the order of the answer key. */
-export function keyRows(
-  qa: QAPreview,
-  fields: AnswerField[],
-  problems: KeyProblem[]
-): KeyRow[] {
+/** Every gradable question and part, in the order of the answer key. */
+export function keyRows(qa: QAPreview, fields: AnswerField[]): KeyRow[] {
   return fields.map((field) => {
     const found = findKeyItem(qa, field.question_id, field.version ?? null);
-    const key = rowKey(field.question_id, field.version ?? null);
     return {
-      key,
+      key: rowKey(field.question_id, field.version ?? null),
       questionId: field.question_id,
       version: field.version ?? null,
       number: field.label,
-      title: shortTitle(field.prompt),
       points: field.points,
       choices: field.choices,
       answers: field.answers,
       rubric: found?.item.rubric ?? [],
-      problems: problems
-        .filter(
-          (problem) =>
-            rowKey(problem.question_id, problem.version ?? null) === key
-        )
-        .map((problem) => problem.message),
     };
   });
 }
@@ -150,38 +122,20 @@ export function answersEdit(
   };
 }
 
-/** The edits that give a question or part these points, with its rubric
- * rescaled as in the visual editor. A question that states its own total
- * follows its parts. */
-export function pointsEdits(
-  { item, parent }: KeyItem,
-  version: string | null,
-  points: number
-): QuestionEdit[] {
-  const edit = questionDraft(item, version ?? '');
-  const edits = [
-    {
-      ...edit,
-      points,
-      rubric: rescaleRubric(edit.rubric, edit.points, points),
-    },
-  ];
-  if (parent?.points) {
-    const total = (parent.subquestions ?? []).reduce(
-      (sum, part) => sum + (part.id === item.id ? points : part.points),
-      0
-    );
-    edits.push({ ...questionDraft(parent, version ?? ''), points: total });
-  }
-  return edits;
-}
-
 const EPSILON = 1e-6;
 
-/** An item's points; an item split into criteria is worth their sum. */
-const worth = (item: RubricItem): number =>
-  item.points_delta ??
-  (item.subitems ?? []).reduce((sum, child) => sum + worth(child), 0);
+/** An item's points. One split into criteria is worth their sum, except that a
+ * group with one choice counts only its largest criterion. */
+export function worth(item: RubricItem): number {
+  if (item.points_delta != null) return item.points_delta;
+  const parts = (item.subitems ?? []).map(worth);
+  return item.pick_one
+    ? parts.reduce(
+        (most, part) => (Math.abs(part) > Math.abs(most) ? part : most),
+        0
+      )
+    : parts.reduce((sum, part) => sum + part, 0);
+}
 
 /** How much an item of this rubric is worth, for the Modern style's colors
  * (the same bands as `rubricItemCredit` in the grade panel). */

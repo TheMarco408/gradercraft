@@ -10,9 +10,12 @@ use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::media::{QaCode, QaImage};
+use super::media::{QaCode, QaImage, QaPlacedImage};
 use super::points::Points;
 use super::scoring::{RubricOptionKind, RubricSelectionMode};
+
+/// The most extra answer pages an assignment may have.
+pub const MAX_BLANK_PAGES: u32 = 20;
 
 /// The longest writing space a question may ask for; a letter page holds about 30.
 pub const MAX_SPACE_LINES: u32 = 60;
@@ -152,11 +155,25 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for OrderedMap<V> {
     }
 }
 
+/// Whether a yes/no field has its usual value "no", so JSON leaves it out and
+/// a key that does not use it reads and hashes as it always did.
+fn is_no(value: &bool) -> bool {
+    !*value
+}
+
 /// One line of a rubric: a category (Correct, Partially Correct, Incorrect,
-/// Bonus) or a criterion under one.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Bonus), a criterion under one, or a named group of criteria under
+/// Partially Correct.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct QaRubricItem {
     pub label: String,
+    /// This item is a group, such as Syntax: `label` is its name, `subitems`
+    /// are its criteria, and it has no points of its own.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub group: bool,
+    /// At most one criterion of this group may be chosen for an answer.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub pick_one: bool,
     // Clients may leave these out.
     #[serde(default)]
     pub points_delta: Option<f64>,
@@ -170,6 +187,34 @@ pub struct QaRubricItem {
     pub source_line: SourceLine,
 }
 
+impl QaRubricItem {
+    /// What a grader can choose under this item: its criteria, with those of
+    /// its groups in their place. Empty for an item without criteria.
+    pub fn criteria(&self) -> impl Iterator<Item = &QaRubricItem> {
+        self.subitems.iter().flat_map(|item| {
+            // A criterion stands for itself, a group for what is in it.
+            let (own, grouped) = if item.group {
+                (None, item.subitems.as_slice())
+            } else {
+                (Some(item), &[][..])
+            };
+            own.into_iter().chain(grouped)
+        })
+    }
+
+    /// [`Self::criteria`], to change them.
+    pub fn criteria_mut(&mut self) -> impl Iterator<Item = &mut QaRubricItem> {
+        self.subitems.iter_mut().flat_map(|item| {
+            let (own, grouped) = if item.group {
+                (None, item.subitems.as_mut_slice())
+            } else {
+                (Some(item), &mut [][..])
+            };
+            own.into_iter().chain(grouped)
+        })
+    }
+}
+
 /// A rubric option as the grading sidebar lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QaRubricFlatOption {
@@ -178,6 +223,12 @@ pub struct QaRubricFlatOption {
     pub kind: RubricOptionKind,
     pub selection_mode: RubricSelectionMode,
     pub default_comment: Option<String>,
+    /// The group this criterion is in; left out for one in no group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Only one criterion of its group may be chosen.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub pick_one: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,8 +246,15 @@ pub struct QaSubquestion {
     pub label: Option<String>,
     pub answers: Vec<String>,
     pub choices: Vec<QaChoice>,
+    /// The correct choice, when there is exactly one. A choice question with
+    /// neither this nor `correct_choice_labels` has no correct choice yet.
     pub correct_choice_label: Option<String>,
+    /// The correct choices, when there are several or `select_all` is set.
     pub correct_choice_labels: Vec<String>,
+    /// Marked "select all that apply", which is printed with the question.
+    /// Left out of JSON when it is not, so other keys stay as they were.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub select_all: bool,
     pub rubric: Vec<QaRubricItem>,
     pub images: Vec<QaImage>,
     pub code: Option<QaCode>,
@@ -220,8 +278,15 @@ pub struct QaQuestion {
     pub points: Points,
     pub answers: Vec<String>,
     pub choices: Vec<QaChoice>,
+    /// The correct choice, when there is exactly one. A choice question with
+    /// neither this nor `correct_choice_labels` has no correct choice yet.
     pub correct_choice_label: Option<String>,
+    /// The correct choices, when there are several or `select_all` is set.
     pub correct_choice_labels: Vec<String>,
+    /// Marked "select all that apply", which is printed with the question.
+    /// Left out of JSON when it is not, so other keys stay as they were.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub select_all: bool,
     pub rubric: Vec<QaRubricItem>,
     pub images: Vec<QaImage>,
     pub code: Option<QaCode>,
@@ -295,6 +360,153 @@ pub struct QaDocument {
     pub questions_start_page: u32,
     pub date: Option<String>,
     pub time_limit: Option<String>,
+    // What follows is left out of JSON while a key does not use it.
+    /// Whether the date is printed; when false it is only kept.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub show_date: bool,
+    /// Whether the time limit is printed; when false it is only kept.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub show_time_limit: bool,
+    /// Text printed above the title; may have several lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// A picture printed above the title and the heading text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_image: Option<QaImage>,
+    /// Text printed right below the title; may have several lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// A picture printed by the instructions, and on which side of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_image: Option<QaPlacedImage>,
+    /// Extra answer pages printed after the questions.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub blank_pages: u32,
+    /// How the pages are numbered at the bottom.
+    #[serde(default, skip_serializing_if = "PageNumbers::is_default")]
+    pub page_numbers: PageNumbers,
+    /// One line of text printed at the bottom of every page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<String>,
+    /// The PDF whose pages are printed at the very end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_sheet: Option<String>,
+    /// Where students write their name and ID on page 1.
+    #[serde(default, skip_serializing_if = "NamePosition::is_default")]
+    pub name_position: NamePosition,
+    /// Whether page 1 holds only the title, name lines and instructions, so
+    /// that the questions start on page 2.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cover_page: bool,
+}
+
+/// Where the Name and Student ID lines are printed on page 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NamePosition {
+    /// Centered under the title: what a key that says nothing prints.
+    #[default]
+    Center,
+    /// In the top left corner.
+    Left,
+    /// In the top right corner.
+    Right,
+}
+
+impl NamePosition {
+    /// The word the answer key uses.
+    pub fn name(self) -> &'static str {
+        match self {
+            NamePosition::Center => "center",
+            NamePosition::Left => "left",
+            NamePosition::Right => "right",
+        }
+    }
+
+    /// The choice written as `name`; `None` when it is not one of them.
+    pub fn from_name(name: &str) -> Option<NamePosition> {
+        [Self::Center, Self::Left, Self::Right]
+            .into_iter()
+            .find(|position| position.name() == name)
+    }
+
+    /// Whether this is the usual choice, so it is not written anywhere.
+    pub fn is_default(&self) -> bool {
+        *self == NamePosition::Center
+    }
+}
+
+/// How the pages of a printed assignment are numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNumbers {
+    /// The number alone, such as "3": what a key that says nothing prints.
+    #[default]
+    Number,
+    /// "Page 3".
+    Page,
+    /// "Page 3 of 5".
+    PageOf,
+    /// No page number.
+    None,
+}
+
+impl PageNumbers {
+    /// The word the answer key and the printed footer's settings use.
+    pub fn name(self) -> &'static str {
+        match self {
+            PageNumbers::Number => "number",
+            PageNumbers::Page => "page",
+            PageNumbers::PageOf => "page_of",
+            PageNumbers::None => "none",
+        }
+    }
+
+    /// The choice written as `name`; `None` when it is not one of them.
+    pub fn from_name(name: &str) -> Option<PageNumbers> {
+        [Self::Number, Self::Page, Self::PageOf, Self::None]
+            .into_iter()
+            .find(|numbers| numbers.name() == name)
+    }
+
+    /// Whether this is the usual choice, so it is not written anywhere.
+    pub fn is_default(&self) -> bool {
+        *self == PageNumbers::Number
+    }
+}
+
+/// The most characters of the footer line.
+pub const MAX_KEY_FOOTER: usize = 120;
+
+/// A date and a time limit are printed unless the key says otherwise.
+fn yes() -> bool {
+    true
+}
+
+/// Whether a yes/no field has its usual value "yes", so JSON leaves it out.
+fn is_yes(value: &bool) -> bool {
+    *value
+}
+
+/// Whether a count is 0, so JSON leaves it out.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+impl QaDocument {
+    /// The date to print: `None` when there is none or it is hidden.
+    pub fn printed_date(&self) -> Option<&str> {
+        self.date
+            .as_deref()
+            .filter(|text| self.show_date && !text.trim().is_empty())
+    }
+
+    /// The time limit to print: `None` when there is none or it is hidden.
+    pub fn printed_time_limit(&self) -> Option<&str> {
+        self.time_limit
+            .as_deref()
+            .filter(|text| self.show_time_limit && !text.trim().is_empty())
+    }
 }
 
 /// A question or a part, for the lookups that return either.
@@ -359,6 +571,22 @@ impl<'a> QaItem<'a> {
             QaItem::Question(q) => &q.correct_choice_labels,
             QaItem::Subquestion(s) => &s.correct_choice_labels,
         }
+    }
+
+    /// Whether the question is marked "select all that apply".
+    pub fn select_all(&self) -> bool {
+        match self {
+            QaItem::Question(q) => q.select_all,
+            QaItem::Subquestion(s) => s.select_all,
+        }
+    }
+
+    /// Whether this is a choice question whose correct choice is not chosen
+    /// yet. Nothing can score it until it is.
+    pub fn awaits_choice(&self) -> bool {
+        !self.choices().is_empty()
+            && self.correct_choice_label().is_none()
+            && self.correct_choice_labels().is_empty()
     }
 
     pub fn rubric(&self) -> &'a [QaRubricItem] {

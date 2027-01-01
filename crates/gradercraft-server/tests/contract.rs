@@ -1784,6 +1784,45 @@ async fn a_draft_is_previewed_with_notes_or_refused_with_where() {
     );
 }
 
+/// The web editor marks a question select all, without a correct choice, and
+/// the key check of the saved assignment says that it is still open.
+#[tokio::test]
+async fn select_all_without_an_answer_is_kept_and_pointed_out() {
+    let scratch = Scratch::new(None);
+    let key =
+        "---\ntitle: Quiz\n---\n\n- (2 points) Primes\n  - **Choices**\n    - A) 2\n    - B) 4\n";
+    let (base, one, _) = assignment_with(&scratch, key).await;
+    let (_, qa) = call(&scratch, "GET", &format!("{one}/qa"), None).await;
+    let question = &qa["document"]["questions"][0];
+    // Left out while it is not set, as in keys written before it existed.
+    assert_eq!(question.get("select_all"), None);
+    let mut edit = serde_json::json!({ "select_all": true });
+    for field in ["source_line", "prompt", "points", "answers", "rubric"] {
+        edit[field] = question[field].clone();
+    }
+    edit["rubric"] = serde_json::json!([]);
+    let (status, result) = call(
+        &scratch,
+        "POST",
+        &format!("{base}/drafts/edit"),
+        Some(serde_json::json!({ "qa_markdown": key, "edits": [edit] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let edited = &result["preview"]["document"]["questions"][0];
+    assert_eq!(edited["select_all"], true);
+    assert_eq!(edited["correct_choice_labels"], serde_json::json!([]));
+    let (_, check) = call(&scratch, "GET", &format!("{one}/key-check"), None).await;
+    let problem = &check["problems"][0];
+    assert_eq!(problem["question_id"], "q1");
+    assert!(
+        problem["message"]
+            .as_str()
+            .unwrap()
+            .contains("no correct choice yet")
+    );
+}
+
 #[tokio::test]
 async fn an_edit_comes_back_with_its_preview_or_why_it_does_not_read() {
     let scratch = Scratch::new(None);
@@ -1924,6 +1963,41 @@ async fn an_edit_comes_back_with_its_preview_or_why_it_does_not_read() {
 }
 
 #[tokio::test]
+async fn a_drafts_pdf_and_layout_answer_in_either_order() {
+    let scratch = Scratch::new(None);
+    let (id, _) = new_course(&scratch).await;
+    let drafts = format!("/courses/{id}/api/drafts");
+    let body = serde_json::json!({ "qa_markdown":
+        "---\ntitle: Quiz\nsubtitle: Unit 3\npage_numbers: page_of\nfooter: Good luck\nname_position: right\ncover_page: yes\n---\n\n- (2 points) a\n" });
+    let body = serde_json::to_vec(&body).unwrap();
+    for order in [["pdf", "layout"], ["layout", "pdf"]] {
+        for name in order {
+            let path = format!("{drafts}/{name}");
+            let request = Request::builder()
+                .method("POST")
+                .uri(&path)
+                .header("host", "127.0.0.1:8100")
+                .header("content-type", "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap();
+            let response = scratch
+                .app("127.0.0.1:50000")
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            if name == "pdf" {
+                assert!(bytes.starts_with(b"%PDF"));
+            } else {
+                let layout: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(keys(&layout), schema_keys("AssignmentLayout"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn points_are_balanced_to_a_total_or_refused_with_why() {
     let scratch = Scratch::new(None);
     let (id, _) = new_course(&scratch).await;
@@ -2027,6 +2101,13 @@ async fn assignment_with(scratch: &Scratch, key: &str) -> (String, String, std::
     assert_eq!(status, StatusCode::CREATED, "{made}");
     let one = format!("{base}/assignments/{}", made["id"].as_str().unwrap());
     (base, one, folder)
+}
+
+/// Take an assignment's outline away, as when its PDF could not be made: every
+/// assignment made from a key has one otherwise.
+fn without_outline(folder: &std::path::Path, one: &str) {
+    let id = one.rsplit('/').next().unwrap().to_string();
+    exec_sql(folder, "DELETE FROM outlines WHERE assignment_id=?1", &[id]);
 }
 
 /// Put a paper with these points per question into the course database.
@@ -3609,7 +3690,8 @@ async fn upload_scan(
 #[tokio::test]
 async fn a_scan_is_uploaded_listed_and_read_back() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
 
     let (status, list) = call(&scratch, "GET", &format!("{one}/scans"), None).await;
     assert_eq!(status, StatusCode::OK, "{list}");
@@ -3704,6 +3786,7 @@ async fn a_scan_is_uploaded_listed_and_read_back() {
 async fn a_scan_upload_that_is_wrong_says_what_is() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let issue = |body: &Value| body["detail"][0].clone();
 
     let (status, body) = upload_scan(&scratch, &one, "", scan_pdf(1)).await;
@@ -3853,7 +3936,8 @@ async fn scan_pages_and_files_that_are_not_there_are_404_or_422() {
 #[tokio::test]
 async fn a_scan_is_removed_restored_and_deleted_against_its_revision() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let pdf = scan_pdf(2);
     let (_, batch) = upload_scan(&scratch, &one, "filename=a.pdf", pdf.clone()).await;
     let id = batch["id"].as_str().unwrap().to_string();
@@ -4249,6 +4333,63 @@ async fn an_assignments_own_pdf_is_printed_with_its_version() {
 }
 
 #[tokio::test]
+async fn a_formula_sheet_is_kept_then_printed_at_the_end() {
+    let scratch = Scratch::new(None);
+    let (id, _) = new_course(&scratch).await;
+    let base = format!("/courses/{id}/api");
+    let print = async |key: String| {
+        let body = serde_json::json!({ "qa_markdown": key });
+        let path = format!("{base}/drafts/pdf");
+        let (status, _, pdf) = raw(&scratch, "POST", &path, body.to_string().into_bytes()).await;
+        (status, pdf)
+    };
+    let upload = async |query: &str, body: Vec<u8>| {
+        let path = format!("{base}/formula-sheets{query}");
+        let (status, _, bytes) = raw(&scratch, "POST", &path, body).await;
+        (status, json_of(&bytes))
+    };
+    // Any PDF will do as a sheet: here a printed assignment.
+    let questions = "- (4 points) Use the sheet.\n";
+    let (_, sheet) = print(format!("---\ntitle: Formulas\n---\n\n{questions}")).await;
+    let (status, kept) = upload("?filename=formulas.pdf", sheet).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(keys(&kept), schema_keys("UploadedFormulaSheet"));
+    let src = kept["src"].as_str().unwrap();
+    assert!(src.starts_with("assets/") && src.ends_with(".pdf"), "{src}");
+
+    let key = |sheet: &str| {
+        format!("---\ntitle: Quiz\nblank_pages: 1\nformula_sheet: {sheet}\n---\n\n{questions}")
+    };
+    let (status, pdf) = print(key(src)).await;
+    assert_eq!(status, StatusCode::OK);
+    let pages = gradercraft_core::pdf::page_count(&pdf).unwrap() as u64;
+    assert_eq!(pages, 1 + 1 + kept["pages"].as_u64().unwrap());
+    let (status, body) = print(key("assets/gone.pdf")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        json_of(&body)["detail"],
+        "Formula sheet not found: assets/gone.pdf. Remove it and add the PDF again."
+    );
+
+    let (status, body) = upload("?filename=formulas.png", PNG.to_vec()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["detail"],
+        "A formula sheet must be a PDF. Save the file as a PDF and add that one."
+    );
+    let large = vec![0; 20 * 1024 * 1024 + 1];
+    let (status, body) = upload("?filename=big.pdf", large).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body["detail"], "A formula sheet can be at most 20 MB.");
+    let (status, body) = upload("", PNG.to_vec()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["detail"][0]["loc"],
+        serde_json::json!(["query", "filename"])
+    );
+}
+
+#[tokio::test]
 async fn a_question_picture_is_kept_then_printed() {
     let scratch = Scratch::new(None);
     let (id, _) = new_course(&scratch).await;
@@ -4347,10 +4488,57 @@ async fn a_question_picture_is_kept_then_printed() {
     );
 }
 
+/// Saving the key is all a teacher does: the outline and the pages per student
+/// of the scans are there after creating, and follow every save.
+#[tokio::test]
+async fn the_outline_and_scan_pages_follow_every_save_of_the_key() {
+    let scratch = Scratch::new(None);
+    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let views = async || {
+        let (status, outline) = call(&scratch, "GET", &format!("{one}/outline"), None).await;
+        assert_eq!(status, StatusCode::OK, "{outline}");
+        let (status, setup) = call(&scratch, "GET", &format!("{one}/scan-setup"), None).await;
+        assert_eq!(status, StatusCode::OK, "{setup}");
+        (outline, setup)
+    };
+    let (outline, setup) = views().await;
+    assert_eq!(outline["versions_with_own_pdf"], serde_json::json!([]));
+    assert_eq!(outline["outline"]["name_box"]["page"], 1);
+    assert_eq!(outline["outline"]["id_box"]["page"], 1);
+    let boxes = |outline: &Value, question: usize| {
+        let boxes = &outline["outline"]["questions"][question]["boxes"];
+        boxes.as_array().unwrap().len()
+    };
+    assert_eq!(boxes(&outline, 0), 1);
+    assert_eq!(
+        (&setup["pages"], &setup["versions"][0]["generated"]),
+        (&serde_json::json!(1), &Value::Bool(true))
+    );
+
+    // A question on a page of its own, saved without the editor's edits.
+    let longer = format!("{QUIZ}- (1 point) Why?\n  - **New page**\n");
+    let save = serde_json::json!({ "qa_markdown": longer, "expected_qa_markdown": QUIZ });
+    let (status, saved) = call(&scratch, "PUT", &one, Some(save)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (outline, setup) = views().await;
+    assert_eq!(boxes(&outline, 1), 1);
+    assert_eq!(setup["pages"], 2);
+
+    // A picture that is not there does not stop the save, but there is no PDF.
+    let broken = format!("{longer}  - **Image**\n    - ![p](assets/gone.png)\n");
+    let save = serde_json::json!({ "qa_markdown": broken, "expected_qa_markdown": longer });
+    let (status, saved) = call(&scratch, "PUT", &one, Some(save)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (outline, setup) = views().await;
+    assert_eq!(outline["template"], Value::Null);
+    assert_eq!(setup["pages"], Value::Null);
+}
+
 #[tokio::test]
 async fn a_template_is_generated_read_replaced_and_refused_once_papers_arrive() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let assignment_id = one.rsplit('/').next().unwrap().to_string();
     let template = format!("{one}/template");
 
@@ -4364,7 +4552,7 @@ async fn a_template_is_generated_read_replaced_and_refused_once_papers_arrive() 
     let (status, outline) = call(&scratch, "POST", &format!("{template}/generate"), None).await;
     assert_eq!(status, StatusCode::OK, "{outline}");
     assert_eq!(keys(&outline), schema_keys("AssignmentOutline"));
-    assert_eq!(outline["template"]["filename"], "template-A.pdf");
+    assert_eq!(outline["template"]["filename"], "template.pdf");
     assert_eq!(outline["template"]["page_count"], 1);
     assert_eq!(outline["versions_with_template"], serde_json::json!([""]));
     assert_eq!(outline["versions_with_regions"], serde_json::json!([""]));
@@ -4380,7 +4568,7 @@ async fn a_template_is_generated_read_replaced_and_refused_once_papers_arrive() 
     assert_eq!(headers["content-type"], "application/pdf");
     assert_eq!(
         headers["content-disposition"],
-        "inline; filename=\"template-A.pdf\""
+        "inline; filename=\"template.pdf\""
     );
     assert!(pdf.starts_with(b"%PDF"));
 
@@ -5590,6 +5778,10 @@ async fn a_grader_may_not_add_question_pictures_or_blank_assignment_pages() {
             "Only instructors can change answer keys.",
         ),
         (
+            format!("/courses/{course}/api/formula-sheets?filename=a.pdf"),
+            "Only instructors can change answer keys.",
+        ),
+        (
             format!("/courses/{course}/api/assignment-styles/pages"),
             "Only instructors can change assignment styles.",
         ),
@@ -6015,6 +6207,8 @@ async fn a_grader_may_not_delete_a_scan() {
     )
     .unwrap();
     let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    // Without pages per student the scan waits, so it can be deleted at once.
+    without_outline(&folder, &one);
     let (status, batch) = upload_scan(&scratch, &one, "filename=s.pdf", scan_pdf(2)).await;
     assert_eq!(status, StatusCode::OK, "{batch}");
     let url = format!(
@@ -6041,7 +6235,8 @@ async fn a_grader_may_not_delete_a_scan() {
 #[tokio::test]
 async fn how_scans_split_is_read_and_changed_a_field_at_a_time() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let path = format!("{one}/scan-setup");
 
     let (status, setup) = call(&scratch, "GET", &path, None).await;
@@ -6102,7 +6297,8 @@ async fn how_scans_split_is_read_and_changed_a_field_at_a_time() {
 #[tokio::test]
 async fn a_bad_scan_setup_change_says_what_is_wrong() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, QUIZ).await;
+    let (_, one, folder) = assignment_with(&scratch, QUIZ).await;
+    without_outline(&folder, &one);
     let path = format!("{one}/scan-setup");
     for (body, message) in [
         (
@@ -6248,7 +6444,8 @@ fn outline_body(before: &Value, change: impl FnOnce(&mut Value)) -> Value {
 #[tokio::test]
 async fn an_outline_is_read_saved_and_refused_when_stale_or_wrong() {
     let scratch = Scratch::new(None);
-    let (_, one, _) = assignment_with(&scratch, PRINT_KEY).await;
+    let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let outline = format!("{one}/outline");
 
     // Without a template there is nothing to draw on.
@@ -6421,7 +6618,12 @@ async fn answer_boxes_move_with_the_questions_the_editor_changes() {
     const KEY: &str = "---\ntitle: Quiz\n---\n\n- (2 points) Alpha\n- (2 points) Bravo\n  - (1 points) Bravo one\n  - (1 points) Bravo two\n- (2 points) Charlie\n";
     let scratch = Scratch::new(None);
     let (base, one, _) = assignment_with(&scratch, KEY).await;
-    let (status, _) = call(&scratch, "POST", &format!("{one}/template/generate"), None).await;
+    // On the teacher's own PDF: GraderCraft's own is printed again instead.
+    // This one is the same file, so its boxes fit and stay.
+    let template = format!("{one}/template");
+    let (_, _, pdf) = raw(&scratch, "GET", &template, vec![]).await;
+    let mine = format!("{template}?filename=mine.pdf");
+    let (status, _, _) = raw(&scratch, "PUT", &mine, pdf).await;
     assert_eq!(status, StatusCode::OK);
     let before = boxes_of(&scratch, &one).await;
     assert_eq!(
@@ -6498,6 +6700,7 @@ async fn answer_boxes_move_with_the_questions_the_editor_changes() {
 async fn answer_areas_are_found_and_checked() {
     let scratch = Scratch::new(None);
     let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
     let assignment_id = one.rsplit('/').next().unwrap().to_string();
     let outline = format!("{one}/outline");
     let check = format!("{outline}/area-check");
@@ -7003,6 +7206,263 @@ async fn only_the_person_at_this_computer_can_open_folders() {
         .await;
         assert_eq!(other_site.status, StatusCode::FORBIDDEN, "{route}");
     }
+}
+
+// Keeping an assignment as a folder.
+
+/// A key with a picture in the course, which an upload of `graph.png` gives.
+async fn key_with_picture(scratch: &Scratch, course: &str) -> String {
+    let png = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples/Answer Key/assets/blank-axes.png"),
+    )
+    .unwrap();
+    let sent = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/courses/{course}/api/question-images?filename=graph.png"
+        ))
+        .header("host", "127.0.0.1:8100")
+        .body(Body::from(png))
+        .unwrap();
+    let response = scratch.app("127.0.0.1:50000").oneshot(sent).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let image: Value = serde_json::from_slice(&bytes).unwrap();
+    let src = image["src"].as_str().unwrap();
+    format!(
+        "---\ntitle: Quiz 3\n---\n\n- (2 points) Q\n  - **Image**\n    - ![G]({src}){{width=60%}}\n  - **Answer**\n    - 2\n"
+    )
+}
+
+#[tokio::test]
+async fn a_downloaded_folder_comes_back_as_the_same_assignment() {
+    let scratch = Scratch::new(None);
+    let (first, _) = course_in(&scratch, "CS 146", "Courses/a").await;
+    let (second, _) = course_in(&scratch, "CS 147", "Courses/b").await;
+    let key = key_with_picture(&scratch, &first).await;
+    let base = format!("/courses/{first}/api/assignments");
+    let (_, made) = call(
+        &scratch,
+        "POST",
+        &base,
+        Some(serde_json::json!({ "qa_markdown": key })),
+    )
+    .await;
+    let one = format!("{base}/{}", made["id"].as_str().unwrap());
+    let (status, _) = call(&scratch, "POST", &format!("{one}/template/generate"), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The window is closed: nothing is written and nothing is said.
+    let chosen = scratch.dir.path().join("Documents");
+    std::fs::create_dir(&chosen).unwrap();
+    let answer: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> = Arc::default();
+    let asked = answer.clone();
+    scratch
+        .state
+        .inner
+        .folder_window
+        .set(move |_, _| Ok(asked.lock().unwrap().clone()));
+    let save = format!("{one}/folder");
+    let closed = at_computer(&scratch, "POST", &save, Some(serde_json::json!({}))).await;
+    assert_eq!(closed.status, StatusCode::OK, "{}", closed.body);
+    assert_eq!(closed.body["path"], Value::Null);
+
+    *answer.lock().unwrap() = Some(chosen.clone());
+    let saved = at_computer(&scratch, "POST", &save, Some(serde_json::json!({}))).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(keys(&saved.body), schema_keys("FolderDownloadModel"));
+    assert_eq!(saved.body["problems"], serde_json::json!([]));
+    let folder = chosen.join("Quiz 3");
+    assert!(saved.body["name"].as_str().unwrap().ends_with("Quiz 3"));
+    for name in ["answer-key.md", "assignment.pdf", "README.txt"] {
+        assert!(folder.join(name).is_file(), "{name}");
+    }
+    // A typed path saves too, beside the first copy.
+    let again = at_computer(
+        &scratch,
+        "POST",
+        &save,
+        Some(serde_json::json!({ "path": chosen.to_string_lossy() })),
+    )
+    .await;
+    assert!(again.body["path"].as_str().unwrap().ends_with("Quiz 3 2"));
+
+    // Create assignment → From a folder, in another course.
+    let other = format!("/courses/{second}/api");
+    let body = serde_json::json!({ "path": folder.to_string_lossy(), "name": "answer-key.md" });
+    let created = at_computer(
+        &scratch,
+        "POST",
+        &format!("{other}/assignments/from-folder-key"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.body["picture_problems"], serde_json::json!([]));
+    let copy = format!(
+        "{other}/assignments/{}",
+        created.body["id"].as_str().unwrap()
+    );
+    let (_, source) = call(&scratch, "GET", &format!("{copy}/source"), None).await;
+    assert_eq!(source["qa_markdown"], key);
+    let (status, pdf) = send(
+        scratch.app("127.0.0.1:50000"),
+        "GET",
+        &format!("{copy}/pdf"),
+        "127.0.0.1:8100",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&pdf));
+
+    // Import answers, into an assignment without questions.
+    let (_, empty) = call(
+        &scratch,
+        "POST",
+        &format!("{other}/assignments"),
+        Some(serde_json::json!({ "qa_markdown": "---\ntitle: New\n---\n\n- (1 point) Old\n" })),
+    )
+    .await;
+    let preview = format!(
+        "{other}/assignments/{}/answer-import/folder/preview",
+        empty["id"].as_str().unwrap()
+    );
+    let body = serde_json::json!({ "path": folder.to_string_lossy() });
+    let review = at_computer(&scratch, "POST", &preview, Some(body.clone())).await;
+    assert_eq!(review.status, StatusCode::OK, "{}", review.body);
+    assert_eq!(review.body["source"], "key");
+    assert_eq!(
+        review.body["rows"][0]["after_answers"],
+        serde_json::json!(["2"])
+    );
+    let none = at_computer(
+        &scratch,
+        "POST",
+        &preview,
+        Some(serde_json::json!({ "path": scratch.dir.path().join("Courses").to_string_lossy() })),
+    )
+    .await;
+    assert_eq!(
+        none.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        none.body
+    );
+
+    // The same files as a download.
+    let (status, bytes) = send(
+        scratch.app("127.0.0.1:50000"),
+        "GET",
+        &format!("{one}/folder.zip"),
+        "127.0.0.1:8100",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = zip
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(names.iter().all(|name| name.starts_with("Quiz 3/")));
+    let mut packed = String::new();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("Quiz 3/answer-key.md").unwrap(),
+        &mut packed,
+    )
+    .unwrap();
+    assert_eq!(packed, key);
+
+    // The PDF to look at first is the very file the folder holds.
+    let mut in_folder = Vec::new();
+    std::io::Read::read_to_end(
+        &mut zip.by_name("Quiz 3/assignment.pdf").unwrap(),
+        &mut in_folder,
+    )
+    .unwrap();
+    let (status, shown) = send(
+        scratch.app("127.0.0.1:50000"),
+        "GET",
+        &format!("{one}/blank-pdf"),
+        "127.0.0.1:8100",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown, in_folder);
+
+    // The PDF can be left out of both.
+    let (status, bytes) = send(
+        scratch.app("127.0.0.1:50000"),
+        "GET",
+        &format!("{one}/folder.zip?include_pdf=false"),
+        "127.0.0.1:8100",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), 3);
+    let path = chosen.to_string_lossy();
+    let plain = at_computer(
+        &scratch,
+        "POST",
+        &save,
+        Some(serde_json::json!({ "path": path, "include_pdf": false })),
+    )
+    .await;
+    assert_eq!(plain.status, StatusCode::OK, "{}", plain.body);
+    let plain = std::path::PathBuf::from(plain.body["path"].as_str().unwrap());
+    assert!(plain.join("answer-key.md").is_file() && !plain.join("assignment.pdf").exists());
+    let wrong = at_computer(
+        &scratch,
+        "POST",
+        &save,
+        Some(serde_json::json!({ "path": path, "include_pdf": "no" })),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn only_an_instructor_downloads_and_only_here_writes_a_folder() {
+    let scratch = signed_in_scratch();
+    scratch
+        .state
+        .inner
+        .folder_window
+        .set(|_, _| panic!("no window may open for them"));
+    let (id, folder) = course_in(&scratch, "CS 146", "Courses/a").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    let base = format!("/courses/{id}/api/assignments");
+    let made = at_computer(
+        &scratch,
+        "POST",
+        &base,
+        Some(serde_json::json!({ "qa_markdown": QUIZ })),
+    )
+    .await;
+    let one = format!("{base}/{}", made.body["id"].as_str().unwrap());
+    let grader = account(&scratch, "ta@school.edu").await;
+    let admin = account(&scratch, "boss@school.edu").await;
+    let here = serde_json::json!({ "path": scratch.dir.path().to_string_lossy() });
+    let save = format!("{one}/folder");
+    let preview = format!("{one}/answer-import/folder/preview");
+    let zip = format!("{one}/folder.zip");
+
+    for uri in [&save, &preview] {
+        for cookie in [&grader, &admin] {
+            let refused = remote(&scratch, "POST", uri, Some(cookie), Some(here.clone())).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{uri}");
+        }
+    }
+    let refused = remote(&scratch, "GET", &zip, Some(&grader), None).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    // An instructor on another computer may take the zip.
+    let taken = remote(&scratch, "GET", &zip, Some(&admin), None).await;
+    assert_eq!(taken.status, StatusCode::OK);
+    assert_eq!(taken.headers["content-type"], "application/zip");
+    assert_eq!(taken.headers["x-download-problems"], "%5B%5D");
+    assert!(!scratch.dir.path().join("Quiz 1").exists());
 }
 
 // Splitting a scan and making its submissions.
@@ -7755,4 +8215,124 @@ async fn a_papers_own_boxes_are_shown_and_saved_with_the_contract_fields() {
     let missing = format!("{one}/submissions/99999/boxes");
     let (status, _) = call(&scratch, "GET", &missing, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_papers_places_are_shown_with_the_contract_fields() {
+    let scratch = Scratch::new(None);
+    let (_, one, papers) = two_papers(&scratch).await;
+    let url = format!("{one}/submissions/{}/places", papers[0]);
+    let (status, shown) = call(&scratch, "GET", &url, None).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert_eq!(keys(&shown), schema_keys("PaperPlaces"));
+    assert_eq!(keys(&shown["questions"][0]), schema_keys("QuestionBoxes"));
+    // Nobody has checked this paper yet, so its name may be anywhere.
+    assert_eq!(shown["identity_known"], false, "{shown}");
+    let missing = format!("{one}/submissions/99999/places");
+    let (status, refused) = call(&scratch, "GET", &missing, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(refused["detail"].is_string());
+}
+
+// Late papers.
+
+#[tokio::test]
+async fn only_instructors_mark_a_paper_late_or_add_a_second_one() {
+    let scratch = signed_in_scratch();
+    let (course, folder) = course_in(&scratch, "CS 1", "cs1").await;
+    add_staff(&folder, "ta@school.edu", "grader");
+    add_staff(&folder, "prof@school.edu", "instructor");
+    let ta = account(&scratch, "ta@school.edu").await;
+    let prof = account(&scratch, "prof@school.edu").await;
+    let made = gradercraft_core::assignments::create(
+        &gradercraft_core::course::Course::open(&folder).unwrap(),
+        QUIZ,
+    )
+    .unwrap();
+    add_paper(&folder, &made.id, 1, &[("q1", 1.0)]);
+    let one = format!("/courses/{course}/api/assignments/{}", made.id);
+    let list = async || {
+        let url = format!("{one}/submissions");
+        remote(&scratch, "GET", &url, Some(&ta), None).await.body
+    };
+    let mark = async |cookie: &str, paper: i64, late: bool| {
+        let url = format!("{one}/submissions/{paper}/late");
+        let body = serde_json::json!({ "late": late });
+        remote(&scratch, "PUT", &url, Some(cookie), Some(body)).await
+    };
+
+    let before = list().await;
+    assert_eq!(before[0]["late"], false);
+    let refused = mark(&ta, 1, true).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        refused.body["detail"],
+        "Only instructors can mark a submission late."
+    );
+    assert_eq!(list().await, before);
+
+    let marked = mark(&prof, 1, true).await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(keys(&marked.body), schema_keys("Submission"));
+    assert_eq!(marked.body["late"], true);
+    assert_eq!(marked.body["question_scores"], before[0]["question_scores"]);
+    // A grader sees the mark.
+    assert_eq!(list().await[0]["late"], true);
+    assert_eq!(mark(&prof, 1, false).await.body["late"], false);
+    assert_eq!(mark(&prof, 9, true).await.status, StatusCode::NOT_FOUND);
+
+    // The same rule for a paper added with either mark.
+    for query in ["late=true", "allow_duplicate=true"] {
+        let url = format!("{one}/scans?filename=a.pdf&{query}");
+        let reply = remote(&scratch, "POST", &url, Some(&ta), None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{}", reply.body);
+    }
+}
+
+#[tokio::test]
+async fn a_late_paper_without_a_student_is_one_submission() {
+    let scratch = Scratch::new(None);
+    let (_, one, folder) = assignment_with(&scratch, PRINT_KEY).await;
+    without_outline(&folder, &one);
+    let assignment = one.rsplit('/').next().unwrap().to_string();
+
+    // With no outline there is nothing to cut it with.
+    let (status, refused) = upload_scan(
+        &scratch,
+        &one,
+        "filename=a.pdf&whole_paper=true",
+        scan_pdf(2),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["detail"],
+        "Draw the outline before creating submissions."
+    );
+    let (status, wrong) = upload_scan(&scratch, &one, "filename=a.pdf&late=yes", scan_pdf(2)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+
+    let course = gradercraft_core::course::Course::open(&folder).unwrap();
+    let template = gradercraft_core::template::add_asset(&course, &scan_pdf(2), "pdf").unwrap();
+    let regions = serde_json::json!({
+        "source": { "file": "t.pdf", "pages": 2, "page_size": [612.0, 792.0] },
+        "fields": { "name": null, "student_id": null },
+        "questions": [{
+            "id": "q1", "number": 1, "page": 1,
+            "bbox": [0.1, 0.2, 0.8, 0.25], "continuations": [],
+        }],
+    });
+    exec_sql(
+        &folder,
+        "INSERT INTO outlines (assignment_id, version, template, regions) VALUES (?1, '', ?2, ?3)",
+        &[assignment, template, regions.to_string()],
+    );
+    // Two pages, one paper: not split, and marked late.
+    let (status, batch) =
+        upload_scan(&scratch, &one, "filename=a.pdf&late=true", scan_pdf(2)).await;
+    assert_eq!(status, StatusCode::OK, "{batch}");
+    assert_eq!(batch["mode"], "individual");
+    assert_eq!(batch["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["groups"][0]["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(batch["groups"][0]["late"], true);
 }

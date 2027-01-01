@@ -186,6 +186,8 @@ impl Fix {
             // One option keeps the plain label; what the mistake is becomes
             // its comment.
             default_comment: (!several).then(|| one.label.clone()),
+            group: None,
+            pick_one: false,
         });
         let mut existing = flatten_rubric_options(question.rubric());
         if existing.is_empty() {
@@ -197,6 +199,8 @@ impl Fix {
                 kind,
                 selection_mode: RubricSelectionMode::Exclusive,
                 default_comment: None,
+                group: None,
+                pick_one: false,
             };
             let (correct, incorrect) = if awards {
                 (points, 0.0)

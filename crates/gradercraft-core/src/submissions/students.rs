@@ -1,4 +1,5 @@
-//! Whose paper it is: chosen by a person, or suggested from the roster.
+//! What people say about a paper itself: whose it is (chosen by a person, or
+//! suggested from the roster) and whether it was turned in late.
 
 use super::{SubmissionError, no_submission, refresh_feedback, submission_event, transact};
 use crate::course::{Course, IdentityCandidate, Submission};
@@ -110,6 +111,28 @@ pub fn fill_in_student(
             ));
         }
         name_paper(db, assignment_id, submission_id, &name, &student_id)
+    })?;
+    paper(course, assignment_id, submission_id)
+}
+
+/// Mark a paper as turned in late, or take the mark off. The mark is a label
+/// only: no answer or score is touched. Fails when there is no such paper.
+pub fn set_late(
+    course: &Course,
+    assignment_id: &str,
+    submission_id: i64,
+    late: bool,
+) -> Result<Submission, SubmissionError> {
+    transact(course, |db| {
+        let changed = db.execute(
+            "UPDATE submissions SET late=?3 WHERE assignment_id=?1 AND id=?2",
+            (assignment_id, submission_id, late),
+        )?;
+        if changed == 0 {
+            return Err(no_submission());
+        }
+        submission_event(db, assignment_id, submission_id)?;
+        Ok(())
     })?;
     paper(course, assignment_id, submission_id)
 }

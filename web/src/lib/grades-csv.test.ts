@@ -18,6 +18,7 @@ const submission = (
   match_percent: known === 'matched' ? 100 : null,
   read_from_page: known === 'read',
   candidates: [],
+  late: false,
   question_scores: { q1: 4 },
 });
 

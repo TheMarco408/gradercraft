@@ -6,13 +6,16 @@
 //!   with a code in place of each student, and the assistant reads, grades
 //!   and suggests there ([`folder`], [`suggestions`]);
 //! - an *answer-key folder* ([`key_folder`]) holds the key and no student
-//!   work.
+//!   work;
+//! - a *new-assignment folder* ([`new_assignment`]) holds a blank assignment
+//!   as a PDF, which the assistant copies into a key for a new assignment.
 //!
 //! Nothing it writes counts before the teacher takes it into the course.
 
 pub mod copies;
 pub mod folder;
 pub mod key_folder;
+pub mod new_assignment;
 pub mod suggestions;
 
 #[cfg(test)]
@@ -21,7 +24,7 @@ mod tests;
 use crate::ai_work::Class;
 use crate::ai_work::identities::Scrubber;
 use crate::assignments::AssignmentError;
-use crate::course::CourseError;
+use crate::course::{Course, CourseError};
 use crate::submissions::SubmissionError;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -155,6 +158,8 @@ fn write_within(root: &Path, path: &Path, content: impl AsRef<[u8]>) -> Done<()>
 pub enum Kind {
     Grading,
     AnswerKey,
+    /// A PDF to copy into a new assignment.
+    NewAssignment,
 }
 
 /// What a copy of an assignment is for.
@@ -180,6 +185,9 @@ pub struct Marker {
     /// started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<key_folder::Origin>,
+    /// For a new-assignment folder: which course it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_assignment: Option<new_assignment::Origin>,
 }
 
 impl Marker {
@@ -209,6 +217,7 @@ fn pretty(value: &impl Serialize) -> String {
 const GRADING_GUIDE: &str = include_str!("../../../../guides/agent-packet.md");
 const RUBRICS_GUIDE: &str = include_str!("../../../../guides/agent-rubrics.md");
 const KEY_GUIDE: &str = include_str!("../../../../guides/agent-answer-key.md");
+const NEW_ASSIGNMENT_GUIDE: &str = include_str!("../../../../guides/agent-new-assignment.md");
 const KEY_FORMAT_GUIDE: &str = include_str!("../../../../guides/qa-format.md");
 /// For an assistant that only has the tools, not the folder.
 pub const TOOLS_GUIDE: &str = include_str!("../../../../guides/agent-mcp.md");
@@ -220,6 +229,9 @@ pub const RUBRICS_PROMPT: &str = "Read AGENTS.md in this folder and follow it ex
      partial-credit rubrics from the answers, then give me a short summary.";
 pub const KEY_PROMPT: &str = "Read AGENTS.md in this folder and follow it exactly: do the task it \
      gives you on qa.md, check it, then tell me what you were unsure of.";
+
+pub const NEW_ASSIGNMENT_PROMPT: &str = "Read AGENTS.md in this folder and follow it exactly: copy \
+     assignment.pdf into qa.md, check it, then tell me what you were unsure of.";
 
 /// `AGENTS.md`, which Codex and most others read, and the `CLAUDE.md` that
 /// points Claude Code to it.
@@ -633,7 +645,85 @@ fn quoted(text: &str) -> String {
     }
 }
 
-// ----- Small things both kinds of folder need -----
+// ----- Small things several kinds of folder need -----
+
+/// The name of the course's own folder, which the folders made beside it
+/// start with.
+fn course_name(course: &Course) -> String {
+    let name = course.root().file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// The folders beside the course whose name contains `word` and whose marker
+/// `ours` accepts, last changed first. A link to a folder is never one: what
+/// is listed here may be deleted.
+fn made_beside(
+    course: &Course,
+    word: &str,
+    ours: impl Fn(&Marker) -> bool,
+) -> Vec<(PathBuf, Marker)> {
+    let Some(Ok(entries)) = course.root().parent().map(std::fs::read_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().contains(word))
+        // The entry's own type: a link is not a folder.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let marker = Marker::read(&entry.path()).filter(|marker| ours(marker))?;
+            let changed = entry.metadata().ok()?.modified().ok();
+            Some((changed, entry.path(), marker))
+        })
+        .collect();
+    found.sort_by(|a, b| (&b.0, &b.1).cmp(&(&a.0, &a.1)));
+    found
+        .into_iter()
+        .map(|(_, path, marker)| (path, marker))
+        .collect()
+}
+
+/// Read the file `relative` of an assistant's folder `root`, at most `limit`
+/// bytes, without following a link: an assistant could otherwise have
+/// GraderCraft read a file from anywhere on the computer.
+///
+/// Returns `None` when there is no such file, and fails when it, or a folder
+/// on the way, is a link, when it is not an ordinary file, or when it is too
+/// large.
+fn read_plain(root: &Path, relative: &Path, limit: usize) -> Done<Option<Vec<u8>>> {
+    let shown = relative.display();
+    let mut at = root.to_path_buf();
+    for part in relative.components() {
+        // Only plain names: no `..` and no start of another path.
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return refuse(format!("{shown} is outside this folder."));
+        }
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(found) if found.file_type().is_symlink() => {
+                return refuse(format!(
+                    "{shown} is a link, which GraderCraft does not follow."
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => return Ok(None),
+        }
+    }
+    let unreadable =
+        |e: std::io::Error| AssistantError::Refused(format!("{shown} could not be read: {e}"));
+    let found = std::fs::metadata(&at).map_err(unreadable)?;
+    if !found.is_file() {
+        return refuse(format!("{shown} is not a file."));
+    }
+    // Checked before reading, so a huge file is never loaded.
+    if found.len() > limit as u64 {
+        return refuse(format!(
+            "{shown} is too large: at most {}.",
+            format_size(limit as u64)
+        ));
+    }
+    std::fs::read(&at).map(Some).map_err(unreadable)
+}
 
 /// Refuse a key that names a student of the class.
 fn names_nobody(class: &Class, key: &str) -> Done<()> {

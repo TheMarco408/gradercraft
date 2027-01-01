@@ -175,6 +175,10 @@ fn run(
                     split::Whose::Matched(&student.student_id)
                 }),
                 version,
+                split::PaperMarks {
+                    late: canvas.late,
+                    additional: false,
+                },
             )
         });
         match accepted {

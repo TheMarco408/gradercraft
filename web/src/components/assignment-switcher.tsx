@@ -14,7 +14,9 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 
+/** Pages that stay the same page when another assignment is chosen. */
 const pages = [
+  '/assignments/$assignmentId/questions',
   '/assignments/$assignmentId/scans',
   '/assignments/$assignmentId/grade',
   '/assignments/$assignmentId/statistics',

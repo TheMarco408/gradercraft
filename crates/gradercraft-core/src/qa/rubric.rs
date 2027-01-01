@@ -1,6 +1,20 @@
 //! Rubrics: reading the `**Rubric**` section, checking it, and flattening it
 //! into the options the grading sidebar lists. Also here: turning such flat
 //! options back into a rubric ([`replace_qa_rubric_options`]).
+//!
+//! Criteria under Partially Correct may stand in named groups:
+//!
+//! ```text
+//! - Partially Correct
+//!   - **Group** Syntax
+//!     - Missing semicolon (-1)
+//!   - **Group** Logic (pick one)
+//!     - Mostly correct (-1)
+//!     - Minimally correct (-3)
+//! ```
+//!
+//! A grade is saved by its criterion's label, with the group's name in it:
+//! `Partially Correct - Syntax - Missing semicolon`.
 
 use std::sync::LazyLock;
 
@@ -24,6 +38,18 @@ static RUBRIC_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)^\*\*\s*Comment\s*\*\*\s*(?P<text>.*)$").expect("comment regex")
 });
 
+/// `**Group** Logic (pick one)`: the name, and whether only one criterion of
+/// the group may be chosen.
+static RUBRIC_GROUP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)^\*\*\s*Group\s*:?\s*\*\*\s*:?\s*(?P<name>.*?)\s*(?P<one>\(\s*pick\s+one\s*\))?\s*$",
+    )
+    .expect("group regex")
+});
+
+/// What stands between the parts of a saved label.
+const LABEL_SEPARATOR: &str = " - ";
+
 const EPS: f64 = 1e-6;
 
 fn is_bonus(item: &QaRubricItem) -> bool {
@@ -45,7 +71,53 @@ fn rubric_item(
         subitems,
         default_comment,
         source_line: SourceLine(Some(source_line)),
+        ..QaRubricItem::default()
     }
+}
+
+/// A group's name on one line, without spaces at its ends.
+pub(crate) fn group_name(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Reads a `**Group**` bullet with its criteria; `None` when `item` is
+/// something else.
+fn parse_rubric_group(item: &BulletItem) -> Result<Option<QaRubricItem>, Fail> {
+    let Some(matched) = RUBRIC_GROUP_RE.captures(strip(&item.text)) else {
+        return Ok(None);
+    };
+    let mut subitems = Vec::new();
+    let mut notes = Vec::new();
+    for child in &item.children {
+        if RUBRIC_GROUP_RE.is_match(strip(&child.text)) {
+            return Err(at_line(
+                format!(
+                    "a rubric group can't be inside another group (line {})",
+                    child.line_no
+                ),
+                child.line_no,
+            ));
+        }
+        if RUBRIC_OPTION_RE.is_match(strip(&child.text)) {
+            subitems.push(parse_rubric_subitem(child)?);
+            continue;
+        }
+        if !strip(&child.text).is_empty() {
+            notes.push(strip(&child.text).to_string());
+        }
+        notes.extend(section_values(child));
+    }
+    let name = group_name(&strip_bold(&matched["name"]));
+    Ok(Some(QaRubricItem {
+        group: true,
+        pick_one: matched.name("one").is_some(),
+        ..rubric_item(name, item.line_no, None, notes, subitems, None)
+    }))
+}
+
+/// An error that points at a line of the answer key.
+fn at_line(message: String, line_no: usize) -> Fail {
+    Fail::Parse(QaParseError::at_line(message, line_no))
 }
 
 fn parse_rubric_label_and_delta(
@@ -159,6 +231,20 @@ fn parse_rubric_category(item: &BulletItem) -> Result<QaRubricItem, Fail> {
     let mut subitems = Vec::new();
     let mut default_comment: Option<String> = None;
     for child in &item.children {
+        // Before the criteria: a group's name may end like points.
+        if let Some(group) = parse_rubric_group(child)? {
+            if canonical != "Partially Correct" {
+                return Err(at_line(
+                    format!(
+                        "rubric groups go under Partially Correct, not under {canonical} (line {})",
+                        child.line_no
+                    ),
+                    child.line_no,
+                ));
+            }
+            subitems.push(group);
+            continue;
+        }
         if RUBRIC_OPTION_RE.is_match(strip(&child.text)) {
             subitems.push(parse_rubric_subitem(child)?);
             continue;
@@ -226,33 +312,141 @@ pub(crate) fn parse_rubric_section(item: &BulletItem) -> Result<Vec<QaRubricItem
     Ok(rubric)
 }
 
+/// Where `item` (found by identity) is: its place in the rubric, then in its
+/// category, then in its group.
+fn rubric_path(rubric: &[QaRubricItem], item: &QaRubricItem) -> Option<Vec<usize>> {
+    rubric.iter().enumerate().find_map(|(index, parent)| {
+        if std::ptr::eq(parent, item) {
+            return Some(vec![index]);
+        }
+        let mut path = rubric_path(&parent.subitems, item)?;
+        path.insert(0, index);
+        Some(path)
+    })
+}
+
 /// An error that points at `item` (found by identity) in `rubric`.
 fn rubric_error(message: String, rubric: &[QaRubricItem], item: &QaRubricItem) -> Fail {
-    for (index, parent) in rubric.iter().enumerate() {
-        if std::ptr::eq(parent, item) {
-            return Fail::Parse(QaParseError {
-                message,
-                location: QaErrorLocation {
-                    line: item.source_line.0,
-                    rubric_path: Some(vec![index]),
-                    ..QaErrorLocation::default()
-                },
-            });
+    let path = rubric_path(rubric, item);
+    debug_assert!(path.is_some(), "a rubric error refers to its rubric");
+    Fail::Parse(QaParseError {
+        message,
+        location: QaErrorLocation {
+            line: item.source_line.0,
+            rubric_path: path,
+            ..QaErrorLocation::default()
+        },
+    })
+}
+
+/// Checks the groups of a rubric: where they are, their names, that each has
+/// criteria, and that no two criteria would be saved under the same label.
+fn validate_groups(rubric: &[QaRubricItem], context: &str) -> Result<(), Fail> {
+    for category in rubric {
+        let refuse = |message: String, item: &QaRubricItem| {
+            Err(rubric_error(format!("{context} {message}"), rubric, item))
+        };
+        if category.group {
+            return refuse("rubric groups go under Partially Correct".into(), category);
         }
-        for (subindex, child) in parent.subitems.iter().enumerate() {
-            if std::ptr::eq(child, item) {
-                return Fail::Parse(QaParseError {
-                    message,
-                    location: QaErrorLocation {
-                        line: item.source_line.0,
-                        rubric_path: Some(vec![index, subindex]),
-                        ..QaErrorLocation::default()
-                    },
-                });
+        let groups: Vec<&QaRubricItem> = category.subitems.iter().filter(|i| i.group).collect();
+        if groups.is_empty() {
+            continue;
+        }
+        if category.label != "Partially Correct" {
+            return refuse("rubric groups go under Partially Correct".into(), groups[0]);
+        }
+        let mut names: Vec<String> = Vec::new();
+        for group in groups {
+            let name = quoted(&group.label);
+            if strip(&group.label).is_empty() {
+                return refuse("has a rubric group without a name".into(), group);
+            }
+            if group.points_delta.is_some() || RUBRIC_OPTION_RE.is_match(&group.label) {
+                return refuse(
+                    format!(
+                        "rubric group {name} can't have points of its own; \
+                         give points to the criteria in it"
+                    ),
+                    group,
+                );
+            }
+            // Saved labels are put together with this, so a name with it
+            // could be read as a group and a criterion.
+            if format!(" {} ", group.label).contains(LABEL_SEPARATOR) {
+                return refuse(
+                    format!("rubric group {name} can't have a dash between spaces in its name"),
+                    group,
+                );
+            }
+            // Capitals don't count: an AI's answer is matched without them.
+            let plain = group.label.to_lowercase();
+            if names.contains(&plain) {
+                return refuse(
+                    format!("has two rubric groups called {name}; give each its own name"),
+                    group,
+                );
+            }
+            names.push(plain);
+            if group.subitems.is_empty() {
+                return refuse(
+                    format!("rubric group {name} has no criteria; add one or remove the group"),
+                    group,
+                );
+            }
+            if let Some(inner) = group.subitems.iter().find(|inner| inner.group) {
+                return refuse("has a rubric group inside another group".into(), inner);
+            }
+        }
+        // Two criteria with one label could not be told apart in a grade.
+        let mut labels: Vec<String> = Vec::new();
+        for item in &category.subitems {
+            let criteria = if item.group {
+                item.subitems.as_slice()
+            } else {
+                std::slice::from_ref(item)
+            };
+            for criterion in criteria {
+                let label = if item.group {
+                    format!("{}{LABEL_SEPARATOR}{}", item.label, criterion.label)
+                } else {
+                    criterion.label.clone()
+                }
+                .to_lowercase();
+                if labels.contains(&label) {
+                    return refuse(
+                        format!(
+                            "has the rubric criterion {} twice; give each its own name",
+                            quoted(&criterion.label)
+                        ),
+                        criterion,
+                    );
+                }
+                labels.push(label);
             }
         }
     }
-    unreachable!("a rubric error must refer to an item in the rubric")
+    Ok(())
+}
+
+/// The most the criteria of a category can give or take together: of a group
+/// to pick one from, only the largest counts.
+fn criteria_total(category: &QaRubricItem) -> f64 {
+    let points = |item: &QaRubricItem| item.points_delta.unwrap_or(0.0);
+    category
+        .subitems
+        .iter()
+        .map(|item| match (item.group, item.pick_one) {
+            (false, _) => points(item),
+            (true, false) => item.subitems.iter().map(points).sum(),
+            (true, true) => item
+                .subitems
+                .iter()
+                .map(points)
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(0.0),
+        })
+        .sum()
 }
 
 fn rubric_effective_deltas(rubric: &[QaRubricItem], context: &str) -> Result<Vec<f64>, Fail> {
@@ -264,7 +458,7 @@ fn rubric_effective_deltas(rubric: &[QaRubricItem], context: &str) -> Result<Vec
         }
         if !item.subitems.is_empty() {
             let mut sub_deltas = Vec::new();
-            for sub in &item.subitems {
+            for sub in item.criteria() {
                 let Some(delta) = sub.points_delta else {
                     return Err(rubric_error(
                         format!(
@@ -279,7 +473,7 @@ fn rubric_effective_deltas(rubric: &[QaRubricItem], context: &str) -> Result<Vec
             }
 
             if let Some(item_delta) = item.points_delta {
-                let total: f64 = sub_deltas.iter().sum();
+                let total = criteria_total(item);
                 if (total - item_delta).abs() > EPS {
                     return Err(rubric_error(
                         format!(
@@ -410,6 +604,7 @@ pub(crate) fn validate_rubric_points(
     if rubric.is_empty() {
         return Ok(());
     }
+    validate_groups(rubric, context)?;
     let points = points.value();
 
     let deltas = rubric_effective_deltas(rubric, context)?;
@@ -418,7 +613,7 @@ pub(crate) fn validate_rubric_points(
     }
 
     for item in rubric.iter().filter(|item| !is_bonus(item)) {
-        for criterion in std::iter::once(item).chain(item.subitems.iter()) {
+        for criterion in std::iter::once(item).chain(item.criteria()) {
             if let Some(value) = criterion.points_delta
                 && (!value.is_finite() || value.abs() > points)
             {
@@ -443,14 +638,20 @@ pub(crate) fn validate_rubric_points(
 
 /// The rubric as a flat list of options: the base ones, then the bonus ones.
 pub fn flatten_rubric_options(rubric_items: &[QaRubricItem]) -> Vec<QaRubricFlatOption> {
-    let options = flatten(rubric_items, &[]);
+    let options = flatten(rubric_items, &[], None);
     let (bonus, base): (Vec<_>, Vec<_>) = options
         .into_iter()
         .partition(|option| option.kind == RubricOptionKind::Bonus);
     base.into_iter().chain(bonus).collect()
 }
 
-fn flatten(items: &[QaRubricItem], parent_labels: &[String]) -> Vec<QaRubricFlatOption> {
+/// The options under `items`, whose parents are `parent_labels`; `group` is
+/// the group they stand in.
+fn flatten(
+    items: &[QaRubricItem],
+    parent_labels: &[String],
+    group: Option<&QaRubricItem>,
+) -> Vec<QaRubricFlatOption> {
     let mut options = Vec::new();
     for item in items {
         let labels: Vec<String> =
@@ -464,7 +665,11 @@ fn flatten(items: &[QaRubricItem], parent_labels: &[String]) -> Vec<QaRubricFlat
                     .collect()
             };
         if !item.subitems.is_empty() {
-            options.extend(flatten(&item.subitems, &labels));
+            options.extend(flatten(
+                &item.subitems,
+                &labels,
+                item.group.then_some(item).or(group),
+            ));
             continue;
         }
 
@@ -477,7 +682,7 @@ fn flatten(items: &[QaRubricItem], parent_labels: &[String]) -> Vec<QaRubricFlat
                 .first()
                 .is_some_and(|first| first == "Partially Correct");
         options.push(QaRubricFlatOption {
-            label: labels.join(" - "),
+            label: labels.join(LABEL_SEPARATOR),
             points_delta,
             kind,
             selection_mode: if checklist {
@@ -486,6 +691,8 @@ fn flatten(items: &[QaRubricItem], parent_labels: &[String]) -> Vec<QaRubricFlat
                 RubricSelectionMode::Exclusive
             },
             default_comment: item.default_comment.clone(),
+            group: group.map(|group| group.label.clone()),
+            pick_one: group.is_some_and(|group| group.pick_one),
         });
     }
     options
@@ -618,14 +825,7 @@ fn rubric_from_flat_options(options: &[QaRubricFlatOption]) -> Result<Vec<QaRubr
         .filter(|option| option.kind == RubricOptionKind::Bonus)
         .collect();
 
-    let leaf = |option: &QaRubricFlatOption, label: String| QaRubricItem {
-        label,
-        points_delta: Some(option.points_delta),
-        notes: Vec::new(),
-        subitems: Vec::new(),
-        default_comment: option.default_comment.clone(),
-        source_line: SourceLine::default(),
-    };
+    let leaf = leaf_item;
 
     let mut rubric = vec![
         leaf(correct[0], "Correct".to_string()),
@@ -639,11 +839,8 @@ fn rubric_from_flat_options(options: &[QaRubricFlatOption]) -> Result<Vec<QaRubr
         }
         rubric.push(QaRubricItem {
             label: "Bonus".to_string(),
-            points_delta: None,
-            notes: Vec::new(),
             subitems,
-            default_comment: None,
-            source_line: SourceLine::default(),
+            ..QaRubricItem::default()
         });
     }
 
@@ -651,39 +848,55 @@ fn rubric_from_flat_options(options: &[QaRubricFlatOption]) -> Result<Vec<QaRubr
     Ok(rubric)
 }
 
+/// The rubric item of one option, under its own name `label`.
+fn leaf_item(option: &QaRubricFlatOption, label: String) -> QaRubricItem {
+    QaRubricItem {
+        label,
+        points_delta: Some(option.points_delta),
+        default_comment: option.default_comment.clone(),
+        ..QaRubricItem::default()
+    }
+}
+
 fn partial_rubric_item(partial: &[&QaRubricFlatOption]) -> Result<QaRubricItem, Fail> {
     if let [option] = partial
         && canonical_rubric_category(strip(&option.label)) == Some("Partially Correct")
         && option.selection_mode == RubricSelectionMode::Exclusive
     {
-        return Ok(QaRubricItem {
-            label: "Partially Correct".to_string(),
-            points_delta: Some(option.points_delta),
-            notes: Vec::new(),
-            subitems: Vec::new(),
-            default_comment: option.default_comment.clone(),
-            source_line: SourceLine::default(),
-        });
+        return Ok(leaf_item(option, "Partially Correct".to_string()));
     }
 
-    let mut subitems = Vec::new();
+    let mut subitems: Vec<QaRubricItem> = Vec::new();
     for option in partial {
-        subitems.push(QaRubricItem {
-            label: partial_subitem_label(&option.label)?,
-            points_delta: Some(option.points_delta),
-            notes: Vec::new(),
-            subitems: Vec::new(),
-            default_comment: option.default_comment.clone(),
-            source_line: SourceLine::default(),
-        });
+        let label = partial_subitem_label(&option.label)?;
+        let Some(name) = &option.group else {
+            subitems.push(leaf_item(option, label));
+            continue;
+        };
+        // The label of a criterion in a group starts with the group's name.
+        let label = label
+            .strip_prefix(name.as_str())
+            .and_then(|rest| rest.strip_prefix(LABEL_SEPARATOR))
+            .map_or(label.clone(), |rest| strip(rest).to_string());
+        let criterion = leaf_item(option, label);
+        match subitems.iter_mut().find(|i| i.group && i.label == *name) {
+            Some(group) => {
+                group.pick_one |= option.pick_one;
+                group.subitems.push(criterion);
+            }
+            None => subitems.push(QaRubricItem {
+                label: name.clone(),
+                group: true,
+                pick_one: option.pick_one,
+                subitems: vec![criterion],
+                ..QaRubricItem::default()
+            }),
+        }
     }
     Ok(QaRubricItem {
         label: "Partially Correct".to_string(),
-        points_delta: None,
-        notes: Vec::new(),
         subitems,
-        default_comment: None,
-        source_line: SourceLine::default(),
+        ..QaRubricItem::default()
     })
 }
 

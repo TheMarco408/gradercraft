@@ -71,34 +71,76 @@ fn mirror(index: isize, size: usize) -> usize {
     folded.min(period - folded) as usize
 }
 
+/// How many pixels of a row are worked on together. Their running sums stay in
+/// the processor's registers through the whole kernel instead of going to
+/// memory and back for every weight.
+const LANES: usize = 16;
+
+/// Each pixel of `out` becomes the weighted sum of the pixels at its place in
+/// `rows`, one row for each of the kernel's weights.
+///
+/// The products are added in the kernel's order, from 0. Rounding makes the
+/// order count: another one would find slightly different features.
+#[inline]
+fn weighted(out: &mut [f32], kernel: &[f32], rows: &[&[f32]]) {
+    let (blocks, rest) = out.as_chunks_mut::<LANES>();
+    let whole = blocks.len() * LANES;
+    for (index, block) in blocks.iter_mut().enumerate() {
+        let start = index * LANES;
+        let mut sums = [0f32; LANES];
+        for (&weight, row) in kernel.iter().zip(rows) {
+            let source = &row[start..start + LANES];
+            for (sum, &pixel) in sums.iter_mut().zip(source) {
+                *sum += weight * pixel;
+            }
+        }
+        *block = sums;
+    }
+    for (index, value) in rest.iter_mut().enumerate() {
+        *value = kernel
+            .iter()
+            .zip(rows)
+            .fold(0.0, |sum, (&weight, row)| sum + weight * row[whole + index]);
+    }
+}
+
+/// Blur by a Gaussian of `sigma`: along the rows first, then down the columns.
+///
+/// Only the rows the next output row needs are kept blurred along, in a ring
+/// as long as the kernel, so the work stays in the processor's fast memory.
 fn blur(image: &Plane, sigma: f32) -> Plane {
     let kernel = kernel(sigma);
-    let radius = kernel.len() / 2;
+    let (size, radius) = (kernel.len(), kernel.len() / 2);
     let (width, height) = (image.width, image.height);
-    let mut across = vec![0f32; width * height];
     let mut padded = vec![0f32; width + 2 * radius];
-    for y in 0..height {
-        let row = &image.data[y * width..(y + 1) * width];
-        for (i, value) in padded.iter_mut().enumerate() {
-            *value = row[mirror(i as isize - radius as isize, width)];
-        }
-        let out = &mut across[y * width..(y + 1) * width];
-        for (k, &weight) in kernel.iter().enumerate() {
-            for (value, &source) in out.iter_mut().zip(&padded[k..k + width]) {
-                *value += weight * source;
-            }
-        }
-    }
+    // Row `y`, blurred along, is at `y % size`.
+    let mut ring = vec![0f32; width * size];
+    let mut ready = 0;
     let mut data = vec![0f32; width * height];
-    for y in 0..height {
-        let out = &mut data[y * width..(y + 1) * width];
-        for (k, &weight) in kernel.iter().enumerate() {
-            let from = mirror(y as isize + k as isize - radius as isize, height);
-            let source = &across[from * width..(from + 1) * width];
-            for (value, &pixel) in out.iter_mut().zip(source) {
-                *value += weight * pixel;
+    for (y, out) in data.chunks_exact_mut(width.max(1)).enumerate() {
+        while ready < (y + radius + 1).min(height) {
+            let row = &image.data[ready * width..(ready + 1) * width];
+            // Only the two edges are mirrored; the row itself is copied.
+            padded[radius..radius + width].copy_from_slice(row);
+            for i in 0..radius {
+                padded[i] = row[mirror(i as isize - radius as isize, width)];
+                padded[radius + width + i] = row[mirror((width + i) as isize, width)];
             }
+            let place = ready % size * width;
+            // The row itself, moved one pixel further for each weight.
+            let moved: Vec<&[f32]> = (0..size).map(|k| &padded[k..k + width]).collect();
+            weighted(&mut ring[place..place + width], &kernel, &moved);
+            ready += 1;
         }
+        let around: Vec<&[f32]> = (0..size)
+            .map(|k| {
+                // Mirrored at the edges, so always one of the rows in the ring.
+                let from = mirror(y as isize + k as isize - radius as isize, height);
+                let place = from % size * width;
+                &ring[place..place + width]
+            })
+            .collect();
+        weighted(out, &kernel, &around);
     }
     Plane {
         width,
@@ -152,18 +194,44 @@ fn halve(image: &Plane) -> Plane {
     }
 }
 
-fn subtract(a: &Plane, b: &Plane) -> Plane {
-    Plane {
-        width: a.width,
-        height: a.height,
-        data: a.data.iter().zip(&b.data).map(|(a, b)| a - b).collect(),
+/// One size of the image, blurred in steps.
+struct Octave {
+    blurred: Vec<Plane>,
+}
+
+/// What one step of blurring took away: the difference between two planes.
+///
+/// It is worked out where it is needed and never stored. These planes are
+/// large (the first ones hold 15 MB each for a page), and writing and reading
+/// them again would leave several threads waiting for the computer's memory.
+#[derive(Clone, Copy)]
+struct Difference<'a> {
+    more: &'a Plane,
+    less: &'a Plane,
+}
+
+impl Difference<'_> {
+    #[inline]
+    fn at(&self, x: usize, y: usize) -> f32 {
+        self.more.at(x, y) - self.less.at(x, y)
+    }
+
+    /// The differences along row `y`, from left to right.
+    fn row(&self, y: usize) -> impl Iterator<Item = f32> {
+        let row = y * self.more.width..(y + 1) * self.more.width;
+        let pairs = self.more.data[row.clone()].iter().zip(&self.less.data[row]);
+        pairs.map(|(more, less)| more - less)
     }
 }
 
-/// One size of the image: blurred in steps, and the differences between them.
-struct Octave {
-    blurred: Vec<Plane>,
-    differences: Vec<Plane>,
+impl Octave {
+    /// The difference between blurred planes `layer` and `layer + 1`.
+    fn difference(&self, layer: usize) -> Difference<'_> {
+        Difference {
+            more: &self.blurred[layer + 1],
+            less: &self.blurred[layer],
+        }
+    }
 }
 
 fn pyramid(image: &Gray) -> Vec<Octave> {
@@ -195,37 +263,75 @@ fn pyramid(image: &Gray) -> Vec<Octave> {
             let more = blur(last, sigma);
             blurred.push(more);
         }
-        let differences = blurred
-            .windows(2)
-            .map(|pair| subtract(&pair[1], &pair[0]))
-            .collect();
         next = Some(halve(&blurred[LAYERS]));
-        found.push(Octave {
-            blurred,
-            differences,
-        });
+        found.push(Octave { blurred });
     }
     found
 }
 
-/// Whether the pixel is the largest (or smallest) of its 27 neighbours in
-/// space and scale.
-fn is_extremum(layers: [&Plane; 3], x: usize, y: usize) -> bool {
-    let value = layers[1].at(x, y);
-    let check = |better: fn(f32, f32) -> bool| {
-        layers.iter().all(|layer| {
-            (y - 1..=y + 1).all(|row| {
-                let start = row * layer.width + x - 1;
-                layer.data[start..start + 3]
-                    .iter()
-                    .all(|&other| better(value, other))
-            })
-        })
-    };
-    if value > 0.0 {
-        check(|a, b| a >= b)
-    } else {
-        check(|a, b| a <= b)
+/// Finds the pixels of a row that are the largest (when above 0) or the
+/// smallest (when below) of their 27 neighbours in space and scale.
+///
+/// Nearly every pixel of a page has to be looked at, so the neighbours are
+/// compared for a whole row at once, in plain loops the compiler can turn
+/// into instructions that work on several pixels each.
+struct Extrema {
+    /// For each column, the largest and the smallest of its nine pixels: this
+    /// row and the ones above and below it, in the three layers.
+    largest: Vec<f32>,
+    smallest: Vec<f32>,
+}
+
+impl Extrema {
+    fn new(width: usize) -> Self {
+        Self {
+            largest: vec![0.0; width],
+            smallest: vec![0.0; width],
+        }
+    }
+
+    /// Put the places along row `y` of the middle layer in `found`, from left
+    /// to right, leaving out the image's border and values up to `threshold`.
+    fn of_row(
+        &mut self,
+        layers: [Difference; 3],
+        y: usize,
+        threshold: f32,
+        found: &mut Vec<usize>,
+    ) {
+        let width = self.largest.len();
+        self.largest.fill(f32::NEG_INFINITY);
+        self.smallest.fill(f32::INFINITY);
+        for layer in layers {
+            for y in y - 1..=y + 1 {
+                let columns = self.largest.iter_mut().zip(&mut self.smallest);
+                for ((largest, smallest), value) in columns.zip(layer.row(y)) {
+                    // Not `f32::max`: its rule for "not a number" costs time,
+                    // and no pixel is one.
+                    *largest = if value > *largest { value } else { *largest };
+                    *smallest = if value < *smallest { value } else { *smallest };
+                }
+            }
+        }
+        found.clear();
+        let inside = BORDER..width - BORDER;
+        for (x, value) in layers[1]
+            .row(y)
+            .enumerate()
+            .take(inside.end)
+            .skip(inside.start)
+        {
+            // The pixel is among its own neighbours here, which changes nothing.
+            let beside = x - 1..=x + 1;
+            let extreme = if value > 0.0 {
+                self.largest[beside].iter().all(|&other| value >= other)
+            } else {
+                self.smallest[beside].iter().all(|&other| value <= other)
+            };
+            if extreme && value.abs() > threshold {
+                found.push(x);
+            }
+        }
     }
 }
 
@@ -266,9 +372,9 @@ fn refine(
     let mut settled = None;
     for _ in 0..5 {
         let [before, here, after] = [
-            &octave.differences[layer - 1],
-            &octave.differences[layer],
-            &octave.differences[layer + 1],
+            octave.difference(layer - 1),
+            octave.difference(layer),
+            octave.difference(layer + 1),
         ];
         let half = SCALE * 0.5;
         let quarter = SCALE * 0.25;
@@ -309,9 +415,9 @@ fn refine(
         if moved_layer < 1
             || moved_layer > LAYERS as isize
             || moved_x < BORDER as isize
-            || moved_x >= (here.width - BORDER) as isize
+            || moved_x >= (octave.blurred[0].width - BORDER) as isize
             || moved_y < BORDER as isize
-            || moved_y >= (here.height - BORDER) as isize
+            || moved_y >= (octave.blurred[0].height - BORDER) as isize
         {
             return None;
         }
@@ -479,15 +585,15 @@ pub fn features(image: &Gray, limit: usize, contrast: f32) -> Vec<Feature> {
     for (index, octave) in octaves.iter().enumerate() {
         for layer in 1..=LAYERS {
             let layers = [
-                &octave.differences[layer - 1],
-                &octave.differences[layer],
-                &octave.differences[layer + 1],
+                octave.difference(layer - 1),
+                octave.difference(layer),
+                octave.difference(layer + 1),
             ];
-            for y in BORDER..layers[1].height - BORDER {
-                for x in BORDER..layers[1].width - BORDER {
-                    if layers[1].at(x, y).abs() <= threshold || !is_extremum(layers, x, y) {
-                        continue;
-                    }
+            let mut extrema = Extrema::new(octave.blurred[0].width);
+            let mut found = Vec::new();
+            for y in BORDER..octave.blurred[0].height - BORDER {
+                extrema.of_row(layers, y, threshold, &mut found);
+                for &x in &found {
                     let Some(point) = refine(octave, index, layer, x, y, contrast) else {
                         continue;
                     };
@@ -528,4 +634,101 @@ pub fn features(image: &Gray, limit: usize, contrast: f32) -> Vec<Feature> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture of made-up pixels between 0 and 255, the same every time.
+    fn noise(width: usize, height: usize) -> Plane {
+        let mut seed = 7u32;
+        let data = (0..width * height)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as f32
+            })
+            .collect();
+        Plane {
+            width,
+            height,
+            data,
+        }
+    }
+
+    /// The fast blur gives what its definition gives, to the last bit, also
+    /// for pictures smaller than the kernel.
+    #[test]
+    fn blurring_adds_up_every_weight_in_order() {
+        for (width, height) in [(61, 43), (16, 5), (3, 40), (40, 1)] {
+            let image = noise(width, height);
+            let kernel = kernel(1.9);
+            let radius = kernel.len() as isize / 2;
+            let sum = |at: &dyn Fn(isize) -> f32| {
+                let weights = (-radius..).zip(&kernel);
+                weights.fold(0.0, |sum, (step, &weight)| sum + weight * at(step))
+            };
+            let mut across = image.clone();
+            let mut both = image.clone();
+            for (i, value) in across.data.iter_mut().enumerate() {
+                let (x, y) = (i % width, i / width);
+                *value = sum(&|step| image.at(mirror(x as isize + step, width), y));
+            }
+            for (i, value) in both.data.iter_mut().enumerate() {
+                let (x, y) = (i % width, i / width);
+                *value = sum(&|step| across.at(x, mirror(y as isize + step, height)));
+            }
+            assert_eq!(blur(&image, 1.9).data, both.data, "{width} x {height}");
+        }
+    }
+
+    /// A row's extrema are the pixels no neighbour in the three layers beats.
+    #[test]
+    fn extrema_are_the_largest_or_smallest_of_their_neighbours() {
+        // The middle layer is the strongest, so some of its pixels stand out.
+        let layers = [0.8, 1.5, 1.0].map(|strength| {
+            let mut layer = blur(&noise(70, 30), 1.4);
+            layer
+                .data
+                .iter_mut()
+                .for_each(|v| *v = (*v - 128.0) * strength);
+            layer
+        });
+        // With nothing to take away, a difference is the layer itself.
+        let nothing = Plane {
+            data: vec![0.0; 70 * 30],
+            ..layers[0].clone()
+        };
+        let layers = [0, 1, 2].map(|layer| Difference {
+            more: &layers[layer],
+            less: &nothing,
+        });
+        let mut extrema = Extrema::new(70);
+        let mut found = Vec::new();
+        let mut count = 0;
+        for y in BORDER..30 - BORDER {
+            extrema.of_row(layers, y, 1.0, &mut found);
+            let expected: Vec<usize> = (BORDER..70 - BORDER)
+                .filter(|&x| {
+                    let value = layers[1].at(x, y);
+                    let none_beats = layers.iter().all(|layer| {
+                        (y - 1..=y + 1).all(|y| {
+                            (x - 1..=x + 1).all(|x| {
+                                let other = layer.at(x, y);
+                                if value > 0.0 {
+                                    value >= other
+                                } else {
+                                    value <= other
+                                }
+                            })
+                        })
+                    });
+                    value.abs() > 1.0 && none_beats
+                })
+                .collect();
+            assert_eq!(found, expected, "row {y}");
+            count += found.len();
+        }
+        assert!(count > 0, "the picture has extrema");
+    }
 }

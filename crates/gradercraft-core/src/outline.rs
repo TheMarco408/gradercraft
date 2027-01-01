@@ -129,6 +129,15 @@ pub fn question_structure(document: &QaDocument) -> Vec<(String, Vec<Vec<String>
 /// boxes are tied to positions). Returns the new labels ("Question 2",
 /// "Question 1b", with the version), empty when nothing moved.
 pub fn moved_questions(before: &QaDocument, after: &QaDocument) -> Vec<String> {
+    moved_questions_in(before, after, &outline_versions(after))
+}
+
+/// [`moved_questions`], looking only at `versions`.
+pub(crate) fn moved_questions_in(
+    before: &QaDocument,
+    after: &QaDocument,
+    versions: &[String],
+) -> Vec<String> {
     fn items(document: &QaDocument, version: &str) -> Vec<(String, String)> {
         let mut found = Vec::new();
         for (number, question) in version_questions(document, version).iter().enumerate() {
@@ -149,7 +158,7 @@ pub fn moved_questions(before: &QaDocument, after: &QaDocument) -> Vec<String> {
     let before_versions = outline_versions(before);
     let mut moved = Vec::new();
     for version in outline_versions(after) {
-        if !before_versions.contains(&version) {
+        if !before_versions.contains(&version) || !versions.contains(&version) {
             continue;
         }
         let old: Vec<String> = items(before, &version)
@@ -261,6 +270,27 @@ pub struct RecutStatus {
 /// Names the overlay image's algorithm, so a change to it makes new images.
 const OVERLAY_SIGNATURE: &str = "gradercraft-writing-overlay-1";
 
+/// The file name of a template made from the answer key; `""` for an
+/// assignment without versions.
+pub(crate) fn generated_filename(version: &str) -> String {
+    if version.is_empty() {
+        "template.pdf".into()
+    } else {
+        format!("template-{version}.pdf")
+    }
+}
+
+/// Whether GraderCraft made the PDF that `regions` (a stored region map) is
+/// drawn on from the answer key, rather than the teacher uploading it. A
+/// template saved before that was recorded is told apart by the name generated
+/// ones get.
+pub(crate) fn made_from_key(version: &str, regions: &Value) -> bool {
+    let source = &regions["source"];
+    source["generated"].as_bool().unwrap_or_else(|| {
+        source["filename"].as_str() == Some(generated_filename(version).as_str())
+    })
+}
+
 /// The contract's `AssignmentOutline`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AssignmentOutline {
@@ -268,6 +298,9 @@ pub struct AssignmentOutline {
     pub versions: Vec<String>,
     pub versions_with_template: Vec<String>,
     pub versions_with_regions: Vec<String>,
+    /// The versions printed from a PDF the teacher uploaded. The PDF made from
+    /// the answer key is not what their students get.
+    pub versions_with_own_pdf: Vec<String>,
     pub template: Option<TemplateInfo>,
     pub outline: Outline,
     pub revision: String,
@@ -313,6 +346,11 @@ impl Regions {
             sha256: source["sha256"].as_str().unwrap_or_default().to_string(),
             page_count: source["pages"].as_i64().unwrap_or(0).max(0),
         }
+    }
+
+    /// Whether this version's PDF was uploaded by the teacher.
+    fn is_own_pdf(&self, version: &str) -> bool {
+        !made_from_key(version, &self.value)
     }
 
     fn question_count(&self) -> usize {
@@ -529,6 +567,12 @@ fn outline_now(
         .map(|(_, regions)| regions);
     let mut with_template: Vec<String> = outlines.iter().map(|(key, _)| key.clone()).collect();
     with_template.sort();
+    let mut with_own_pdf: Vec<String> = outlines
+        .iter()
+        .filter(|(key, regions)| regions.is_own_pdf(key))
+        .map(|(key, _)| key.clone())
+        .collect();
+    with_own_pdf.sort();
     let mut with_regions: Vec<String> = outlines
         .iter()
         .filter(|(_, regions)| regions.question_count() > 0)
@@ -564,6 +608,7 @@ fn outline_now(
         unchecked_versions: unchecked,
         versions_with_template: with_template,
         versions_with_regions: with_regions,
+        versions_with_own_pdf: with_own_pdf,
         versions,
         version,
     })

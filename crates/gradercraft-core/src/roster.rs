@@ -1379,8 +1379,8 @@ mod tests {
             .write(|db| {
                 db.execute_batch(
                     "INSERT INTO assignments VALUES ('a', 'A', '');
-                     INSERT INTO submissions VALUES ('a', 1, '{\"student_name\":\"Ada Lovelace\",\"student_id\":\"1\"}', NULL, 'k1');
-                     INSERT INTO submissions VALUES ('a', 2, '{\"student_name\":\"Other\",\"student_id\":\"9\"}', NULL, 'k2');
+                     INSERT INTO submissions VALUES ('a', 1, '{\"student_name\":\"Ada Lovelace\",\"student_id\":\"1\"}', NULL, 'k1', 0);
+                     INSERT INTO submissions VALUES ('a', 2, '{\"student_name\":\"Other\",\"student_id\":\"9\"}', NULL, 'k2', 0);
                      INSERT INTO feedback_jobs VALUES ('a', 1, 1, 'ready', '', NULL, 0);",
                 )?;
                 Ok(())

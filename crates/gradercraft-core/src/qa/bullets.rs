@@ -11,13 +11,25 @@ use super::media::{is_closing_fence, opening_fence};
 use super::text::{expandtabs, indent_width, lstrip, quoted_list, rstrip, strip};
 
 /// The front matter keys the parser knows (`FrontmatterMarker`).
-pub(crate) const FRONTMATTER_KEYS: [&str; 6] = [
+pub(crate) const FRONTMATTER_KEYS: [&str; 18] = [
     "title",
     "instructions",
     "continued_page_header",
     "questions_start_page",
     "date",
+    "show_date",
     "time_limit",
+    "show_time_limit",
+    "heading",
+    "heading_image",
+    "instructions_image",
+    "blank_pages",
+    "formula_sheet",
+    "subtitle",
+    "page_numbers",
+    "footer",
+    "name_position",
+    "cover_page",
 ];
 
 static VERSION_HEADER_RE: LazyLock<Regex> =
@@ -440,12 +452,27 @@ pub(crate) fn strip_bold(text: &str) -> String {
     }
 }
 
+/// `**Type** select all` on one line, or "select all that apply".
+static SELECT_ALL_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\*\*\s*type\s*:?\s*\*\*\s*:?\s*select[\s_-]+all(\s+that\s+apply)?$")
+        .expect("select all regex")
+});
+
+/// Whether a `**Type**` item says "select all" on its own line instead of in a
+/// bullet under it.
+pub(crate) fn is_select_all_line(item: &BulletItem) -> bool {
+    item.children.is_empty() && SELECT_ALL_LINE.is_match(strip(&item.text))
+}
+
 /// An item's section name; a `**Code**` item's own lines are its code.
 pub(crate) fn section_key(item: &BulletItem) -> String {
     let head = item.text.split('\n').next().unwrap_or("");
     let head_name = normalize_section_name(head);
     if head_name == "code" || head_name == "answer code" {
         return head_name;
+    }
+    if is_select_all_line(item) {
+        return "type".to_string();
     }
     normalize_section_name(&item.text)
 }

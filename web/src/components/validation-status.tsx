@@ -54,7 +54,8 @@ export function ValidationStatus({
     return (
       <p
         role="status"
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 text-xs text-muted-foreground"
+        // In a narrow column the buttons need the room; the total is below.
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 text-xs text-muted-foreground @max-[34rem]:sr-only"
       >
         {icon}
         <span className="truncate">

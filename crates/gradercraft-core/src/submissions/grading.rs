@@ -2,16 +2,15 @@
 //! refused when the answer changed meanwhile.
 
 use super::{
-    Answer, MARKED_CHOICE, Question, READ_ROUGHLY, SubmissionError, actor_or_owner,
-    context_revision, model::READ_WELL_ENOUGH, queue_feedback, stored_answer, to_json, transact,
+    Answer, MARKED_CHOICE, Question, READ_ROUGHLY, RubricClash, RubricOption, SubmissionError,
+    actor_or_owner, context_revision, model::READ_WELL_ENOUGH, queue_feedback, rubric_clash,
+    stored_answer, to_json, transact,
 };
 use crate::ai_work::tag;
 use crate::course::Course;
 use crate::qa::numeric::{parse_numeric_answer, parse_numeric_answers};
 use crate::qa::question_types::{QuestionType, normalize_boolean};
-use crate::qa::scoring::{
-    RubricOptionKind, RubricSelectionMode, awarded_points_for_rubric_selection,
-};
+use crate::qa::scoring::{RubricOptionKind, awarded_points_for_rubric_selection};
 use crate::qa::{QaChoice, QaDocument, parse_qa_markdown};
 use crate::registry::utc_now_iso;
 use rusqlite::{Connection, OptionalExtension};
@@ -23,6 +22,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(super) const ACTOR_BY_KEY: &str = "automated-grading";
 
 const ANALYSIS_LIMIT: usize = 50_000;
+
+/// Why a program may not grade a choice question without a correct choice.
+pub(crate) const NO_CORRECT_CHOICE: &str = "This question has no correct choice yet, so only a person can grade it. Choose the correct \
+     choice in Answers & rubric first.";
 
 /// Whether `actor` is a person rather than a program. Programs save under
 /// fixed names: the answer key as `automated-grading`, the AI as
@@ -90,17 +93,23 @@ fn grade_points(question: &Question, edit: &GradeEdit) -> Result<Option<f64>, Su
     {
         return refuse("Choose rubric items from the current question.");
     }
-    let (bonus, base): (Vec<_>, Vec<_>) = options
+    let chosen: Vec<&RubricOption> = options
         .iter()
         .filter(|option| labels.contains(&option.label))
-        .partition(|option| option.kind == RubricOptionKind::Bonus);
-    if base.len() > 1
-        && base
-            .iter()
-            .any(|option| option.selection_mode == RubricSelectionMode::Exclusive)
-    {
-        return refuse("An exclusive rubric item cannot be combined with other base items.");
+        .collect();
+    // Every saved grade passes here, whoever or whatever made it.
+    match rubric_clash(&chosen) {
+        Some(RubricClash::Exclusive) => {
+            return refuse("An exclusive rubric item cannot be combined with other base items.");
+        }
+        Some(RubricClash::PickOne(group)) => {
+            return refuse(&format!("Choose only one rubric item under “{group}”."));
+        }
+        None => {}
     }
+    let (bonus, base): (Vec<_>, Vec<_>) = chosen
+        .into_iter()
+        .partition(|option| option.kind == RubricOptionKind::Bonus);
     if edit.score_mode == ScoreMode::Manual {
         if !labels.is_empty() {
             return refuse("Clear rubric selections before entering a manual score.");
@@ -236,6 +245,12 @@ pub fn save_grade(
             key_changed: false,
             ..before.clone()
         };
+        // Whatever the key's scoring, an AI or an assistant believes, nothing
+        // says which choice is right, so only a person may give this grade.
+        if after.points_awarded.is_some() && before.question.awaits_choice() && !by_a_person(&actor)
+        {
+            return Err(SubmissionError::Invalid(NO_CORRECT_CHOICE.into()));
+        }
         // A person who saves another score or other rubric items than an
         // unreviewed AI grade had has made the grade their own: the AI tag
         // is marked `overridden`, so the paper may go to Canvas. Saving the
@@ -517,7 +532,7 @@ pub(crate) fn score_answers_by_key(
         let Some(edit) = key_grade(answer, &true_false) else {
             continue;
         };
-        if doubtful(course, assignment_id, answer)? {
+        if super::read(course, |db| doubtful(db, assignment_id, answer))? {
             continue;
         }
         match save_grade(
@@ -539,17 +554,15 @@ pub(crate) fn score_answers_by_key(
 
 /// Whether an answer's text was read too poorly to give points for. A circled
 /// choice is scored all the same, and listed under "Needs a look".
-fn doubtful(
-    course: &Course,
+pub(super) fn doubtful(
+    db: &Connection,
     assignment_id: &str,
     answer: &Answer,
 ) -> Result<bool, SubmissionError> {
     if answer.response_source.as_deref() == Some(MARKED_CHOICE) {
         return Ok(false);
     }
-    let paper = super::read(course, |db| {
-        super::stored_document(db, assignment_id, answer.submission_id)
-    })?;
+    let paper = super::stored_document(db, assignment_id, answer.submission_id)?;
     Ok(paper
         .questions
         .iter()

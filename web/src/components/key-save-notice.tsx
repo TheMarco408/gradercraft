@@ -11,7 +11,14 @@ import { Button } from './ui/button';
  * grades. No confirmation before the save: Undo puts the previous
  * key back the same way, and the grades follow it again.
  */
-export function KeySaveNotice({ assignmentId }: { assignmentId: string }) {
+export function KeySaveNotice({
+  assignmentId,
+  blocked = false,
+}: {
+  assignmentId: string;
+  /** There are unsaved changes, which Undo would replace. */
+  blocked?: boolean;
+}) {
   const last = useKeySaves((state) => state.last);
   const clear = useKeySaves((state) => state.clear);
   const markUndone = useKeySaves((state) => state.markUndone);
@@ -62,7 +69,8 @@ export function KeySaveNotice({ assignmentId }: { assignmentId: string }) {
         type="button"
         variant="outline"
         size="sm"
-        disabled={busy}
+        disabled={busy || blocked}
+        title={blocked ? 'Save your changes first' : undefined}
         onClick={() => void undo()}
       >
         <RotateCcw aria-hidden="true" />

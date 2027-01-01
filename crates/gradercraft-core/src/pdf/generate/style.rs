@@ -26,7 +26,7 @@ use super::answer_boxes::{AnswerBoxStyle, AnswerSpace, LabelFormat};
 use super::canvas::{Op, PageOps, Picture, Rect};
 use super::constants::*;
 use super::fonts::Fonts;
-use super::header::draw_instructions;
+use super::header::{HeaderExtras, SUBTITLE_SIZE, draw_heading, draw_instructions, draw_subtitle};
 use super::layout::Fields;
 use super::questions::{draw_centered_text, fit_font_size};
 
@@ -94,7 +94,7 @@ fn load_source(bytes: &[u8]) -> Result<Picture, GenerateError> {
     if pdf.pages().len() != 1 {
         return Err(broken());
     }
-    Ok(Picture::PdfPage(PdfDocument::new(Arc::new(pdf))))
+    Ok(Picture::PdfPage(PdfDocument::new(Arc::new(pdf)), 0))
 }
 
 /// White out `rect` and print `title` in it, the first line bold and the
@@ -151,6 +151,7 @@ pub fn draw_styled_header(
     applied: &AppliedStyle,
     title: &str,
     instructions: Option<&str>,
+    extras: &HeaderExtras,
     fonts: &Fonts,
 ) -> Result<(f64, Fields), GenerateError> {
     let style = &applied.style;
@@ -173,13 +174,13 @@ pub fn draw_styled_header(
     if let Some(rect) = title_rect {
         draw_title(page, rect, title, fonts);
     }
-    let start_y = draw_instructions(
-        page,
-        header_rect.y1 + GAP_BELOW_HEADER,
-        page_w,
-        instructions,
-        fonts,
-    );
+    // The teacher's own header fills the top, title included, so the subtitle
+    // and then the heading go under it.
+    let below = header_rect.y1 + GAP_BELOW_HEADER;
+    let below = draw_subtitle(page, below, page_w, SUBTITLE_SIZE, extras, fonts);
+    let below = draw_heading(page, below, page_w, extras, fonts);
+    let picture = extras.instructions_image.as_ref();
+    let start_y = draw_instructions(page, below, page_w, instructions, picture, fonts);
     Ok((
         start_y,
         Fields {

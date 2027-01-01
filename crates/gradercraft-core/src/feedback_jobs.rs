@@ -70,6 +70,21 @@ pub fn prepare(course: &Course) -> Result<(), CourseError> {
     })
 }
 
+/// Whether the course has PDFs still to be made: any that wait for their
+/// turn, and any marked as being made.
+pub fn unfinished(course: &Course) -> Result<(bool, bool), CourseError> {
+    course.read(|db| {
+        let any = |status: &str| {
+            db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM feedback_jobs WHERE status=?1)",
+                [status],
+                |row| row.get(0),
+            )
+        };
+        Ok((any("pending")?, any("running")?))
+    })
+}
+
 /// Make the one PDF that has waited longest, if one is due. Returns whether
 /// there was one. A PDF that cannot be made is recorded as failed, with why.
 pub fn make_next(course: &Course) -> Result<bool, CourseError> {
@@ -338,7 +353,7 @@ mod tests {
             .write(|db| {
                 db.execute_batch(
                     "INSERT INTO assignments VALUES ('a', 'A', '');
-                     INSERT INTO submissions VALUES ('a', 1, '', NULL, 'scan-1');
+                     INSERT INTO submissions VALUES ('a', 1, '', NULL, 'scan-1', 0);
                      INSERT INTO feedback_jobs VALUES ('a', 1, 2, 'ready', '', 'feedback/a-1.pdf', 0);",
                 )?;
                 Ok(())
@@ -394,6 +409,7 @@ mod tests {
         ));
         retry(&course, "a", ann).unwrap();
         retry(&course, "a", bo).unwrap();
+        assert_eq!(unfinished(&course).unwrap(), (true, false));
         // A grade was just saved: more may follow.
         assert!(!make_next(&course).unwrap());
         let due = || {
@@ -410,6 +426,8 @@ mod tests {
             .into_iter()
             .find(|j| j.submission_id == bo);
         let failed = failed.unwrap();
+        // A PDF that failed waits for nobody.
+        assert_eq!(unfinished(&course).unwrap(), (false, false));
         assert_eq!(
             (failed.status.as_str(), failed.error.as_str()),
             (

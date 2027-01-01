@@ -4,9 +4,11 @@
  * opens with or without a course, from
  * the icon beside the Appearance button.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, CircleCheck, CircleX, RefreshCw } from 'lucide-react';
+import { coursesFolderQuery } from '@/api/help';
 import { healthQuery, type HealthCheck } from '@/api/setup';
+import { CoursesFolderDetails } from '@/components/courses-folder';
 import { ErrorAlert } from '@/components/error-alert';
 import { PageHeading } from '@/components/page-heading';
 import { UpdateSection } from '@/components/update-section';
@@ -39,6 +41,14 @@ function StatusIcon({ status }: { status: HealthCheck['status'] }) {
 /** The page. Checks run when it opens, and again with the button. */
 export default function ComputerPage() {
   const health = useQuery(healthQuery);
+  const queryClient = useQueryClient();
+  /** Run the checks again, and look in the courses folder again. */
+  function checkAgain() {
+    void health.refetch();
+    void queryClient.invalidateQueries({
+      queryKey: coursesFolderQuery.queryKey,
+    });
+  }
   return (
     <>
       <PageHeading
@@ -48,7 +58,7 @@ export default function ComputerPage() {
           <Button
             variant="outline"
             disabled={health.isFetching}
-            onClick={() => void health.refetch()}
+            onClick={checkAgain}
           >
             <RefreshCw aria-hidden="true" />
             {health.isFetching ? 'Checking…' : 'Check again'}
@@ -82,6 +92,7 @@ export default function ComputerPage() {
                   <p className="wrap-anywhere text-muted-foreground">
                     {check.detail}
                   </p>
+                  {check.name === 'Courses folder' && <CoursesFolderDetails />}
                   {check.status !== 'ready' && check.impact && (
                     <p className="wrap-anywhere">{check.impact}</p>
                   )}

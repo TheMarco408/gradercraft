@@ -460,6 +460,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/blank-pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Blank Pdf
+         * @description The PDF students write on, exactly as Download folder saves it: the version's template, or one made from the saved answer key.
+         */
+        get: operations["blank_pdf_api_assignments__assignment_id__blank_pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/submissions": {
         parameters: {
             query?: never;
@@ -2488,6 +2508,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/late": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Late
+         * @description Mark a paper as turned in late, or take the mark off. Instructors only; no score changes.
+         */
+        put: operations["set_late_api_assignments__assignment_id__submissions__submission_id__late_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/submissions/{submission_id}/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paper Places */
+        get: operations["paper_places_api_assignments__assignment_id__submissions__submission_id__places_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assignments/{assignment_id}/submissions/{submission_id}/boxes": {
         parameters: {
             query?: never;
@@ -2674,6 +2731,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/help/update/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Update Install State
+         * @description Whether this GraderCraft can update itself, what would be interrupted, and how far an update is. Asks the internet nothing. For the person at this computer only.
+         */
+        get: operations["update_install_state_api_help_update_install_get"];
+        put?: never;
+        /**
+         * Install Update
+         * @description Download the newest version, check its signature, install it and open GraderCraft again. Answers at once; read the state for progress. 409 when this GraderCraft cannot update itself, an update already runs, or work would be interrupted. For the person at this computer only.
+         */
+        post: operations["install_update_api_help_update_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/help/health": {
         parameters: {
             query?: never;
@@ -2688,6 +2769,46 @@ export interface paths {
         get: operations["computer_health_api_help_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help/courses-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Courses Folder
+         * @description What is in the folder new courses go in: the listed courses there and the space they use, and course folders that are not on the course list. For the person at this computer only.
+         */
+        get: operations["courses_folder_api_help_courses_folder_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help/courses-folder/show": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show Courses Folder
+         * @description Open the folder new courses go in, in Finder, Explorer or the file manager. 409 when it is not there or could not be opened. For the person at this computer only.
+         */
+        post: operations["show_courses_folder_api_help_courses_folder_show_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2978,6 +3099,147 @@ export interface paths {
         put?: never;
         /** Move Course */
         post: operations["move_course_api_workspaces__workspace_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/formula-sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Formula Sheet */
+        post: operations["upload_formula_sheet_api_formula_sheets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Assignment Folder
+         * @description Write the assignment as a new folder on this computer: the answer key, its pictures and formula sheet, the blank assignment PDFs and a note. Instructors at the computer running GraderCraft only. Nothing is overwritten.
+         */
+        post: operations["save_assignment_folder_api_assignments__assignment_id__folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/folder.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Assignment Zip
+         * @description The same folder as one zip file, for a browser on another computer. Instructors only. The x-download-problems header is a percent-encoded JSON list of what could not be included.
+         */
+        get: operations["download_assignment_zip_api_assignments__assignment_id__folder_zip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assignments/{assignment_id}/answer-import/folder/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Folder Answer Import
+         * @description What importing the answer key of a folder on this computer would change; the assignment is not changed. When it has no questions yet, the key's pictures and formula sheet are copied into the course. Instructors at the computer running GraderCraft only.
+         */
+        post: operations["preview_folder_answer_import_api_assignments__assignment_id__answer_import_folder_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/new-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * New Assignment Folders
+         * @description The folders in which the teacher's AI assistant copies a PDF into a new assignment, newest first. Owner only.
+         */
+        get: operations["new_assignment_folders_api_assistant_new_assignments_get"];
+        put?: never;
+        /**
+         * Make New Assignment Folder
+         * @description A folder beside the course with this blank assignment PDF, for the AI assistant to copy into an answer key. Owner only. 413 over 50 MB; 422 for a file that is not a readable PDF and, on a system where the assistant is not fenced, unless `confirm_unfenced=true`.
+         */
+        post: operations["make_new_assignment_folder_api_assistant_new_assignments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/new-assignments/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete New Assignment Folder
+         * @description Delete the folder. Assignments created from it stay. Owner only.
+         */
+        delete: operations["delete_new_assignment_folder_api_assistant_new_assignments__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/new-assignments/{name}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review New Assignment
+         * @description The answer key the assistant wrote, for the Create assignment editor. Its pictures are copied into the course; no assignment is created. With errors `qa_markdown` is null and nothing is copied. Owner only. 422 while `qa.md` is missing.
+         */
+        post: operations["review_new_assignment_api_assistant_new_assignments__name__review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3364,6 +3626,12 @@ export interface components {
             versions_with_template: string[];
             /** Versions With Regions */
             versions_with_regions: string[];
+            /**
+             * Versions With Own Pdf
+             * @description The versions printed from a PDF the teacher uploaded.
+             * @default []
+             */
+            versions_with_own_pdf: string[];
             template: components["schemas"]["TemplateInfo"] | null;
             outline: components["schemas"]["Outline"];
             /** Revision */
@@ -4126,6 +4394,66 @@ export interface components {
             versions?: components["schemas"]["VersionEdit"][] | null;
             /** Question Orders */
             question_orders?: components["schemas"]["QuestionOrder"][] | null;
+            /**
+             * Show Date
+             * @description Whether the date is printed. Left out or null: unchanged.
+             */
+            show_date?: boolean | null;
+            /**
+             * Show Time Limit
+             * @description Whether the time limit is printed. Left out or null: unchanged.
+             */
+            show_time_limit?: boolean | null;
+            /**
+             * Subtitle
+             * @description Text printed right below the title; empty removes it. Left out or null: unchanged.
+             */
+            subtitle?: string | null;
+            /**
+             * Page Numbers
+             * @description How pages are numbered: number ("3"), page ("Page 3"), page_of ("Page 3 of 5") or none. Left out or null: unchanged.
+             */
+            page_numbers?: ("number" | "page" | "page_of" | "none") | null;
+            /**
+             * Footer
+             * @description One line of text at the bottom of every page; empty removes it. Left out or null: unchanged.
+             */
+            footer?: string | null;
+            /**
+             * Heading
+             * @description Text printed above the title; empty removes it. Left out or null: unchanged.
+             */
+            heading?: string | null;
+            /**
+             * Heading Image
+             * @description A picture above the title; an empty src removes it. Left out or null: unchanged.
+             */
+            heading_image?: components["schemas"]["QAImage"] | null;
+            /**
+             * Instructions Image
+             * @description A picture by the instructions; an empty src removes it. Left out or null: unchanged.
+             */
+            instructions_image?: components["schemas"]["QAPlacedImage"] | null;
+            /**
+             * Blank Pages
+             * @description Extra answer pages, 0 to 20; 0 removes them. Left out or null: unchanged.
+             */
+            blank_pages?: number | null;
+            /**
+             * Formula Sheet
+             * @description The path a formula sheet upload returned; empty removes it. Left out or null: unchanged.
+             */
+            formula_sheet?: string | null;
+            /**
+             * Name Position
+             * @description Where students write their name and ID: center (under the title), left or right (that top corner of page 1). Left out or null: unchanged.
+             */
+            name_position?: ("center" | "left" | "right") | null;
+            /**
+             * Cover Page
+             * @description Whether page 1 is a cover page, with the questions from page 2. Left out or null: unchanged.
+             */
+            cover_page?: boolean | null;
         };
         /** DraftJob */
         DraftJob: {
@@ -4315,6 +4643,44 @@ export interface components {
             download_url: string | null;
             /** Release Url */
             release_url: string;
+        };
+        /** UpdateInstall */
+        UpdateInstall: {
+            /**
+             * Available
+             * @description Whether this GraderCraft can replace itself: the desktop app, with an update key built in.
+             */
+            available: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "downloading" | "installing" | "failed";
+            /**
+             * Version
+             * @description The version being installed, once known.
+             */
+            version: string | null;
+            /**
+             * Downloaded
+             * @description Bytes downloaded so far.
+             */
+            downloaded: number;
+            /**
+             * Total
+             * @description Bytes to download, when known.
+             */
+            total: number | null;
+            /**
+             * Message
+             * @description Why the last update failed; empty otherwise.
+             */
+            message: string;
+            /**
+             * Busy
+             * @description What is running now and would be interrupted, in words for the person. An update starts only when this is empty.
+             */
+            busy: string[];
         };
         /** HealthCheck */
         HealthCheck: {
@@ -4673,6 +5039,68 @@ export interface components {
             date?: string | null;
             /** Time Limit */
             time_limit?: string | null;
+            /**
+             * Show Date
+             * @description False when the date is not printed; left out when it is.
+             */
+            show_date?: boolean;
+            /**
+             * Show Time Limit
+             * @description False when the time limit is not printed; left out when it is.
+             */
+            show_time_limit?: boolean;
+            /**
+             * Subtitle
+             * @description Text printed right below the title, one or more lines.
+             */
+            subtitle?: string | null;
+            /**
+             * Page Numbers
+             * @description How pages are numbered; left out when it is number ("3"), the default.
+             * @enum {string}
+             */
+            page_numbers?: "number" | "page" | "page_of" | "none";
+            /**
+             * Footer
+             * @description One line of text at the bottom of every page.
+             */
+            footer?: string | null;
+            /**
+             * Heading
+             * @description Text printed above the title, one or more lines.
+             */
+            heading?: string | null;
+            /**
+             * Heading Image
+             * @description A picture printed above the title.
+             */
+            heading_image?: components["schemas"]["QAImage"] | null;
+            /**
+             * Instructions Image
+             * @description A picture printed by the instructions.
+             */
+            instructions_image?: components["schemas"]["QAPlacedImage"] | null;
+            /**
+             * Blank Pages
+             * @description How many extra answer pages follow the questions (0 to 20); left out for none.
+             */
+            blank_pages?: number;
+            /**
+             * Formula Sheet
+             * @description The PDF printed at the end, such as assets/<name>.pdf.
+             */
+            formula_sheet?: string | null;
+            /**
+             * Name Position
+             * @description Where students write their name and ID; left out when it is center, under the title.
+             * @enum {string}
+             */
+            name_position?: "center" | "left" | "right";
+            /**
+             * Cover Page
+             * @description True when page 1 is a cover page; left out when it is not.
+             */
+            cover_page?: boolean;
         };
         /** QAErrorLocation */
         QAErrorLocation: {
@@ -4748,6 +5176,11 @@ export interface components {
              * @default []
              */
             correct_choice_labels: string[];
+            /**
+             * Select All
+             * @description Marked select all that apply, also while no choice is correct yet. Left out when false.
+             */
+            select_all?: boolean;
             /** Rubric */
             rubric?: components["schemas"]["QARubricItem-Output"][];
             /** Images */
@@ -4787,6 +5220,16 @@ export interface components {
             default_comment?: string | null;
             /** Source Line */
             source_line?: number | null;
+            /**
+             * Group
+             * @description A named group of criteria under Partially Correct: its label is the group's name, its criteria are its subitems and it has no points. Left out for any other item.
+             */
+            group?: boolean;
+            /**
+             * Pick One
+             * @description Only one criterion of this group may be chosen. Left out when several may.
+             */
+            pick_one?: boolean;
         };
         /** QARubricItem */
         "QARubricItem-Output": {
@@ -4802,6 +5245,16 @@ export interface components {
             default_comment?: string | null;
             /** Source Line */
             source_line?: number | null;
+            /**
+             * Group
+             * @description A named group of criteria under Partially Correct: its label is the group's name, its criteria are its subitems and it has no points. Left out for any other item.
+             */
+            group?: boolean;
+            /**
+             * Pick One
+             * @description Only one criterion of this group may be chosen. Left out when several may.
+             */
+            pick_one?: boolean;
         };
         /** QASubquestion */
         QASubquestion: {
@@ -4824,6 +5277,11 @@ export interface components {
              * @default []
              */
             correct_choice_labels: string[];
+            /**
+             * Select All
+             * @description Marked select all that apply, also while no choice is correct yet. Left out when false.
+             */
+            select_all?: boolean;
             /** Rubric */
             rubric?: components["schemas"]["QARubricItem-Output"][];
             /** Images */
@@ -4927,6 +5385,11 @@ export interface components {
             choices?: components["schemas"]["QAChoice"][] | null;
             /** Correct Choice Labels */
             correct_choice_labels?: string[] | null;
+            /**
+             * Select All
+             * @description Whether the question is marked select all that apply. Null leaves it as it is.
+             */
+            select_all?: boolean | null;
             /** Version */
             version?: string | null;
             /**
@@ -5430,6 +5893,16 @@ export interface components {
             selection_mode: "exclusive" | "checklist";
             /** Default Comment */
             default_comment: string | null;
+            /**
+             * Group
+             * @description The group this criterion is in, such as Syntax; left out when it is in none.
+             */
+            group?: string | null;
+            /**
+             * Pick One
+             * @description Only one criterion of its group may be chosen. Left out when several may.
+             */
+            pick_one?: boolean;
         };
         /**
          * SavedArrangement
@@ -5559,6 +6032,16 @@ export interface components {
             student_matched?: boolean;
             /** Removed Submission */
             removed_submission: number | null;
+            /**
+             * Late
+             * @description Its submission is made with the late mark.
+             */
+            late?: boolean;
+            /**
+             * Additional
+             * @description Added although its student already had a submission.
+             */
+            additional?: boolean;
         };
         /** ScanList */
         ScanList: {
@@ -5924,6 +6407,12 @@ export interface components {
              * @description The student wrote on their own paper: unchecked while only GraderCraft says so.
              */
             own_paper?: ("unchecked" | "checked") | null;
+            /**
+             * Late
+             * @description Turned in late. A label only: it never changes a score.
+             * @default false
+             */
+            late: boolean;
         };
         /** TemplateInfo */
         TemplateInfo: {
@@ -6297,6 +6786,11 @@ export interface components {
             detail: string;
             /** Pages */
             pages?: number | null;
+            /**
+             * Version
+             * @description The version this blank assignment is for, in a downloaded folder.
+             */
+            version?: string;
         };
         /** FolderFileRequest */
         FolderFileRequest: {
@@ -6624,6 +7118,15 @@ export interface components {
              */
             confirm_unfenced: boolean;
         };
+        /** PaperPlaces */
+        PaperPlaces: {
+            /** Questions */
+            questions: components["schemas"]["QuestionBoxes"][];
+            /** Identity */
+            identity: components["schemas"]["RegionBox"][];
+            /** Identity Known */
+            identity_known: boolean;
+        };
         /** QuestionBoxes */
         QuestionBoxes: {
             /** Question Id */
@@ -6676,6 +7179,138 @@ export interface components {
              * @default []
              */
             questions: components["schemas"]["QuestionBoxes"][];
+        };
+        /** LateUpdate */
+        LateUpdate: {
+            /** Late */
+            late: boolean;
+        };
+        /** QAPlacedImage */
+        QAPlacedImage: {
+            /** Src */
+            src: string;
+            /**
+             * Alt
+             * @default
+             */
+            alt: string;
+            /**
+             * Width
+             * @default 60
+             */
+            width: number;
+            /**
+             * Place
+             * @description The side of the instructions the picture is printed on.
+             * @default below
+             * @enum {string}
+             */
+            place: "above" | "below" | "left" | "right";
+        };
+        /** UploadedFormulaSheet */
+        UploadedFormulaSheet: {
+            /** Src */
+            src: string;
+            /** Url */
+            url: string;
+            /** Pages */
+            pages: number;
+        };
+        /** FolderDownloadRequest */
+        FolderDownloadRequest: {
+            /**
+             * Path
+             * @description A typed folder to save into. Left out, the folder window is shown.
+             */
+            path?: string;
+            /**
+             * Include Pdf
+             * @description Whether to put the blank assignment PDF in.
+             * @default true
+             */
+            include_pdf: boolean;
+        };
+        /** FolderDownloadModel */
+        FolderDownloadModel: {
+            /**
+             * Path
+             * @description The new folder; null when the window was closed without choosing.
+             */
+            path: string | null;
+            /**
+             * Name
+             * @description The new folder as shown to the person, such as Documents/Quiz 3.
+             */
+            name: string;
+            /**
+             * Problems
+             * @description One sentence for each file that could not be included.
+             */
+            problems: string[];
+        };
+        /** FolderImportRequest */
+        FolderImportRequest: {
+            /** Path */
+            path: string;
+        };
+        /** NewAssignmentFolder */
+        NewAssignmentFolder: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Made */
+            made: string;
+            /** Has Key */
+            has_key: boolean;
+        };
+        /** NewAssignmentFolders */
+        NewAssignmentFolders: {
+            /** Folders */
+            folders: components["schemas"]["NewAssignmentFolder"][];
+            /** Assistant Fenced */
+            assistant_fenced: boolean;
+            /** Prompt */
+            prompt: string;
+        };
+        /** NewAssignmentReview */
+        NewAssignmentReview: {
+            /** Title */
+            title: string;
+            /** Qa Markdown */
+            qa_markdown: string | null;
+            /** Errors */
+            errors: string[];
+            /** Warnings */
+            warnings: string[];
+            /** Questions */
+            questions: number;
+            /** Total Points */
+            total_points: number;
+        };
+        /** UnlistedCourse */
+        UnlistedCourse: {
+            /** Name */
+            name: string;
+            /** Bytes */
+            bytes: number;
+        };
+        /** CoursesFolder */
+        CoursesFolder: {
+            /** Folder */
+            folder: string;
+            /** Exists */
+            exists: boolean;
+            /** Courses */
+            courses: number;
+            /** Courses Bytes */
+            courses_bytes: number;
+            /** Elsewhere */
+            elsewhere: number;
+            /** Unlisted */
+            unlisted: components["schemas"]["UnlistedCourse"][];
         };
     };
     responses: never;
@@ -7464,6 +8099,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    blank_pdf_api_assignments__assignment_id__blank_pdf_get: {
+        parameters: {
+            query?: {
+                version?: string | null;
+            };
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": Blob;
                 };
             };
             /** @description Validation Error */
@@ -8633,6 +9301,12 @@ export interface operations {
                 filename: string;
                 student_id?: string | null;
                 assignment_version?: string | null;
+                /** @description The PDF is one student's whole paper, never split. */
+                whole_paper?: boolean;
+                /** @description The paper was turned in late; one paper, instructors only. */
+                late?: boolean;
+                /** @description Add the paper although the student already has a submission; instructors only. */
+                allow_duplicate?: boolean;
             };
             header?: never;
             path: {
@@ -11685,6 +12359,74 @@ export interface operations {
             };
         };
     };
+    set_late_api_assignments__assignment_id__submissions__submission_id__late_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Submission"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_places_api_assignments__assignment_id__submissions__submission_id__places_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+                submission_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPlaces"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     paper_boxes_api_assignments__assignment_id__submissions__submission_id__boxes_get: {
         parameters: {
             query?: never;
@@ -12066,6 +12808,46 @@ export interface operations {
             };
         };
     };
+    update_install_state_api_help_update_install_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInstall"];
+                };
+            };
+        };
+    };
+    install_update_api_help_update_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInstall"];
+                };
+            };
+        };
+    };
     computer_health_api_help_health_get: {
         parameters: {
             query?: never;
@@ -12083,6 +12865,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HealthReport"];
                 };
+            };
+        };
+    };
+    courses_folder_api_help_courses_folder_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoursesFolder"];
+                };
+            };
+        };
+    };
+    show_courses_folder_api_help_courses_folder_show_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12639,6 +13459,261 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseStorage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_formula_sheet_api_formula_sheets_post: {
+        parameters: {
+            query: {
+                filename: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": Blob;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedFormulaSheet"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_assignment_folder_api_assignments__assignment_id__folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderDownloadModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_assignment_zip_api_assignments__assignment_id__folder_zip_get: {
+        parameters: {
+            query?: {
+                /** @description Whether to put the blank assignment PDF in. */
+                include_pdf?: boolean;
+            };
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_folder_answer_import_api_assignments__assignment_id__answer_import_folder_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_assignment_folders_api_assistant_new_assignments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentFolders"];
+                };
+            };
+        };
+    };
+    make_new_assignment_folder_api_assistant_new_assignments_post: {
+        parameters: {
+            query: {
+                filename: string;
+                confirm_unfenced?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": Blob;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentFolder"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_new_assignment_folder_api_assistant_new_assignments__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_new_assignment_api_assistant_new_assignments__name__review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewAssignmentReview"];
                 };
             };
             /** @description Validation Error */

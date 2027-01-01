@@ -6,6 +6,9 @@
 //! `gradercraft-region-map`) in the course database's `outlines` table, one
 //! row per version.
 //!
+//! Saving an answer key makes the template and boxes of a GraderCraft PDF
+//! again on its own: see [`refresh`].
+//!
 //! A template GraderCraft made is read back from its printed labels when it
 //! is uploaded: see [`crate::answer_areas::start_for_upload`].
 
@@ -16,10 +19,15 @@ use crate::course_service::ASSETS;
 use crate::outline::{self, AssignmentOutline};
 use crate::pdf::generate::{LayoutBox, MappedQuestion};
 use crate::pdf::{self, PdfError};
-use crate::qa::{parse_qa_markdown, render_qa_markdown};
+use crate::qa::{QaDocument, parse_qa_markdown, render_qa_markdown};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+mod refresh;
+pub(crate) use refresh::{
+    PrintedKey, own_pdf_versions, print_key, refresh_generated, store_printed,
+};
 
 pub const MAX_TEMPLATE_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_TEMPLATE_PAGES: usize = 100;
@@ -66,6 +74,9 @@ pub struct TemplateIdentity {
     pub pages: usize,
     /// Page 1's size in points, to two decimals.
     pub page_size: (f64, f64),
+    /// Whether GraderCraft made the PDF from the answer key, rather than the
+    /// teacher uploading it.
+    pub generated: bool,
 }
 
 fn round2(value: f64) -> f64 {
@@ -113,6 +124,7 @@ pub fn template_identity(bytes: &[u8], filename: &str) -> Result<TemplateIdentit
         sha256: sha256_hex(bytes),
         pages,
         page_size: (round2(width), round2(height)),
+        generated: false,
     })
 }
 
@@ -138,6 +150,7 @@ fn regions_json(
             "sha256": identity.sha256,
             "pages": identity.pages,
             "page_size": [identity.page_size.0, identity.page_size.1],
+            "generated": identity.generated,
         },
         "fields": {
             "name": fields.as_ref().map(|(name, _)| box_json(name)),
@@ -176,6 +189,7 @@ fn kept_regions(regions: &Value, identity: &TemplateIdentity) -> Value {
         "sha256": identity.sha256,
         "pages": identity.pages,
         "page_size": [identity.page_size.0, identity.page_size.1],
+        "generated": identity.generated,
     });
     for field in ["name", "student_id", "title"] {
         kept["fields"][field] = keep(&regions["fields"][field]);
@@ -383,6 +397,25 @@ pub fn template_file(
     Ok((std::fs::read(path)?, name))
 }
 
+/// The blank assignment students write on, for one version: its template when
+/// it has one, else the PDF made from the saved answer key, with the
+/// assignment's style. Nothing is stored.
+pub fn blank_assignment(
+    course: &Course,
+    assignment_id: &str,
+    version: Option<&str>,
+) -> Result<Vec<u8>, TemplateError> {
+    let outline = outline::assignment_outline(course, assignment_id, version)?;
+    // A template that is recorded but missing on disk is an error, not a reason
+    // to make another PDF: it may be the teacher's own paper.
+    if outline.versions_with_template.contains(&outline.version) {
+        return Ok(template_file(course, assignment_id, Some(&outline.version))?.0);
+    }
+    // Without versions there is no version to print.
+    let label = Some(outline.version.as_str()).filter(|version| !version.is_empty());
+    assignment_pdf(course, assignment_id, label)
+}
+
 /// Whether a version's template may be replaced, before its PDF is read
 /// (409 when the outline cannot change).
 pub fn check_replaceable(
@@ -401,6 +434,10 @@ pub fn check_replaceable(
 
 /// Replace a version's template with the teacher's PDF, keeping the boxes
 /// that still fit (`replace_template`).
+///
+/// Boxes GraderCraft made for its own PDF and nobody moved are not kept: they
+/// say where answers are on that PDF, not on the teacher's (unless it is the
+/// same file).
 pub fn replace_template(
     course: &Course,
     assignment_id: &str,
@@ -419,8 +456,19 @@ pub fn replace_template(
     let source = assignments::source(course, assignment_id)?;
     let document = parse_qa_markdown(&source).map_err(AssignmentError::from)?;
     let regions = match stored_outline(course, assignment_id, &before.version)? {
-        Some((_, regions)) => kept_regions(&regions, &identity),
-        None => regions_json(
+        Some((stored, regions))
+            if regions["source"]["sha256"] == identity.sha256.as_str()
+                || !is_untouched(
+                    course,
+                    &document,
+                    &before.version,
+                    before.style_id.as_deref(),
+                    (&stored, &regions),
+                ) =>
+        {
+            kept_regions(&regions, &identity)
+        }
+        _ => regions_json(
             &identity,
             document.title.as_deref().unwrap_or_default(),
             None,
@@ -445,6 +493,63 @@ pub fn replace_template(
     )?)
 }
 
+/// Print one version of `document` with the style `style_id` and keep the PDF
+/// as a course asset. Returns the asset's path and the region map with the
+/// boxes where the PDF has them. Nothing is stored in the database.
+fn print_version(
+    course: &Course,
+    document: &QaDocument,
+    version: &str,
+    style_id: Option<&str>,
+) -> Result<(String, Value), TemplateError> {
+    // Without versions there is no version to print or to name the file by.
+    let label = Some(version).filter(|version| !version.is_empty());
+    let generated = assignment_pdf::render(course, document, label, style_id)?;
+    let identity = TemplateIdentity {
+        filename: outline::generated_filename(version),
+        sha256: sha256_hex(&generated.pdf),
+        pages: generated.pages,
+        page_size: (
+            round2(generated.layout.page_w),
+            round2(generated.layout.page_h),
+        ),
+        generated: true,
+    };
+    let template = add_asset(course, &generated.pdf, "pdf")?;
+    let regions = regions_json(
+        &identity,
+        document.title.as_deref().unwrap_or_default(),
+        Some((
+            generated.layout.name_field(),
+            generated.layout.student_id_field(),
+        )),
+        &generated.layout.questions(),
+    );
+    Ok((template, regions))
+}
+
+/// Whether a stored outline is exactly the one GraderCraft makes for the key
+/// now: its own PDF, with no box moved, added or removed by hand.
+fn is_untouched(
+    course: &Course,
+    document: &QaDocument,
+    version: &str,
+    style_id: Option<&str>,
+    (template, regions): (&str, &Value),
+) -> bool {
+    if !outline::made_from_key(version, regions) {
+        return false;
+    }
+    print_version(course, document, version, style_id).is_ok_and(|(made, fresh)| {
+        // Written and read once, as the stored map was: reading JSON may
+        // change a number in its last digit.
+        let fresh: Value = serde_json::from_str(&fresh.to_string()).unwrap_or_default();
+        made == template
+            && fresh["questions"] == regions["questions"]
+            && fresh["fields"] == regions["fields"]
+    })
+}
+
 /// Make a version's template from the answer key (`generate_template`).
 /// `style` is an assignment style's id, or empty for the standard look; left
 /// out (`None`), the assignment keeps the style it was last generated with.
@@ -462,31 +567,8 @@ pub fn generate_template(
     };
     let source = assignments::source(course, assignment_id)?;
     let document = parse_qa_markdown(&source).map_err(AssignmentError::from)?;
-    let label = if before.version.is_empty() {
-        "A"
-    } else {
-        before.version.as_str()
-    };
-    let generated = assignment_pdf::render(course, &document, Some(label), style_id.as_deref())?;
-    let identity = TemplateIdentity {
-        filename: format!("template-{label}.pdf"),
-        sha256: sha256_hex(&generated.pdf),
-        pages: generated.pages,
-        page_size: (
-            round2(generated.layout.page_w),
-            round2(generated.layout.page_h),
-        ),
-    };
-    let template = add_asset(course, &generated.pdf, "pdf")?;
-    let regions = regions_json(
-        &identity,
-        document.title.as_deref().unwrap_or_default(),
-        Some((
-            generated.layout.name_field(),
-            generated.layout.student_id_field(),
-        )),
-        &generated.layout.questions(),
-    );
+    let (template, regions) =
+        print_version(course, &document, &before.version, style_id.as_deref())?;
     require_unlocked(course, assignment_id)?;
     store_template(
         course,

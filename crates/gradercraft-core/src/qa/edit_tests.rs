@@ -4,7 +4,8 @@ use super::editing::{DocumentEdit, QuestionEdit, QuestionOrder, SpaceEdit, Versi
 use super::error::QaEditError;
 use super::scoring::{RubricOptionKind, RubricSelectionMode};
 use super::tests::{
-    HEAD, MEDIA_KEY, SUBQ, flat, markdown_files, outcomes_doc, points_key, rubric_with_comments,
+    HEAD, MEDIA_KEY, OPEN_CHOICES, SUBQ, flat, markdown_files, outcomes_doc, points_key,
+    rubric_with_comments,
 };
 use super::*;
 
@@ -1217,10 +1218,8 @@ fn blank_criteria_are_kept_as_criterion_number() {
     let item = |label: &str, delta: Option<f64>, subitems: Vec<QaRubricItem>| QaRubricItem {
         label: label.into(),
         points_delta: delta,
-        notes: vec![],
         subitems,
-        default_comment: None,
-        source_line: Default::default(),
+        ..QaRubricItem::default()
     };
     let saved = blank_edit(|edit| {
         edit.rubric = vec![
@@ -1591,4 +1590,280 @@ fn sample_answer_keys_round_trip() {
             file.display()
         );
     }
+}
+
+#[test]
+fn groups_survive_being_written_again() {
+    let document = parse(&super::tests::grouped_key());
+    let written = render_qa_markdown(&document);
+    assert!(
+        written.contains("- **Group** Logic (pick one)\n"),
+        "{written}"
+    );
+    assert_eq!(parse(&written), document);
+    assert_eq!(render_qa_markdown(&parse(&written)), written);
+
+    // Rebuilt from the options graders see, as when a suggestion is accepted.
+    let options = flatten_rubric_options(&document.questions[0].rubric);
+    let mut changed = document.clone();
+    replace_qa_rubric_options(&mut changed, "q1", &options, None).unwrap();
+    assert_eq!(
+        changed.questions[0].rubric[1].subitems.len(),
+        document.questions[0].rubric[1].subitems.len()
+    );
+    assert_eq!(
+        flatten_rubric_options(&changed.questions[0].rubric),
+        options
+    );
+}
+
+#[test]
+fn what_prints_around_the_questions_is_set_and_taken_away_again() {
+    let source = "---\ntitle: T\ninstructions: Read.\ndate: March 3\n---\n\n- (1 point) One?\n";
+    let meta = |json: serde_json::Value| -> DocumentEdit {
+        let mut edit = serde_json::json!({ "title": "T", "instructions": "Read." });
+        edit.as_object_mut()
+            .unwrap()
+            .extend(json.as_object().unwrap().clone());
+        serde_json::from_value(edit).unwrap()
+    };
+    let set = edit_ok(
+        source,
+        &[],
+        Some(&meta(serde_json::json!({
+            "show_date": false,
+            "show_time_limit": true,
+            "heading": "Lincoln High School\n\n--- Science: 1 ---",
+            "heading_image": { "src": "assets/logo.png", "alt": "Logo", "width": 30 },
+            "instructions_image": { "src": "assets/a.png", "width": 40, "place": "left" },
+            "blank_pages": 2,
+            "formula_sheet": "assets/f.pdf",
+        }))),
+    );
+    let document = parse(&set);
+    assert!(!document.show_date && document.show_time_limit);
+    assert_eq!(
+        document.heading.as_deref().map(str::trim),
+        Some("Lincoln High School\n\n--- Science: 1 ---")
+    );
+    assert_eq!(document.heading_image.as_ref().unwrap().width, 30);
+    let placed = document.instructions_image.as_ref().unwrap();
+    assert_eq!(placed.place, Place::Left);
+    assert_eq!(document.blank_pages, 2);
+    assert_eq!(document.formula_sheet.as_deref(), Some("assets/f.pdf"));
+
+    // An editor that does not know them leaves them alone.
+    assert_eq!(edit_ok(&set, &[], Some(&meta(serde_json::json!({})))), set);
+    assert_eq!(parse(&render_qa_markdown(&document)), document);
+
+    let cleared = edit_ok(
+        &set,
+        &[],
+        Some(&meta(serde_json::json!({
+            "show_date": true,
+            "heading": "",
+            "heading_image": { "src": "" },
+            "instructions_image": { "src": "" },
+            "blank_pages": 0,
+            "formula_sheet": "",
+        }))),
+    );
+    assert_eq!(parse(&cleared), parse(source));
+    assert_eq!(cleared, source);
+}
+
+#[test]
+fn an_edit_sets_keeps_and_removes_the_subtitle_and_footer() {
+    let source = "---\ntitle: Quiz\n---\n\n- (1 point) a\n";
+    let meta = |subtitle: Option<&str>, numbers, footer: Option<&str>| DocumentEdit {
+        title: "Quiz".into(),
+        subtitle: subtitle.map(str::to_string),
+        page_numbers: numbers,
+        footer: footer.map(str::to_string),
+        ..DocumentEdit::default()
+    };
+    let added = edit_ok(
+        source,
+        &[],
+        Some(&meta(
+            Some("Unit 3\r\nPart A"),
+            Some(PageNumbers::Page),
+            Some("Room\n4"),
+        )),
+    );
+    let document = parse(&added);
+    assert_eq!(document.subtitle.as_deref(), Some("Unit 3\nPart A"));
+    assert_eq!(document.page_numbers, PageNumbers::Page);
+    assert_eq!(document.footer.as_deref(), Some("Room 4"));
+    // Left out, they stay; empty or the default, they go.
+    assert_eq!(edit_ok(&added, &[], Some(&meta(None, None, None))), added);
+    let removed = edit_ok(
+        &added,
+        &[],
+        Some(&meta(Some(""), Some(PageNumbers::Number), Some(" "))),
+    );
+    assert_eq!(removed, source);
+}
+
+// ---- choices without an answer, and select all -----------------------------
+
+#[test]
+fn open_choices_survive_being_written_again() {
+    let document = parse(OPEN_CHOICES);
+    let written = render_qa_markdown(&document);
+    assert_eq!(parse(&written), document);
+    assert_eq!(render_qa_markdown(&parse(&written)), written);
+    assert_eq!(written.matches("- select all").count(), 2);
+    assert!(!written.contains("Correct"), "{written}");
+}
+
+#[test]
+fn an_edit_sets_and_takes_away_the_correct_choice_and_select_all() {
+    let document = parse(OPEN_CHOICES);
+    // Other fields change; the choices and the mark stay as they are.
+    let renamed = QuestionEdit {
+        prompt: "Pick all primes".into(),
+        ..same(&document.questions[1])
+    };
+    let text = edit_ok(OPEN_CHOICES, &[renamed], None);
+    assert_eq!(
+        text,
+        OPEN_CHOICES.replace("Pick every prime", "Pick all primes")
+    );
+
+    let chosen = QuestionEdit {
+        correct_choice_labels: Some(vec!["A".into(), "C".into()]),
+        ..same(&document.questions[1])
+    };
+    let text = edit_ok(OPEN_CHOICES, &[chosen], None);
+    let question = &parse(&text).questions[1];
+    assert!(question.select_all);
+    assert_eq!(question.correct_choice_labels, ["A", "C"]);
+
+    // Taken away again, the key is as it was.
+    let cleared = QuestionEdit {
+        correct_choice_labels: Some(vec![]),
+        ..same(question)
+    };
+    assert_eq!(edit_ok(&text, &[cleared], None), OPEN_CHOICES);
+
+    // One and the other kind, on a question and on a part.
+    let one = QuestionEdit {
+        select_all: Some(false),
+        ..same(&document.questions[1])
+    };
+    let all = QuestionEdit {
+        select_all: Some(true),
+        ..same_part(&document.questions[2].subquestions[0])
+    };
+    let text = edit_ok(OPEN_CHOICES, &[one, all], None);
+    let after = parse(&text);
+    assert!(!after.questions[1].select_all && after.questions[2].subquestions[0].select_all);
+    assert_eq!(after.questions[1].choices, document.questions[1].choices);
+}
+
+#[test]
+fn select_all_follows_changed_choices_and_goes_with_them() {
+    let document = parse(OPEN_CHOICES);
+    let more = QuestionEdit {
+        choices: Some(vec![choice("A", "2"), choice("B", "9")]),
+        ..same(&document.questions[1])
+    };
+    assert!(parse(&edit_ok(OPEN_CHOICES, &[more], None)).questions[1].select_all);
+    let written = QuestionEdit {
+        choices: Some(vec![]),
+        answers: vec!["2 and 5".into()],
+        ..same(&document.questions[1])
+    };
+    let question = parse(&edit_ok(OPEN_CHOICES, &[written], None)).questions[1].clone();
+    assert!(!question.select_all && question.choices.is_empty());
+    assert_eq!(question.answers, ["2 and 5"]);
+    // New questions and parts take the mark too, but only with choices.
+    let new = QuestionEdit {
+        choices: Some(vec![choice("A", ""), choice("B", "")]),
+        select_all: Some(true),
+        ..new_question(-1, "New", 1.0)
+    };
+    let without = QuestionEdit {
+        select_all: Some(true),
+        ..new_question(-2, "Plain", 1.0)
+    };
+    let part = QuestionEdit {
+        choices: new.choices.clone(),
+        select_all: Some(true),
+        ..new_part(
+            -3,
+            document.questions[2].source_line.0.unwrap() as i64,
+            "Part",
+        )
+    };
+    let after = parse(&edit_ok(OPEN_CHOICES, &[new, without, part], None));
+    assert!(after.questions[3].select_all && !after.questions[4].select_all);
+    assert!(after.questions[2].subquestions[2].select_all);
+}
+
+/// "**Correct** True" alone implies the choices. Once the answer is a letter,
+/// or none, the choices have to be in the file, or the question would become
+/// a written one whose answer is "B".
+#[test]
+fn a_true_false_question_keeps_its_choices_when_its_answer_changes() {
+    for source in [
+        "- (2 points) The sky is blue.\n  - **Correct**\n    - True\n",
+        "- (2 points) The sky is blue.\n  - **Type**\n    - True/False\n  - **Correct**\n    - True\n",
+    ] {
+        let before = parse(source).questions[0].clone();
+        let after =
+            |edit: QuestionEdit| parse(&edit_ok(source, &[edit], None)).questions[0].clone();
+        let labelled = |labels: &[&str]| QuestionEdit {
+            correct_choice_labels: Some(labels.iter().map(|l| (*l).to_string()).collect()),
+            ..same(&before)
+        };
+        let other = after(labelled(&["B"]));
+        assert_eq!(other.choices, before.choices);
+        assert_eq!(other.correct_choice_label.as_deref(), Some("B"));
+        let open = after(labelled(&[]));
+        assert_eq!(open.choices, before.choices);
+        assert!(QaItem::Question(&open).awaits_choice());
+        let marked = after(QuestionEdit {
+            select_all: Some(true),
+            ..same(&before)
+        });
+        assert!(marked.select_all);
+        assert_eq!(marked.correct_choice_labels, ["A"]);
+        let reworded = after(QuestionEdit {
+            choices: Some(vec![choice("A", "Yes, always"), choice("B", "False")]),
+            ..same(&before)
+        });
+        assert_eq!(reworded.correct_choice_label.as_deref(), Some("A"));
+        // An edit of something else leaves the short form alone.
+        let same_text = edit_ok(source, &[same(&before)], None);
+        assert_eq!(same_text, source);
+    }
+}
+
+#[test]
+fn an_edit_sets_keeps_and_removes_the_name_position_and_cover_page() {
+    let source = "---\ntitle: Quiz\n---\n\n- (1 point) a\n";
+    let meta = |position, cover| DocumentEdit {
+        title: "Quiz".into(),
+        name_position: position,
+        cover_page: cover,
+        ..DocumentEdit::default()
+    };
+    let added = edit_ok(
+        source,
+        &[],
+        Some(&meta(Some(NamePosition::Left), Some(true))),
+    );
+    let document = parse(&added);
+    assert_eq!(document.name_position, NamePosition::Left);
+    assert!(document.cover_page);
+    // Left out, they stay; the usual choices remove them.
+    assert_eq!(edit_ok(&added, &[], Some(&meta(None, None))), added);
+    let removed = edit_ok(
+        &added,
+        &[],
+        Some(&meta(Some(NamePosition::Center), Some(false))),
+    );
+    assert!(!removed.contains("name_position") && !removed.contains("cover_page"));
 }

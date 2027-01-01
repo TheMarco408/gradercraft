@@ -117,10 +117,16 @@ impl CanvasWork {
     }
 }
 
-/// Run `work` in the background, unless the course is closing; closing it
-/// waits for the work to end.
-fn background(opened: Arc<OpenCourse>, work: impl FnOnce(&Arc<OpenCourse>) + Send + 'static) {
+/// Run `work`, called `what` for the person, in the background, unless the
+/// course is closing; closing it waits for the work to end.
+fn background(
+    opened: Arc<OpenCourse>,
+    what: &'static str,
+    work: impl FnOnce(&Arc<OpenCourse>) + Send + 'static,
+) {
+    let doing = opened.activities.begin(what);
     tokio::task::spawn_blocking(move || {
+        let _doing = doing;
         let _working = held(&opened.canvas_working);
         work(&opened);
         opened.changed();
@@ -530,7 +536,7 @@ async fn start_post(
         );
     }
     let begun = held(&job).clone();
-    background(opened, move |opened| {
+    background(opened, "Grades are being sent to Canvas", move |opened| {
         let stopped = || cancelled.load(Ordering::SeqCst) || opened.is_closing();
         // Stopped during a pause: nothing is sent after it.
         let pause = |time: Duration| {
@@ -654,20 +660,24 @@ async fn start_import(
     };
     receiving.running = true;
     let begun = held(&job).clone();
-    background(opened, move |opened| {
-        import::import(
-            &opened.course,
-            &assignment_id,
-            version.as_deref(),
-            zip.path(),
-            &job,
-            &|| opened.is_closing(),
-            &|work| {
-                opened.start(work);
-                opened.changed();
-            },
-        );
-    });
+    background(
+        opened,
+        "Submissions are being imported from Canvas",
+        move |opened| {
+            import::import(
+                &opened.course,
+                &assignment_id,
+                version.as_deref(),
+                zip.path(),
+                &job,
+                &|| opened.is_closing(),
+                &|work| {
+                    opened.start(work);
+                    opened.changed();
+                },
+            );
+        },
+    );
     Json(begun).into_response()
 }
 

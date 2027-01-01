@@ -36,6 +36,7 @@ pub struct AnswerField {
     /// Its version, "" without versions.
     pub version: String,
     /// An answer image or code answers it too, though it is not text to type.
+    /// Never set on a choice question: only a correct letter answers that.
     pub shown_answer: bool,
 }
 
@@ -147,6 +148,7 @@ pub fn answer_fields(markdown: &str) -> Result<Vec<AnswerField>, super::QaParseE
                     }
                     accepted
                 };
+                let shown_answer = shown && options.is_empty();
                 fields.push(AnswerField {
                     source_line: line,
                     key: id.clone(),
@@ -157,7 +159,7 @@ pub fn answer_fields(markdown: &str) -> Result<Vec<AnswerField>, super::QaParseE
                     choices: options,
                     answers: accepted,
                     choices_in_prompt,
-                    shown_answer: shown,
+                    shown_answer,
                 });
             }
         }
@@ -315,5 +317,27 @@ mod tests {
             clean_answers(&field, &["C".into()]).unwrap_err(),
             "Question 2 has no option C."
         );
+    }
+
+    #[test]
+    fn an_open_choice_question_takes_its_answer_later() {
+        use crate::qa::{edit_qa_markdown, find_qa_question};
+        let key = super::super::tests::OPEN_CHOICES;
+        let fields = answer_fields(key).unwrap();
+        assert_eq!(fields.len(), 4);
+        for field in &fields {
+            assert!(field.answers.is_empty() && !field.choices.is_empty());
+            let document = parse_qa_markdown(key).unwrap();
+            let item = find_qa_question(&document, &field.key, None).unwrap();
+            assert_eq!(answer_edit(field, item, &[]).unwrap(), None);
+            let edit = answer_edit(field, item, &["b".into()]).unwrap().unwrap();
+            let after = edit_qa_markdown(key, &[edit], None).unwrap();
+            let after = answer_fields(&after).unwrap();
+            let now = after.iter().find(|other| other.key == field.key).unwrap();
+            assert_eq!(now.answers, ["B"]);
+        }
+        // A picture of the answer does not say which choice is correct.
+        let pictured = "- (1 points) Q\n  - **Choices**\n    - A) 1\n    - B) 2\n  - **Answer image**\n    - ![a](assets/a.png)\n";
+        assert!(!answer_fields(pictured).unwrap()[0].shown_answer);
     }
 }

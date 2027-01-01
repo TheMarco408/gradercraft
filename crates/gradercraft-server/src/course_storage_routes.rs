@@ -16,10 +16,7 @@ use axum::{
 };
 use gradercraft_core::access::may_configure_computer;
 use gradercraft_core::course::course_form;
-use gradercraft_core::course_folder::{
-    check_course_folder, check_parent_folder, home_relative, resolved,
-};
-use gradercraft_core::home::default_courses_dir;
+use gradercraft_core::course_folder::{check_course_folder, check_parent_folder, home_relative};
 use gradercraft_core::registry::{RegistryError, user_home};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -59,7 +56,7 @@ fn storage(inner: &crate::Inner) -> Result<CourseStorage, RegistryError> {
     let home = user_home();
     Ok(CourseStorage {
         folder: home_relative(&parent, &home),
-        is_default: parent == resolved(&default_courses_dir()),
+        is_default: parent == inner.registry.usual_parent(),
         warning: check_parent_folder(&parent, &inner.registry.registered_paths()?, &home).warning,
         path: parent.to_string_lossy().into_owned(),
     })

@@ -107,7 +107,6 @@ pub fn crop_inputs(
                 .into_iter()
                 .find(|student| student.student_id == sid)
                 .ok_or_else(|| invalid(format!("No student on the roster has SID {sid}.")))?;
-            check_has_no_paper(course, assignment_id, &student)?;
             Some(student)
         }
     };
@@ -125,7 +124,8 @@ pub fn crop_inputs(
     })
 }
 
-/// A paper for one student is refused when they have one.
+/// A paper for one student is refused when they have one, unless a person
+/// chose to add another. [`crop_inputs`] does not check this itself.
 pub(crate) fn check_has_no_paper(
     course: &Course,
     assignment_id: &str,

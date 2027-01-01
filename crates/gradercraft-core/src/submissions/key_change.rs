@@ -9,22 +9,26 @@
 //!
 //! - **By choosing rubric items:** the same items stay chosen and the points
 //!   are worked out again. "Correct" on a question raised from 6 to 8 points
-//!   becomes 8.
+//!   becomes 8. A criterion put into a group, taken out of one or left in a
+//!   renamed group is still the same item, though its label changed.
 //! - **By the key alone** (a circled choice, or text that matched the key): the
 //!   new key scores it again. Text that no longer matches is ungraded, because
-//!   the key never says that a written answer is wrong.
+//!   the key never says that a written answer is wrong. So is every answer to a
+//!   choice question whose correct choice was taken away.
+//! - **Not at all, because the choice question had no correct choice:** once
+//!   the key names one, it scores the answers nobody graded meanwhile.
 //! - **By typing a score:** the score stays. If the question's points changed,
 //!   the answer is marked `key_changed` so a person looks at it again.
 
-use super::grading::{ACTOR_BY_KEY, TrueFalse, key_grade, record};
+use super::grading::{ACTOR_BY_KEY, TrueFalse, doubtful, key_grade, record};
 use super::{
-    Answer, MARKED_CHOICE, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner,
-    context_revision, corrupt, graded_questions, points_for, queue_feedback, refresh_feedback,
-    to_json,
+    Answer, Question, RubricOption, ScoreMode, SubmissionError, actor_or_owner, context_revision,
+    corrupt, graded_questions, is_graded, points_for, queue_feedback, refresh_feedback, to_json,
 };
 use crate::answer_key::AnswerKeyReplaced;
 use crate::identity::longest_run;
 use crate::qa::QaDocument;
+use crate::qa::scoring::RubricOptionKind;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -137,6 +141,50 @@ fn reworded_items(before: &[RubricOption], after: &[RubricOption]) -> HashMap<St
     renames
 }
 
+/// A criterion's own name: its label without Partially Correct and without
+/// its group. `None` for an item that is no partial credit.
+fn criterion_name(option: &RubricOption) -> Option<&str> {
+    if option.kind != RubricOptionKind::Partial {
+        return None;
+    }
+    let label = option.label.strip_prefix("Partially Correct - ")?;
+    match &option.group {
+        None => Some(label),
+        Some(group) => label.strip_prefix(group.as_str())?.strip_prefix(" - "),
+    }
+}
+
+/// Old label to new label, for the criteria that only moved: into a group,
+/// out of one, or with their group's name. A criterion counts as moved when
+/// its label is gone, exactly one new label has its name, and no other label
+/// that is gone had that name. Otherwise nothing is guessed.
+fn moved_items(before: &[RubricOption], after: &[RubricOption]) -> HashMap<String, String> {
+    // The criteria of `rubric` whose label the `other` rubric does not have.
+    fn only_in<'a>(
+        rubric: &'a [RubricOption],
+        other: &[RubricOption],
+    ) -> Vec<(&'a str, &'a RubricOption)> {
+        rubric
+            .iter()
+            .filter(|option| !other.iter().any(|item| item.label == option.label))
+            .filter_map(|option| Some((criterion_name(option)?, option)))
+            .collect()
+    }
+    let (gone, new) = (only_in(before, after), only_in(after, before));
+    let mut moves = HashMap::new();
+    for (name, old) in &gone {
+        let mut named = new.iter().filter(|(other, _)| other == name);
+        let alone = gone.iter().filter(|(other, _)| other == name).count() == 1;
+        if let (Some((_, option)), None, true) = (named.next(), named.next(), alone)
+            // Without a group on either side it did not move.
+            && (old.group.is_some() || option.group.is_some())
+        {
+            moves.insert(old.label.clone(), option.label.clone());
+        }
+    }
+    moves
+}
+
 /// The answers whose latest grade the key gave, as (paper, question id).
 pub(super) fn graded_by_key(
     db: &Connection,
@@ -163,6 +211,24 @@ pub(super) fn graded_by_key(
         }
     }
     Ok(found)
+}
+
+/// The answers whose grade was ever changed by anyone but the key, as (paper,
+/// question id). One of these without a grade had it taken back on purpose.
+fn graded_by_others(
+    db: &Connection,
+    assignment_id: &str,
+) -> Result<HashSet<(i64, String)>, SubmissionError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT submission_id, question_id FROM history
+         WHERE assignment_id=?1 AND actor<>?2
+         AND (before->>'$.points_awarded' IS NOT after->>'$.points_awarded'
+              OR before->>'$.rubric_labels' IS NOT after->>'$.rubric_labels')",
+    )?;
+    let rows = statement.query_map([assignment_id, ACTOR_BY_KEY], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Every saved answer of an assignment with its paper's version, paper by paper.
@@ -227,19 +293,18 @@ fn carried(
                 by_key: true,
             });
         }
-        // Text that matched the old key but not this one: the key can no
-        // longer say what it is worth, so a person grades it. Recorded as the
-        // key's change, so that undoing it scores the answer again.
-        if before.response_source.as_deref() != Some(MARKED_CHOICE) {
-            after.points_awarded = None;
-            after.rubric_labels = Vec::new();
-            after.score_mode = ScoreMode::Rubric;
-            return Ok(Change {
-                before,
-                after,
-                by_key: true,
-            });
-        }
+        // Text that matched the old key but not this one, or a circled choice
+        // of a question that now has no correct choice, or several: the key
+        // can no longer say what it is worth, so a person grades it. Recorded
+        // as the key's change, so that undoing it scores the answer again.
+        after.points_awarded = None;
+        after.rubric_labels = Vec::new();
+        after.score_mode = ScoreMode::Rubric;
+        return Ok(Change {
+            before,
+            after,
+            by_key: true,
+        });
     }
 
     match before.score_mode {
@@ -287,6 +352,7 @@ pub(crate) fn carry_to_key(
     let key = KeyQuestions::of(document);
     let edited = edited.map(|(version, id)| (key.version_or_first(version), id));
     let by_key = graded_by_key(db, assignment_id)?;
+    let by_others = graded_by_others(db, assignment_id)?;
     let true_false = TrueFalse::of(document);
     let mut changes = Vec::new();
     // How many saved grades use each rubric item that is gone.
@@ -300,11 +366,19 @@ pub(crate) fn carry_to_key(
         if before.question == *question {
             continue;
         }
-        let renames = if edited == Some((version, question.id.as_str())) {
-            reworded_items(&before.question.rubric, &question.rubric)
-        } else {
-            HashMap::new()
-        };
+        let (old, new) = (&before.question.rubric, &question.rubric);
+        let mut renames = moved_items(old, new);
+        if edited == Some((version, question.id.as_str())) {
+            // What moved is settled, so only the rest can be reworded.
+            let rest = |rubric: &[RubricOption], moved: &dyn Fn(&String) -> bool| {
+                let mut rest = rubric.to_vec();
+                rest.retain(|option| !moved(&option.label));
+                rest
+            };
+            let old = rest(old, &|label| renames.contains_key(label));
+            let new = rest(new, &|label| renames.values().any(|moved| moved == label));
+            renames.extend(reworded_items(&old, &new));
+        }
         let mut labels: Vec<String> = before
             .rubric_labels
             .iter()
@@ -326,7 +400,17 @@ pub(crate) fn carry_to_key(
             continue;
         }
         let place = (before.submission_id, before.question.id.clone());
-        let scored_by_key = by_key.contains(&place).then_some(&true_false);
+        let key_scores = if before.question.awaits_choice() {
+            // The first correct choice of this question: score what a new paper
+            // would be scored for, and leave what a person decided or what was
+            // read too poorly.
+            !is_graded(&before)
+                && !by_others.contains(&place)
+                && !doubtful(db, assignment_id, &before)?
+        } else {
+            by_key.contains(&place)
+        };
+        let scored_by_key = key_scores.then_some(&true_false);
         changes.push(carried(before, question, labels, scored_by_key)?);
     }
 
@@ -393,7 +477,7 @@ fn store(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qa::scoring::{RubricOptionKind, RubricSelectionMode};
+    use crate::qa::scoring::RubricSelectionMode;
 
     fn rubric(items: &[(&str, f64)]) -> Vec<RubricOption> {
         items
@@ -404,8 +488,64 @@ mod tests {
                 kind: RubricOptionKind::Partial,
                 selection_mode: RubricSelectionMode::Checklist,
                 default_comment: None,
+                group: None,
+                pick_one: false,
             })
             .collect()
+    }
+
+    /// Partial credit as (group, criterion, points); no group for "".
+    fn partial(items: &[(&str, &str, f64)]) -> Vec<RubricOption> {
+        items
+            .iter()
+            .flat_map(|(group, name, points)| {
+                let inside = if group.is_empty() {
+                    String::new()
+                } else {
+                    format!("{group} - ")
+                };
+                let mut options =
+                    rubric(&[(&format!("Partially Correct - {inside}{name}"), *points)]);
+                options[0].group = Some(group.to_string()).filter(|group| !group.is_empty());
+                options
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_criterion_moved_into_a_group_or_with_a_renamed_group_is_the_same_item() {
+        let moved = |before: &[(&str, &str, f64)], after: &[(&str, &str, f64)]| {
+            let mut found: Vec<_> = moved_items(&partial(before), &partial(after))
+                .into_iter()
+                .map(|(old, new)| format!("{old} > {new}").replace("Partially Correct - ", ""))
+                .collect();
+            found.sort();
+            found
+        };
+        let flat = [("", "Semicolon", -1.0), ("", "Loop", -2.0)];
+        let grouped = [("Syntax", "Semicolon", -1.0), ("Logic", "Loop", -2.0)];
+        assert_eq!(
+            moved(&flat, &grouped),
+            ["Loop > Logic - Loop", "Semicolon > Syntax - Semicolon"]
+        );
+        assert_eq!(moved(&grouped, &flat).len(), 2);
+        // The group was renamed, though another group has the same criterion.
+        assert_eq!(
+            moved(
+                &[("Syntax", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+                &[("Form", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+            ),
+            ["Syntax - Minor > Form - Minor"]
+        );
+        // Two of one name: nobody can tell which became which.
+        assert!(
+            moved(
+                &[("Syntax", "Minor", -1.0), ("Logic", "Minor", -2.0)],
+                &[("Form", "Minor", -1.0), ("Thought", "Minor", -2.0)],
+            )
+            .is_empty()
+        );
+        assert!(moved(&flat, &[("Syntax", "Colon", -1.0)]).is_empty());
     }
 
     #[test]

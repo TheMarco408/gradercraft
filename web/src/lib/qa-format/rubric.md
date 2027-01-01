@@ -1,7 +1,11 @@
-- (5 points) Convert 5 to binary.
-  - **Correct**
-    - 101
+- (5 points) Print the numbers 1 to 5.
   - **Rubric**
-    - Correct (+5)
-    - Partially Correct (+3)
-    - Incorrect (+0)
+    - Correct (+0)
+    - Partially Correct
+      - **Group** Syntax
+        - Missing semicolon (-1)
+        - Missing return variable (-1)
+      - **Group** Logic (pick one)
+        - Mostly correct (-1)
+        - Barely started (-3)
+    - Incorrect (-5)

@@ -53,15 +53,34 @@ export function scanPageUrl(
   return `${scanUrl(assignmentId, batchId)}/pages/${page}${size === 'large' ? '?size=large' : ''}`;
 }
 
+/** What is known about a PDF that is one student's whole paper. */
+export type OnePaper = {
+  /** The student's ID; left out, the paper is read to say whose it is. */
+  sid?: string;
+  version?: string;
+  /** It was turned in late. */
+  late?: boolean;
+  /** Add it although the student already has a submission. */
+  another?: boolean;
+};
+
+/** Upload a PDF. Without `paper` it is a class scan, to be split; with it, it
+ * becomes one submission. */
 export function uploadScan(
   assignmentId: string,
   file: File,
   progress?: (percent: number) => void,
-  student?: { sid: string; version: string }
+  paper?: OnePaper
 ): Promise<ScanBatch> {
   const query = new URLSearchParams({ filename: file.name });
-  if (student) query.set('student_id', student.sid);
-  if (student?.version) query.set('assignment_version', student.version);
+  if (paper) {
+    if (paper.sid) query.set('student_id', paper.sid);
+    // Without a student, the server has to be told not to split the PDF.
+    else query.set('whole_paper', 'true');
+    if (paper.version) query.set('assignment_version', paper.version);
+    if (paper.late) query.set('late', 'true');
+    if (paper.another) query.set('allow_duplicate', 'true');
+  }
   return uploadPdf(
     'POST',
     `/api/assignments/${encodeURIComponent(assignmentId)}/scans?${query}`,

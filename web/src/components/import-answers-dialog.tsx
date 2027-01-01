@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { previewFolderImport } from '@/api/assignment-folder';
 import { assistantQuery } from '@/api/assistant';
 import { ApiError } from '@/api/client';
 import {
@@ -8,6 +9,8 @@ import {
   previewAnswerImport,
   previewKeyFolder,
 } from '@/api/answer-import';
+import { browseFolder } from '@/api/folder-intake';
+import { serverInfoQuery } from '@/api/server';
 import {
   changeCount,
   defaultChoices,
@@ -33,6 +36,7 @@ import {
 } from './ui/alert-dialog';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
+import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { useUnfencedConfirm } from './unfenced-confirm';
 
@@ -138,8 +142,11 @@ export function ImportReviewList({
         <div>
           <p className="mb-1 text-sm">
             This assignment has no questions yet. Applying creates these{' '}
-            {review.create.rows.length}, named Question 1, 2, … until you word
-            them in Edit questions &amp; layout.
+            {review.create.rows.length}
+            {/* A whole answer key already words its questions. */}
+            {review.source === 'key'
+              ? ', with their wording and pictures.'
+              : ', named Question 1, 2, … until you word them on the Answers & rubric page.'}
           </p>
           <ul
             aria-label="Questions to create"
@@ -314,8 +321,72 @@ function HandwrittenChoices({
 }
 
 /**
+ * The folder choice of Import answers: the system's folder window, or, when
+ * that cannot open, a typed path. Only offered at the computer running
+ * GraderCraft, since the folder is read there.
+ */
+function FolderChoice({
+  busy,
+  onChoose,
+  run,
+}: {
+  busy: boolean;
+  onChoose: (path: string) => Promise<void>;
+  run: (action: () => Promise<void>) => void;
+}) {
+  const [typing, setTyping] = useState(false);
+  const [path, setPath] = useState('');
+  return (
+    <div className="grid gap-2 text-sm">
+      <p>Or a folder downloaded from GraderCraft, pictures included.</p>
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              let chosen: string | null;
+              try {
+                chosen = await browseFolder();
+              } catch (cause) {
+                setTyping(true);
+                throw cause;
+              }
+              // A closed window changes nothing.
+              if (chosen) await onChoose(chosen);
+            })
+          }
+        >
+          Choose folder…
+        </Button>
+      </div>
+      {typing && (
+        <div className="flex gap-2">
+          <Input
+            aria-label="Folder path"
+            value={path}
+            spellCheck={false}
+            placeholder="/Users/you/Documents/Quiz 3"
+            disabled={busy}
+            onChange={(event) => setPath(event.target.value)}
+          />
+          <Button
+            type="button"
+            disabled={busy || !path.trim()}
+            onClick={() => run(() => onChoose(path.trim()))}
+          >
+            Read folder
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * "Import answers…": choose a file (.md, .txt, .docx, a PDF with
- * text, .csv) or paste rows from a spreadsheet, read the review, keep or drop
+ * text, .csv), a downloaded folder, or paste rows from a spreadsheet, read the review, keep or drop
  * each question, then Apply. Nothing is saved before Apply; the page's Undo
  * notice puts the key back in one step.
  */
@@ -338,6 +409,7 @@ export function ImportAnswersButton({
   const [note, setNote] = useState('');
   const pending = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const folders = useQuery(serverInfoQuery).data?.can_open_folders === true;
 
   function reset() {
     setReview(null);
@@ -374,8 +446,9 @@ export function ImportAnswersButton({
     }
   }
 
-  /** One AI step at a time; a failure is shown and nothing is changed. */
-  async function runAi(action: () => Promise<void>) {
+  /** One step (reading a folder, or an AI step) at a time; a failure is shown
+   * and nothing is changed. */
+  async function runStep(action: () => Promise<void>, failure: string) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -383,7 +456,7 @@ export function ImportAnswersButton({
     try {
       await action();
     } catch (cause) {
-      setError(errorMessage(cause, 'Could not read the filled-in copy.'));
+      setError(errorMessage(cause, failure));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -440,7 +513,11 @@ export function ImportAnswersButton({
           if (!pending.current) setOpen(next);
         }}
       >
-        <AlertDialogContent finalFocus={triggerRef} className="sm:max-w-2xl">
+        {/* Scrolls on a low screen, so that Cancel and Apply stay reachable. */}
+        <AlertDialogContent
+          finalFocus={triggerRef}
+          className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Import answers</AlertDialogTitle>
             <AlertDialogDescription>
@@ -457,7 +534,9 @@ export function ImportAnswersButton({
               busy={busy}
               onFolder={setFolder}
               onReview={showReview}
-              run={(action) => void runAi(action)}
+              run={(action) =>
+                void runStep(action, 'Could not read the filled-in copy.')
+              }
             />
           )}
           {!review && !handwritten && (
@@ -473,6 +552,26 @@ export function ImportAnswersButton({
                   if (file) void read(file.name, file);
                 }}
               />
+              {folders && (
+                <FolderChoice
+                  busy={busy}
+                  run={(action) =>
+                    void runStep(action, 'Could not read that folder.')
+                  }
+                  onChoose={async (path) => {
+                    const result = await previewFolderImport(
+                      assignmentId,
+                      path
+                    );
+                    showReview(
+                      result,
+                      result.create
+                        ? 'From the folder.'
+                        : 'From the folder. Only answers, points and rubrics change here. To get its pictures too, use Create assignment, From a folder.'
+                    );
+                  }}
+                />
+              )}
               <label className="grid gap-1 text-sm">
                 Or paste rows from a spreadsheet (question, answer, points)
                 <Textarea

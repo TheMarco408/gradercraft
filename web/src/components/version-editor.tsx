@@ -87,6 +87,7 @@ export function VersionBar({
     <Button
       type="button"
       variant="ghost"
+      data-tone="green"
       disabled={disabled}
       onClick={addVersion}
     >

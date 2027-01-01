@@ -111,7 +111,18 @@ fn question_line(question: &SubmissionQuestion) -> String {
     );
     if !question.rubric_labels.is_empty() {
         line.push_str(" — ");
-        line.push_str(&question.rubric_labels.join(" - "));
+        // The label of a criterion in a group has two dashes of its own
+        // ("Partially Correct - Syntax - No semicolon"), so such labels need
+        // another mark between them to be told apart.
+        let grouped = question
+            .rubric_labels
+            .iter()
+            .any(|label| label.matches(" - ").count() > 1);
+        line.push_str(
+            &question
+                .rubric_labels
+                .join(if grouped { "; " } else { " - " }),
+        );
     }
     if let Feedback::Approved(text) = feedback(&question.analysis)
         && !text.is_empty()

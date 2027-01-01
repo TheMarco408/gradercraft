@@ -184,7 +184,6 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   ref,
   id,
   value,
-  readOnly,
   disabled,
   invalid,
   describedBy,
@@ -202,7 +201,6 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   ref?: Ref<MarkdownEditorNavigation>;
   id: string;
   value: string;
-  readOnly: boolean;
   disabled: boolean;
   invalid: boolean;
   describedBy?: string;
@@ -224,7 +222,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   const entries = useRef(outlineEntries);
   const isActive = useRef(active);
   const lastActiveKey = useRef<string | null>(null);
-  const writable = useRef(!readOnly && !disabled);
+  const writable = useRef(!disabled);
   const sortedEntries = useMemo(
     () =>
       outlineEntries
@@ -239,7 +237,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   // effects below, so those always see the new values.
   useLayoutEffect(() => {
     callbacks.current = { onChange, onActiveChange, onPictureError };
-    writable.current = !readOnly && !disabled;
+    writable.current = !disabled;
     entries.current = sortedEntries;
     isActive.current = active;
   });
@@ -315,8 +313,8 @@ export const MarkdownEditor = memo(function MarkdownEditor({
         editorTheme,
         editorPlaceholder(placeholder),
         editable.of([
-          EditorState.readOnly.of(readOnly || disabled),
-          EditorView.editable.of(!readOnly && !disabled),
+          EditorState.readOnly.of(disabled),
+          EditorView.editable.of(!disabled),
         ]),
         attributes.of(
           EditorView.contentAttributes.of({
@@ -394,11 +392,11 @@ export const MarkdownEditor = memo(function MarkdownEditor({
     if (!view) return;
     view.dispatch({
       effects: editable.reconfigure([
-        EditorState.readOnly.of(readOnly || disabled),
-        EditorView.editable.of(!readOnly && !disabled),
+        EditorState.readOnly.of(disabled),
+        EditorView.editable.of(!disabled),
       ]),
     });
-  }, [readOnly, disabled, editable]);
+  }, [disabled, editable]);
 
   useEffect(() => {
     const view = viewRef.current;

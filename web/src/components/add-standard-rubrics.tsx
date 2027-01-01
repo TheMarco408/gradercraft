@@ -1,3 +1,7 @@
+/**
+ * "Add standard rubrics": gives every question without a rubric the course's
+ * usual one, after showing what will be added.
+ */
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { addStandardRubrics } from '@/api/answer-key-save';
@@ -56,27 +60,26 @@ export function StandardRubricPreview({ fills }: { fills: RubricFill[] }) {
 }
 
 /**
- * "Add standard rubrics": shown while any question or part has no
- * rubric. It lists what will be added, then saves them all in one step; the
- * page's Undo notice takes exactly that back. Questions with a rubric are
- * never touched.
+ * Lists what will be added, then saves all of it in one step; the page's Undo
+ * notice takes exactly that back. Questions with a rubric are never touched.
  */
-export function AddStandardRubricsButton({
+export function AddStandardRubricsDialog({
   assignmentId,
   rows,
+  open,
+  onOpenChange,
 }: {
   assignmentId: string;
   rows: KeyRow[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const client = useQueryClient();
   const points = useCoursePoints().points ?? DEFAULT_POINTS;
   const fills = standardRubricFills(rows, points.partial_fraction);
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  if (!fills.length && !open) return null;
 
   async function add() {
     if (pending.current) return;
@@ -93,7 +96,7 @@ export function AddStandardRubricsButton({
         })),
         points.partial_fraction
       );
-      setOpen(false);
+      onOpenChange(false);
     } catch (cause) {
       setError(errorMessage(cause, 'Could not add the standard rubrics.'));
     } finally {
@@ -103,51 +106,39 @@ export function AddStandardRubricsButton({
   }
 
   return (
-    <>
-      <Button
-        ref={triggerRef}
-        variant="outline"
-        data-tone="blue"
-        onClick={() => {
-          setError('');
-          setOpen(true);
-        }}
-      >
-        Add standard rubrics
-      </Button>
-      <AlertDialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!pending.current) setOpen(next);
-        }}
-      >
-        <AlertDialogContent finalFocus={triggerRef}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Add standard rubrics</AlertDialogTitle>
-            <AlertDialogDescription>
-              {fills.length}{' '}
-              {fills.length === 1 ? 'question has' : 'questions have'} no
-              rubric. Each gets Correct, Partially Correct (
-              {Math.round(points.partial_fraction * 100)}% off) and Incorrect
-              from Course settings → Points, scaled to its points. Questions
-              that already have a rubric are not changed, and Undo takes these
-              back.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <StandardRubricPreview fills={fills} />
-          {error && <ErrorAlert error={error} />}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <Button
-              type="button"
-              disabled={busy || !fills.length}
-              onClick={() => void add()}
-            >
-              {busy ? 'Adding…' : 'Add rubrics'}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (pending.current) return;
+        setError('');
+        onOpenChange(next);
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Add standard rubrics</AlertDialogTitle>
+          <AlertDialogDescription>
+            {fills.length}{' '}
+            {fills.length === 1 ? 'question has' : 'questions have'} no rubric.
+            Each gets Correct, Partially Correct (
+            {Math.round(points.partial_fraction * 100)}% off) and Incorrect from
+            Course settings → Points, scaled to its points. Questions that
+            already have a rubric are not changed, and Undo takes these back.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <StandardRubricPreview fills={fills} />
+        {error && <ErrorAlert error={error} />}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <Button
+            type="button"
+            disabled={busy || !fills.length}
+            onClick={() => void add()}
+          >
+            {busy ? 'Adding…' : 'Add rubrics'}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

@@ -1,11 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type Ref,
-} from 'react';
+/**
+ * The editor's Jump to button: a list of the questions to jump to one.
+ */
+import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import {
   CheckCheck,
@@ -16,7 +12,7 @@ import {
   Layers,
 } from 'lucide-react';
 import type { OutlineEntry } from '@/lib/assignment-outline';
-import { buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { usePortalContainer } from '@/lib/portal-container';
 
 export type OutlineProps = {
@@ -31,8 +27,6 @@ export type OutlineProps = {
   canSelect?: (entry: OutlineEntry) => boolean;
   onSelect: (entry: OutlineEntry) => void;
 };
-
-type Variant = 'popover' | 'rail';
 
 const icons = {
   'Question group': Layers,
@@ -83,7 +77,6 @@ function versionGroups(entries: OutlineEntry[]) {
 
 function OutlineNav({
   ref,
-  variant,
   className,
   entries,
   activeKey,
@@ -97,7 +90,6 @@ function OutlineNav({
   onChoose,
 }: Omit<OutlineProps, 'onSelect'> & {
   ref?: Ref<HTMLElement>;
-  variant: Variant;
   className: string;
   onChoose: (target: OutlineEntry | string) => void;
 }) {
@@ -109,15 +101,10 @@ function OutlineNav({
   const groups = versionGroups(entries);
   const showVersions =
     showVersionHeadings && groups.some((group) => group.label);
-  const headingBackground =
-    variant === 'popover' ? 'bg-popover' : 'bg-background';
-
   return (
     <nav
       ref={ref}
-      aria-label={
-        variant === 'popover' ? 'Quick question navigation' : 'Questions'
-      }
+      aria-label="Quick question navigation"
       className={className}
       onKeyDown={(event) => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
@@ -149,9 +136,7 @@ function OutlineNav({
       {groups.map((group) => (
         <div key={group.version}>
           {showVersions && (
-            <h2
-              className={`sticky top-0 z-10 text-xs font-semibold ${headingBackground}`}
-            >
+            <h2 className="sticky top-0 z-10 bg-popover text-xs font-semibold">
               {onVersionSelect && group.label ? (
                 <button
                   type="button"
@@ -181,57 +166,21 @@ function OutlineNav({
               aria-controls={editorId}
               aria-current={entry.key === activeKey ? 'location' : undefined}
               disabled={disabled || outdated || !canSelect(entry)}
-              className={
-                variant === 'popover'
-                  ? 'group flex min-h-8 w-full scroll-mt-8 items-start gap-3 rounded-md px-2 py-2 text-start text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-40 aria-current:bg-accent aria-current:text-foreground'
-                  : 'group flex min-h-8 w-full scroll-mt-8 items-baseline gap-2 py-1.5 pe-2 text-start text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:-outline-offset-2 focus-visible:outline-none disabled:opacity-40 aria-current:bg-accent aria-current:text-foreground'
-              }
-              style={
-                variant === 'rail'
-                  ? { paddingInlineStart: `${0.5 + entry.depth * 0.75}rem` }
-                  : undefined
-              }
+              className="group flex min-h-8 w-full scroll-mt-8 items-start gap-3 rounded-md px-2 py-2 text-start text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-40 aria-current:bg-accent aria-current:text-foreground"
               onClick={() => onChoose(entry)}
             >
-              {variant === 'popover' ? (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className={`flex w-10 min-w-0 shrink-0 items-center gap-1 truncate py-1 text-xs tabular-nums group-hover:font-semibold group-aria-current:font-semibold group-aria-current:underline group-aria-current:decoration-2 group-aria-current:underline-offset-4 ${entry.key === errorKey ? 'text-destructive' : ''}`}
-                  >
-                    {entry.number}
-                    {entry.key === errorKey && (
-                      <CircleAlert className="size-3 shrink-0" />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1 text-foreground">
-                    <EntryPreview entry={entry} />
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="w-7 shrink-0 text-xs tabular-nums group-aria-current:font-semibold"
-                  >
-                    {entry.number}
-                  </span>
-                  <span className="line-clamp-2 min-w-0 flex-1 text-sm wrap-anywhere text-foreground">
-                    {entry.prompt}
-                  </span>
-                  {entry.key === errorKey ? (
-                    <CircleAlert
-                      className="size-3.5 shrink-0 self-center text-destructive"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <span className="shrink-0 text-xs tabular-nums">
-                      {entry.points}
-                      <span className="sr-only"> points</span>
-                    </span>
-                  )}
-                </>
-              )}
+              <span
+                aria-hidden="true"
+                className={`flex w-10 min-w-0 shrink-0 items-center gap-1 truncate py-1 text-xs tabular-nums group-hover:font-semibold group-aria-current:font-semibold group-aria-current:underline group-aria-current:decoration-2 group-aria-current:underline-offset-4 ${entry.key === errorKey ? 'text-destructive' : ''}`}
+              >
+                {entry.number}
+                {entry.key === errorKey && (
+                  <CircleAlert className="size-3 shrink-0" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1 text-foreground">
+                <EntryPreview entry={entry} />
+              </span>
             </button>
           ))}
         </div>
@@ -240,7 +189,13 @@ function OutlineNav({
   );
 }
 
-export function QAOutlinePopover(props: OutlineProps) {
+export function QAOutlinePopover({
+  footer,
+  ...props
+}: OutlineProps & {
+  /** Actions under the list, such as Add question; pressing one closes it. */
+  footer?: ReactNode;
+}) {
   const { entries, activeKey, outdated, disabled, onSelect, onVersionSelect } =
     props;
   const [open, setOpen] = useState(false);
@@ -261,23 +216,16 @@ export function QAOutlinePopover(props: OutlineProps) {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        render={<button type="button" />}
+        render={<Button type="button" variant="outline" />}
         disabled={disabled || outdated}
         aria-label={
           activeEntry
-            ? `Outline, ${showVersions ? `version ${activeEntry.versionLabel}, ` : ''}question ${activeEntry.number}`
-            : 'Outline'
+            ? `Jump to a question, now at ${showVersions && activeEntry.versionLabel ? `version ${activeEntry.versionLabel}, ` : ''}question ${activeEntry.number}`
+            : 'Jump to a question'
         }
-        className={buttonVariants({ variant: 'outline' })}
       >
         <ListTree className="size-4" strokeWidth={1.5} aria-hidden="true" />
-        <span>Outline</span>
-        <span>
-          {showVersions && activeEntry?.versionLabel
-            ? `${activeEntry.versionLabel} · `
-            : ''}
-          {activeEntry?.number}
-        </span>
+        <span>Jump to</span>
       </Popover.Trigger>
       <Popover.Portal container={usePortalContainer()}>
         <Popover.Positioner
@@ -308,65 +256,28 @@ export function QAOutlinePopover(props: OutlineProps) {
             <OutlineNav
               {...props}
               ref={attachList}
-              variant="popover"
               className="custom-scrollbar max-h-[min(24rem,60svh,calc(var(--available-height)-5rem))] overflow-y-auto overscroll-contain"
               onChoose={(target) => {
                 selected.current = target;
                 setOpen(false);
               }}
             />
+            {!entries.length && (
+              <p className="px-2 py-2 text-sm text-muted-foreground">
+                No questions yet.
+              </p>
+            )}
+            <div className="mt-1 border-t pt-2" onClick={() => setOpen(false)}>
+              {footer}
+              {entries.length > 1 && (
+                <p className="px-2 pt-1 text-xs text-muted-foreground">
+                  To reorder, drag a question by its dotted handle.
+                </p>
+              )}
+            </div>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-  );
-}
-
-export function QAOutlineRail({
-  footer,
-  ...props
-}: OutlineProps & { footer?: ReactNode }) {
-  const { activeKey, entries, outdated, onSelect, onVersionSelect } = props;
-  const list = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const container = list.current;
-    const target = container?.querySelector<HTMLElement>(
-      '[aria-current="location"]'
-    );
-    if (!container || !target) return;
-    const top = target.offsetTop;
-    const bottom = top + target.offsetHeight;
-    if (top < container.scrollTop) container.scrollTop = top - 32;
-    else if (bottom > container.scrollTop + container.clientHeight)
-      container.scrollTop = bottom - container.clientHeight;
-  }, [activeKey]);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <h2 className="flex min-h-9 items-center px-2 text-xs font-semibold text-muted-foreground">
-        Questions
-      </h2>
-      {outdated && (
-        <p className="px-2 pb-2 text-xs text-muted-foreground">
-          Fix the error above to jump between questions.
-        </p>
-      )}
-      {entries.length ? (
-        <OutlineNav
-          {...props}
-          ref={list}
-          variant="rail"
-          className="custom-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          onChoose={(target) => {
-            if (typeof target === 'string') onVersionSelect?.(target);
-            else onSelect(target);
-          }}
-        />
-      ) : (
-        <p className="flex-1 px-2 text-sm text-muted-foreground">
-          No questions yet.
-        </p>
-      )}
-      {footer && <div className="shrink-0 border-t pt-2">{footer}</div>}
-    </div>
   );
 }
